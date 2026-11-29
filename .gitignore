@@ -38,6 +38,9 @@
 !/xnu-deps/
 !/prebuilt/
 !/wifi/
+# the HakiOS common-branch device package for munch (munch/board.dts, munch/soc.dtsi), read by tools/device.py of
+# oosexgang/hakios-xnu-kernel, branch common
+!/munch/
 
 __pycache__/
 *~

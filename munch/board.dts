@@ -1,0 +1,111 @@
+/dts-v1/;
+
+// Xiaomi POCO F4 (munch, SM8250-AC).
+// Started by tools/boards.py new from the device tree that the reference port (Akhdaa/hakios-xiaomi-munch,
+// devices/munch/prebuilt/device-tree.dtb) carries, then corrected by hand against that port's driver headers.
+// That tree is another person's phone: every value below is to be checked against YOUR phone (Documentation/porting.md,
+// "tools/boards.py compare munch --dts phone.dts") before it is relied on. Nothing here has run on a phone.
+/ {
+	name = "munch";                         // what the loader puts in /chosen/darwin-board
+	description = "Xiaomi POCO F4 (munch, SM8250-AC)";
+	soc = "sm8250";
+
+	// Nothing yet: a feature is listed once its driver has been seen to work on this board
+	// (Documentation/porting.md goes through them in the order to try). The first candidates, once the boot reaches
+	// SpringBoard: touch-ft3658u, buttons-pmic, display-scan, haptic-aw86927 (BUILDING.md, "Next").
+	features = <>;
+
+	// Where the UEFI runs: FD_BASE and FD_SIZE of the reference's Mu-Silicium build for munch (its
+	// devices/munch/uefi/image.conf). Compare with the BootShim of YOUR build; mkboot.py compares them.
+	uefi {
+		fd-base = <0x9FC00000>;
+		fd-size = <0x300000>;
+	};
+
+	// The framebuffer the UEFI scans (cont_splash_region@9c000000 in the reference's tree; 1080 x 2400, 4320 bytes a
+	// row). The loader prints "display W x H at ADDRESS" at start: if it says another address, this is the one to change.
+	loader {
+		fb-base = <0x9C000000>;
+	};
+
+	// The panel's light. The reference drives the panel's own brightness with DCS 0x51, two bytes, high byte first,
+	// 1 to 2047 (its devices/munch/drivers/display/hakios.munch_panel.c, from Android's dsi-panel-l11r-38-08-0a-dsc-cmd
+	// dtsi). The device tree this package was started from lists the panels of a whole reference board (the first,
+	// sw43404 WQHD, is NOT this phone's), so the values are the reference's. Until the clock offsets in soc.dtsi are
+	// checked on the phone, "soft" is the safe choice: change "dcs" to "soft" if backlight=1 says NOT SENT.
+	backlight {
+		type = "dcs";
+		panel-mode = "command";
+		min = <1>;
+		max = <2047>;
+		bytes = <2>;
+		byte-order = "msb-first";
+	};
+
+	// The keys on the PMICs, for the feature "buttons-pmic": SPMI slave << 8 | the high byte of the
+	// peripheral's registers. The power key is the PM8150's power-on block (qcom,pm8150@0, pon@800); a tool run on the
+	// tree picked the PMXPRAIRIE's (slave 8, 0x808), which is the modem's PMIC and has no key. Volume up is GPIO6 of the PM8150.
+	buttons {
+		pon = <0x008>;
+		pon-name = "the PM8150's power-on block";
+		volume-up = <0x0c5>;
+		volume-up-name = "GPIO6 of the PM8150";
+	};
+
+	// The touch controller, a FocalTech FT3658U on the SPI bus of serial engine 4 of the first QUP (spi@990000).
+	// Interrupt and reset are from the tree and agree with the reference's driver header (GPIO 39 and 33); the engine's
+	// clocks come from `tools/qupclocks.py gcc-sm8250.c 0 4` (Linux's gcc-sm8250.c); the pins and the two supplies
+	// are the reference's (hakios.munch_touch.c: GPIO 8-11, function "qup4"; vcc_i2c LDO1 "ldoc1" 1.8 V, vdd LDO10
+	// "ldoc10" 3.2 V, both through RPMh). The coordinates are left out: 1080 x 2400, the driver's default.
+	touch {
+		serial-engine = <0x00990000>;
+		clocks = <0x17004 0x17008 0x174cc>;
+		vote-register = <0x52008>;
+		votes = <9 8 6 7 14>;
+		bus-pins = <8 9 10 11>;                 // MISO, MOSI, clock, chip select: the order is the template's; check it
+		interrupt = <39>;
+		reset = <33>;
+		io-supply = "ldoc1";
+		analog-supply = "ldoc10";
+	};
+
+	// Throttling floors, one per CPU group (small, big, prime): the lowest rows of the three frequency tables the
+	// reference reads from the phone's tree (883.2, 825.6 and 844.8 MHz). A placeholder that lets thermal=1 run
+	// as a look; choose the real floors once the phone's own heat is known.
+	thermal {
+		floor-mhz = <883 825 844>;
+	};
+
+	// The PMIC's clock, read once at boot and never written: the PM8150's RTC_RW block (rtc@6000 of slave 0;
+	// the tree's pm8150_rtc node is a qcom,pm8941-rtc).
+	rtc {
+		peripheral = <0x060>;
+		name = "the PM8150's RTC";
+	};
+
+	// The vibration motor, an Awinic AW86927 at I2C address 0x5a on serial engine 15 (i2c@884000), driven by hand on its
+	// two pins. All of it is the reference's (its drivers/haptic/hakios.haptic.c, which describes the munch wiring)
+	// and agrees with the tree's aw8697_haptic@5A node for the reset (GPIO 130) and interrupt (GPIO 129) pins. The
+	// calibration is that one phone's motor: read yours from Android's log at boot (f0_cali_data).
+	haptic {
+		sda = <44>;
+		scl = <45>;
+		reset = <130>;
+		interrupt = <129>;
+		f0-calibration = <0x3e>;
+	};
+
+	// The audio DSP, for the feature "adsp": its reserved memory is from the tree (pil_adsp_region@8bb00000, as in the
+	// reference); the directory with this phone's adsp.mdt and its parts is yours to name. The kernel's adsp driver
+	// is written for the 7-series DSP's addresses: it needs work for an SM8250 before this is listed (see README.md).
+	// adsp {
+		// firmware = "fw-audio";
+		// memory = <0x8bb00000>;
+		// memory-size = <0x02500000>;
+	// };
+
+	// The microphones' codec, for the feature "mic-wcd938x": its reset pin is from the tree.
+	mic {
+		codec-reset = <32>;
+	};
+};
