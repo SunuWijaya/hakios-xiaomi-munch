@@ -60,7 +60,7 @@ typedef int thread_t;
 typedef int wait_result_t;
 static jmp_buf idle;
 static uint64_t now;
-static unsigned events[32];
+static unsigned events[64];
 static int quiet_printf(const char *format, ...) {(void)format; return 0;}
 #define printf quiet_printf
 static void hakios_wifi_tell(const char *format, ...) {(void)format;}
@@ -76,6 +76,13 @@ static int kernel_thread_start(void (*f)(void *,wait_result_t),void *p,thread_t 
 void thread_set_thread_name(thread_t t,const char *n) {(void)t;(void)n;}
 static void thread_deallocate(thread_t t) {(void)t;}
 static void nanoseconds_to_absolutetime(uint64_t n,uint64_t *v) {*v=n;}
+/* (12-02) hakios.apple80211.c's signal report every 5 s (wifi_rssi_event=1): a timer the test never fires */
+#define NSEC_PER_SEC 1000000000ull
+typedef void *thread_call_t;
+typedef void *thread_call_param_t;
+static thread_call_t thread_call_allocate(void (*f)(thread_call_param_t,thread_call_param_t),thread_call_param_t p) {(void)f;(void)p;return NULL;}
+static bool thread_call_enter_delayed(thread_call_t c,uint64_t d) {(void)c;(void)d;return false;}
+static void clock_interval_to_deadline(uint32_t n,uint64_t scale,uint64_t *d) {*d=now+n*scale;}
 static uint64_t mach_absolute_time(void) {return now;}
 static bool PE_parse_boot_argn(const char *n,void *v,int size) {(void)n;(void)v;(void)size;return false;}
 static int copyin(user_addr_t p,void *v,size_t n) {if(!p)return EFAULT;memcpy(v,(void *)p,n);return 0;}
@@ -88,7 +95,7 @@ static size_t mock_strlcat(char *d,const char *s,size_t n) {
  size_t a=strnlen(d,n),b=strlen(s);if(a<n){size_t k=b<n-a-1?b:n-a-1;memcpy(d+a,s,k);d[a+k]=0;}return a+b;
 }
 struct kev_msg {unsigned vendor_code,kev_class,kev_subclass,event_code;struct {unsigned data_length;void *data_ptr;} dv[5];};
-static int kev_post_msg(struct kev_msg *m) {assert(m->event_code<32);events[m->event_code]++;return 0;}
+static int kev_post_msg(struct kev_msg *m) {assert(m->event_code<64);events[m->event_code]++;return 0;}
 '''
 
 TESTS = r'''
