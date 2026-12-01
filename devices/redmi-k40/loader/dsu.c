@@ -55,8 +55,24 @@ partition_named(const char *name)
 
 #include "dsu_place.c"
 
+static void dsu_command_said(char *cmd);
+
+/* (2026-12-02) on the screen as well, as SAY() has it: what was found is for whoever looks at the phone (12-02 01:4x: an
+ * "oem dsu" on the old loader answered "no DSU image" and nothing said why) */
 static void
 dsu_command(char *cmd)
+{
+	int quiet = screen_quiet;
+
+	if (running_live == NULL) {
+		screen_quiet = 0;
+	}
+	dsu_command_said(cmd);
+	screen_quiet = quiet;
+}
+
+static void
+dsu_command_said(char *cmd)
 {
 	efi_block_io *data;
 	struct payload_info pi;
