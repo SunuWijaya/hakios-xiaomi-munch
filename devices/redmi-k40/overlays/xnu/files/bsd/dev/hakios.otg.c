@@ -15,7 +15,10 @@
  *           limit 0x1152 from 2000 mA down to 1000 mA (bits 2:0 = 1); only once the port is detached and the USB input
  *           has no VBUS from outside (a computer's or a charger's cable out); each write read back. An OTG fault or a
  *           VBUS error: sink only again for the rest of the run. At the run's end both registers are put back as found.
- *   otg=3.. not there yet: they act as otg=2. *
+ *   otg=3   and the controller as a USB host for a keyboard and a mouse (hakios.usbhost.c, hakios.usbhid.c),
+ *           with usb=2 (the loader lends the controller); hakios.usb.c then leaves it alone this run.
+ *   otg=4.. not there yet: they act as otg=3.
+ *
  * What the look is for (work/research/otg-plan-1130.md, step 1): how the firmware leaves the port's mode (sink only?
  * dual role?), what an adapter shows (attached, this phone the source, Rd seen), whether the DCDC and Type-C channels
  * are this system's (0) to write, whether the firmware on the loader's core turns the 5 V on by itself when a device
@@ -42,6 +45,8 @@ extern void thread_set_thread_name(thread_t thread, const char *name);
 
 void hakios_otg_init(void);
 void hakios_otg_quiesce(void);
+extern int hakios_usbhost_start(void);         /* hakios.usbhost.c: otg=3 */
+extern void hakios_usbhost_quiesce(void);
 
 static uint32_t level, xhci_wanted = 1;
 static volatile bool leaving;
@@ -254,7 +259,8 @@ give_up_writing(const char *why)
 
 /*
  * One register written and read back -- Type-C 0x44 or DCDC 0x52, nothing else: false (and no more writing) if not.
- * estoring': a register put back as the run found it, which is tried even after a write failed.
+ * 
+estoring': a register put back as the run found it, which is tried even after a write failed.
  */
 static bool
 spmi_write(struct peripheral *p, uint8_t reg, uint8_t value, bool restoring)
@@ -711,6 +717,10 @@ otg_thread(__unused void *parameter, __unused wait_result_t result)
 	if (pmic_ok) {
 		dual_role_step(&was);
 	}
+	/* otg=3: the controller as a host, the stack in a thread of its own (hakios.usbhost.c) */
+	if (level >= 3 && hakios_usbhost_start() != 0) {
+		say("otg=3: no host mode this run (above): the port as otg=2 has it\n");
+	}
 	for (;;) {
 		delay_for_interval(250, NSEC_PER_MSEC);
 		read_state(&now);
@@ -738,9 +748,9 @@ hakios_otg_init(void)
 		level = 0;
 		return;
 	}
-	if (level > 2) {
-		say("otg: otg=%u is not there yet: as otg=2\n", level);
-		level = 2;
+	if (level > 3) {
+		say("otg: otg=%u is not there yet: as otg=3\n", level);
+		level = 3;
 	}
 	if (kernel_thread_start(otg_thread, NULL, &thread) == KERN_SUCCESS) {
 		thread_set_thread_name(thread, "otg:otg_thread");
@@ -758,6 +768,7 @@ hakios_otg_quiesce(void)
 		return;
 	}
 	leaving = true;
+	hakios_usbhost_quiesce();       /* (the xHCI halted and the controller as found, first) */
 	say("otg: what this run saw (%llu looks, %llu changes, %llu reads failed; the last %u kept):\n", (unsigned long long)polls,
 	    (unsigned long long)changes, (unsigned long long)failures, noted < NOTES ? noted : NOTES);
 	for (unsigned i = noted > NOTES ? noted - NOTES : 0; i < noted; i++) {

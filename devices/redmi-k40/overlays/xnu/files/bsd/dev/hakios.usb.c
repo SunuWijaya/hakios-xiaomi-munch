@@ -1081,6 +1081,13 @@ hakios_usb_init(void)
 	look_controller();
 	look_smmu();
 	if (level >= 2) {
+		uint32_t otg = 0;
+
+		/* (2026-12-01) otg=3: the controller is the USB host's this run (hakios.usbhost.c), not a device's */
+		if (PE_parse_boot_argn("otg", &otg, sizeof(otg)) && otg >= 3) {
+			say("usb: otg=%u: the controller is left to host mode (hakios.usbhost.c)\n", otg);
+			return;
+		}
 		take_controller();
 	}
 }
