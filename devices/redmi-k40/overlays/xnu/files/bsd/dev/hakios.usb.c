@@ -306,6 +306,11 @@ extern int hakios_usbmux_publish(void);
 extern void hakios_usbmux_host(bool connected);
 extern void thread_set_thread_name(thread_t thread, const char *name);
 static volatile bool usb_taken;         /* /dev/hakios-usb is there, the thread runs */
+/*
+ * (2026-12-01, usb=2/3 with host mode: hakios.otg.c) The device side stopped while the port is a host's: the thread
+ * leaves the controller alone, and starts the device side from scratch when it is given back.
+ */
+static volatile bool usb_paused;
 static volatile bool mux_asked;         /* usb=3: a program gave the serial: the device side may start */
 static char mux_serial[48];
 static volatile int mux_pid = -1;       /* ... that program, the phone's USB mux, while it has the port */
@@ -536,7 +541,7 @@ usb_thread(__unused void *parameter, __unused wait_result_t result)
 		}
 	}
 	lck_mtx_lock(&usb_lock);
-	r = bring_up();
+	r = usb_paused ? 0 : bring_up();        /* (paused already: the loop below starts it when it is given back) */
 	lck_mtx_unlock(&usb_lock);
 	if (r != 0) {
 		say("usb: the controller could not be made ours (%d): %s\n", r, usb_owned ? "left stopped" : "not touched past its stop");
@@ -582,7 +587,26 @@ usb_thread(__unused void *parameter, __unused wait_result_t result)
 			lck_mtx_unlock(&usb_lock);
 			break;
 		}
-		r = bounce ? -10 : dwc3_poll(usb_dev, 64);
+		if (usb_paused) {
+			lck_mtx_unlock(&usb_lock);
+			delay(20000);
+			continue;
+		}
+		if (!usb_owned) {
+			/* (given back after host mode: the device side from scratch, as after a failure) */
+			r = bring_up();
+			say("usb: the port is a device again after host mode (%d)\n", r);
+			if (r != 0) {
+				usb_owned = false;
+				lck_mtx_unlock(&usb_lock);
+				say("usb: the controller does not start again: the port is gone until the run ends\n");
+				break;
+			}
+			restarted = true;
+			r = 0;
+		} else {
+			r = bounce ? -10 : dwc3_poll(usb_dev, 64);
+		}
 		if (r < 0) {
 			restarted = true;
 			/*
@@ -968,6 +992,33 @@ static const struct cdevsw usb_cdevsw = {
 	.d_ioctl = usbdev_ioctl, .d_stop = eno_stop, .d_reset = eno_reset, .d_select = usbdev_select,
 	.d_mmap = eno_mmap, .d_strategy = eno_strat, .d_type = 0
 };
+
+/*
+ * usb=2/3 with host mode (hakios.otg.c, 2026-12-01): the device side stopped for the host side (`pause`), or given
+ * back (the thread starts it from scratch within 20 ms). The stop is done here, under the lock, so that it is over
+ * when this returns. Nothing to do when this run has no device side.
+ */
+void hakios_usb_device_pause(bool pause);
+
+void
+hakios_usb_device_pause(bool pause)
+{
+	int r = 0;
+
+	if (!usb_taken) {
+		return;
+	}
+	lck_mtx_lock(&usb_lock);
+	if (pause && usb_owned && !usb_stopping) {
+		r = dwc3_stop(usb_dev);
+		usb_owned = false;
+	}
+	usb_paused = pause;
+	lck_mtx_unlock(&usb_lock);
+	if (pause) {
+		say("usb: the device side stopped%s: the port is a host's now\n", r == 0 ? "" : " (NOT CLEANLY)");
+	}
+}
 
 /*
  * The run's end (loader_return(), the other processors already off): the controller stopped. The lock is

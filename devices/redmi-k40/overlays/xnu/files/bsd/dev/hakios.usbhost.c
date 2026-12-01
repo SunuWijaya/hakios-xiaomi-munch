@@ -42,7 +42,8 @@ extern kern_return_t thread_terminate(thread_t thread);
 extern void loader_log_putc(char c);
 extern void thread_set_thread_name(thread_t thread, const char *name);
 
-int hakios_usbhost_start(void);
+int usb_exit(void);             /* (libpayload's, in its libpayload.h, not taken over: hakios.lp.usb.c) */
+int hakios_usbhost_start(bool automatic_roles);
 void hakios_usbhost_quiesce(void);
 void hakios_usbhost_counts(uint64_t *reports, uint64_t *keys, uint64_t *moves);
 
@@ -519,6 +520,45 @@ switch_back(void)
 	host_on = false;
 }
 
+/*
+ * usb=2/3 with host mode (2026-12-01, hakios.otg.c's roles): host mode when the port has a device on it, the device
+ * side again when it goes -- as often as that happens. otg=3: host mode once, as before, until the run ends.
+ */
+static bool automatic;
+static volatile bool host_wanted;               /* automatic: what hakios.otg.c asks for */
+static volatile bool host_active;               /* switched to host, the stack up or on its way */
+static unsigned host_entries;
+
+void hakios_usbhost_role(bool on);
+
+/* (hakios.otg.c's thread) host mode wanted or not; off: waits up to 3 s for the host side to be over */
+void
+hakios_usbhost_role(bool on)
+{
+	host_wanted = on;
+	for (int i = 0; !on && host_active && i < 300; i++) {
+		delay(10000);
+	}
+	if (!on && host_active) {
+		lp_say("usbhost: host mode did not end in 3 s\n");
+	}
+}
+
+static bool
+host_asked(void)
+{
+	return automatic ? host_wanted : hakios_otg_dual_role();
+}
+
+/* (automatic) a refused start: wait for the port to change before trying again */
+static void
+host_refused_wait(void)
+{
+	while (automatic && !leaving && host_wanted) {
+		delay(50000);
+	}
+}
+
 static void
 host_thread(__unused void *parameter, __unused wait_result_t result)
 {
@@ -527,68 +567,105 @@ host_thread(__unused void *parameter, __unused wait_result_t result)
 
 	nanoseconds_to_absolutetime(60ull * NSEC_PER_SEC, &minute);
 	host_thread_self = current_thread();
-	/* not before the port has been free once (the computer's cable out: otg=2's dual role on), so not while the
-	 * loader's computer is on it, and with the run's log over Wi-Fi going by then */
-	while (!leaving && !hakios_otg_dual_role()) {
-		if (!said) {
-			said = true;
-			lp_say("usbhost: waiting for the port to be free (the computer's cable out) before host mode\n");
+	for (;;) {
+		/* otg=3: not before the port has been free once (the computer's cable out: otg=2's dual role on), so not
+		 * while the loader's computer is on it, and with the run's log over Wi-Fi going by then */
+		while (!leaving && !host_asked()) {
+			if (!said && !automatic) {
+				said = true;
+				lp_say("usbhost: waiting for the port to be free (the computer's cable out) before host mode\n");
+			}
+			delay(automatic ? 20000 : 250000);
 		}
-		delay(250000);
-	}
-	if (leaving || !dwc_readable()) {
-		if (!leaving) {
+		if (leaving) {
+			break;
+		}
+		if (!dwc_readable()) {
 			lp_say("usbhost: the controller's power or clocks are off now: no host mode\n");
+			if (!automatic) {
+				break;
+			}
+			host_refused_wait();
+			continue;
 		}
-		thread_terminate(current_thread());
-		return;
-	}
-	stepping = true;
-	if (!switch_to_host()) {
-		switch_back();
+		host_active = true;
+		host_entries++;
+		stepping = host_entries == 1;
+		if (!switch_to_host()) {
+			switch_back();
+			host_active = false;
+			stepping = false;
+			if (!automatic) {
+				break;
+			}
+			host_refused_wait();
+			continue;
+		}
+		lp_say("usbhost: libpayload's xhci_init\n");
+		host = xhci_init((unsigned long)dwc);
+		if (host == NULL) {
+			lp_say("usbhost: the xHCI did not start (libpayload's xhci_init): host mode given up\n");
+			switch_back();
+			host_active = false;
+			stepping = false;
+			if (!automatic) {
+				break;
+			}
+			host_refused_wait();
+			continue;
+		}
+		xhci_started = true;
+		lp_say("usbhost: the xHCI runs (host mode %u); polling every %u us for devices and their reports\n", host_entries,
+		    poll_us);
+		/* (no waits after the lines from here: 12-01 run 211255, a hub's debounce -- a look every ms for up to 1.5 s, each
+		 * "Unstable connection" said -- took 1.5 s a look with them, and the first poll never ended) */
 		stepping = false;
-		thread_terminate(current_thread());
-		return;
-	}
-	lp_say("usbhost: libpayload's xhci_init\n");
-	host = xhci_init((unsigned long)dwc);
-	if (host == NULL) {
-		lp_say("usbhost: the xHCI did not start (libpayload's xhci_init): host mode given up\n");
-		switch_back();
-		stepping = false;
-		thread_terminate(current_thread());
-		return;
-	}
-	xhci_started = true;
-	lp_say("usbhost: the xHCI runs; polling every %u us for devices and their reports\n", poll_us);
-	/* (no waits after the lines from here: 12-01 run 211255, a hub's debounce -- a look every ms for up to 1.5 s, each
-	 * "Unstable connection" said -- took 1.5 s a look with them, and the first poll never ended) */
-	stepping = false;
-	while (!leaving) {
-		usb_poll();
-		polls++;
-		now = mach_absolute_time();
-		if (now - said_at > 5 * minute) {
-			uint64_t reports = 0, keys = 0, moves = 0;
+		while (!leaving && (!automatic || host_wanted)) {
+			usb_poll();
+			polls++;
+			now = mach_absolute_time();
+			if (now - said_at > 5 * minute) {
+				uint64_t reports = 0, keys = 0, moves = 0;
 
-			hakios_usbhost_counts(&reports, &keys, &moves);
-			said_at = now;
-			lp_say("usbhost: %llu polls; %llu reports, %llu keys, %llu pointer reports so far; DMA pool used up to "
-			    "%u KB\n", (unsigned long long)polls, (unsigned long long)reports, (unsigned long long)keys,
-			    (unsigned long long)moves, (pool_peak * GRANULE) >> 10);
+				hakios_usbhost_counts(&reports, &keys, &moves);
+				said_at = now;
+				lp_say("usbhost: %llu polls; %llu reports, %llu keys, %llu pointer reports so far; DMA pool used up to "
+				    "%u KB\n", (unsigned long long)polls, (unsigned long long)reports, (unsigned long long)keys,
+				    (unsigned long long)moves, (pool_peak * GRANULE) >> 10);
+			}
+			delay((int)poll_us);
 		}
-		delay((int)poll_us);
+		if (leaving) {
+			break;          /* (hakios_usbhost_quiesce() puts the controller back) */
+		}
+		/*
+		 * The device went (automatic): libpayload's usb_exit() -- every device detached (the HID driver lets go of
+		 * keys and buttons and says how many are left: iOS's services go), the xHCI halted, the stack's memory back
+		 * in the pool -- then the controller as it was found, for the device side.
+		 */
+		usb_exit();
+		host = NULL;
+		xhci_started = false;
+		switch_back();
+		host_active = false;
+		lp_say("usbhost: host mode %u over (%llu polls so far): the controller back for the device side; DMA pool used "
+		    "up to %u KB\n", host_entries, (unsigned long long)polls, (pool_peak * GRANULE) >> 10);
 	}
 	thread_terminate(current_thread());
 }
 
-/* otg=3: the controller into host mode and the stack started (in a thread of its own); 0 if it is running */
+/*
+ * The controller into host mode and the stack started, in a thread of its own; 0 if it is running.
+ * otg=3 (`automatic_roles` false): once the port has been free, until the run ends. usb=2/3 with host mode (true):
+ * whenever hakios.otg.c asks (hakios_usbhost_role()).
+ */
 int
-hakios_usbhost_start(void)
+hakios_usbhost_start(bool automatic_roles)
 {
 	uint32_t lent = 0, id;
 	thread_t thread;
 
+	automatic = automatic_roles;
 	PE_parse_boot_argn("otg_debug", &lp_debugging, sizeof(lp_debugging));
 	PE_parse_boot_argn("otg_poll_us", &poll_us, sizeof(poll_us));
 	poll_us = poll_us < 500 ? 500 : poll_us > 20000 ? 20000 : poll_us;

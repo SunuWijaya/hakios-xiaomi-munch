@@ -17,7 +17,9 @@
  *           VBUS error: sink only again for the rest of the run. At the run's end both registers are put back as found.
  *   otg=3   and the controller as a USB host for a keyboard and a mouse (hakios.usbhost.c, hakios.usbhid.c),
  *           with usb=2 (the loader lends the controller); hakios.usb.c then leaves it alone this run.
- *   otg=4.. not there yet: they act as otg=3.
+ *   otg=4.. act as otg=3.
+ *   usb=2 / usb=3 alone (2026-12-01): otg=2's dual role, and the controller a host whenever a device is on the port
+ *           and the device side usb= asks for otherwise (role_step()); usb_host=0: never a host.
  *
  * What the look is for (work/research/otg-plan-1130.md, step 1): how the firmware leaves the port's mode (sink only?
  * dual role?), what an adapter shows (attached, this phone the source, Rd seen), whether the DCDC and Type-C channels
@@ -45,10 +47,20 @@ extern void thread_set_thread_name(thread_t thread, const char *name);
 
 void hakios_otg_init(void);
 void hakios_otg_quiesce(void);
-extern int hakios_usbhost_start(void);         /* hakios.usbhost.c: otg=3 */
+extern int hakios_usbhost_start(bool automatic_roles);        /* hakios.usbhost.c: otg=3, or usb=2/3's host mode */
 extern void hakios_usbhost_quiesce(void);
+extern void hakios_usbhost_role(bool on);
+extern void hakios_usb_device_pause(bool pause);              /* hakios.usb.c */
 
 static uint32_t level, xhci_wanted = 1;
+/*
+ * (2026-12-01, the owner's pick) usb=2 / usb=3 with host mode: no otg= needed. The port is dual role as with otg=2,
+ * and the controller goes back and forth by what is on it (role_step()): a device or an adapter (this phone the
+ * source, Rd seen) -> USB host (hakios.usbhost.c); anything else (a computer, a charger, nothing) -> the device side
+ * that usb= asks for (hakios.usb.c: a serial port, or an iPhone). usb_host=0: the device side only, as before. Only
+ * with the controller lent (usbfree=1). The port's every change is not said then (otg_verbose=1 says it).
+ */
+static bool auto_roles, quiet;
 static volatile bool leaving;
 static uint64_t polls, changes, failures;
 
@@ -566,6 +578,9 @@ compare(const struct state *was, const struct state *now)
 		return;
 	}
 	changes++;
+	if (quiet) {
+		return;         /* (usb=2/3 with host mode: the roles are said, not the port's every change) */
+	}
 	if (changes > MAX_SAID_CHANGES) {
 		if (changes % 100 == 0) {
 			say("otg: %llu changes so far (no longer said one by one)\n", (unsigned long long)changes);
@@ -653,11 +668,51 @@ dual_role_step(const struct state *s)
 	}
 	mode_written = true;
 	dual_role = true;
-	if (level >= 3 && host_refused) {
+	if ((level >= 3 || auto_roles) && host_refused) {
 		note("otg=3: no host mode this run; at the kernel's start: %s", hakios_usbhost_refusal());
 	}
 	note("otg=2: the port is free: boost limit %#04x -> %#04x (1000 mA), Type-C mode %#04x -> %#04x (dual role, try sink)",
 	    limit_found, (limit_found & ~7) | OTG_LIMIT_1000MA, mode_found, (mode_found & ~TC_MODE_MASK) | TC_MODE_DRP_TRY_SINK);
+}
+
+/* ---- usb=2/3 with host mode: the controller's role by what is on the port ------------------------------------------- */
+
+enum role { ROLE_DEVICE, ROLE_HOST };
+static enum role role = ROLE_DEVICE;            /* (the run starts on the loader's computer: a device) */
+static unsigned role_looks;                     /* looks in a row that asked for the other role */
+static bool host_started;                       /* hakios_usbhost_start() went through */
+
+/*
+ * Two looks in a row (half a second) before a change, so that the port's own toggling as a dual-role port with
+ * nothing on it is never taken for a device. Host: attached, this phone the source, and a device's Rd on a CC line
+ * (Rd alone, or Rd + Ra: a hub's or a powered cable's). Device: anything else -- and always while the port is not
+ * dual role (before the computer's cable has first been pulled, or after a fault made it sink only again).
+ */
+static void
+role_step(const struct state *s)
+{
+	bool device_on_port = dual_role && s->tc[3] != 0xff && (s->tc[3] & 0x20) != 0 && s->tc[5] != 0xff &&
+	    (s->tc[5] & 0x41) == 0x41 && s->tc[2] != 0xff && (s->tc[2] & 0x0c) != 0;
+	enum role want = device_on_port ? ROLE_HOST : ROLE_DEVICE;
+
+	if (want == role || !host_started) {
+		role_looks = 0;
+		return;
+	}
+	if (++role_looks < 2) {
+		return;
+	}
+	role_looks = 0;
+	role = want;
+	if (want == ROLE_HOST) {
+		note("usb: a device on the port (%s): host mode", partner(s->tc[2]));
+		hakios_usb_device_pause(true);          /* (the device side stopped first: one owner at a time) */
+		hakios_usbhost_role(true);
+	} else {
+		note("usb: the port has no device now: the device side again");
+		hakios_usbhost_role(false);             /* (waits for the host side to be over) */
+		hakios_usb_device_pause(false);
+	}
 }
 
 /* ---- the start ----------------------------------------------------------------------------------------------------- */
@@ -731,10 +786,14 @@ otg_thread(__unused void *parameter, __unused wait_result_t result)
 	if (pmic_ok) {
 		dual_role_step(&was);
 	}
-	/* otg=3: the controller as a host, the stack in a thread of its own (hakios.usbhost.c) */
-	if (level >= 3 && hakios_usbhost_start() != 0) {
-		host_refused = true;
-		say("otg=3: no host mode this run (above): the port as otg=2 has it\n");
+	/* otg=3, or usb=2/3 with host mode: the controller as a host, the stack in a thread of its own (hakios.usbhost.c) */
+	if (level >= 3 || auto_roles) {
+		if (hakios_usbhost_start(auto_roles) != 0) {
+			host_refused = true;
+			say("otg: no host mode this run (above): the port as otg=2 has it\n");
+		} else {
+			host_started = true;
+		}
 	}
 	for (;;) {
 		delay_for_interval(250, NSEC_PER_MSEC);
@@ -743,6 +802,9 @@ otg_thread(__unused void *parameter, __unused wait_result_t result)
 		compare(&was, &now);
 		if (pmic_ok) {
 			dual_role_step(&now);
+		}
+		if (auto_roles) {
+			role_step(&now);
 		}
 		was = now;
 		if (polls % (4 * 300) == 0) {           /* every 5 minutes */
@@ -760,8 +822,20 @@ hakios_otg_init(void)
 	thread_t thread;
 
 	if (!PE_parse_boot_argn("otg", &level, sizeof(level)) || level == 0) {
+		uint32_t usb = 0, lent = 0, host = 1, verbose = 0;
+
 		level = 0;
-		return;
+		/* usb=2 / usb=3 with host mode (auto_roles, above), unless usb_host=0 */
+		if (!PE_parse_boot_argn("usb", &usb, sizeof(usb)) || (usb != 2 && usb != 3) ||
+		    !PE_parse_boot_argn("usbfree", &lent, sizeof(lent)) || lent != 1 ||
+		    (PE_parse_boot_argn("usb_host", &host, sizeof(host)) && host == 0)) {
+			return;
+		}
+		level = 2;
+		auto_roles = true;
+		quiet = !(PE_parse_boot_argn("otg_verbose", &verbose, sizeof(verbose)) && verbose != 0);
+		say("otg: usb=%u with host mode: a device on the port makes it a USB host, a computer a %s (usb_host=0: never "
+		    "a host)\n", usb, usb == 3 ? "iPhone's port" : "serial port");
 	}
 	if (level > 3) {
 		say("otg: otg=%u is not there yet: as otg=3\n", level);
