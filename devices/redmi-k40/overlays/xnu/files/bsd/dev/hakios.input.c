@@ -79,12 +79,37 @@ extern void loader_return(void);
 static thread_call_t exit_call;
 static uint32_t fingers_down;           /* one bit for each finger a driver says is down */
 
+/*
+ * (2026-12-02) The run's end from here (five fingers, kern.hakios.leave) as loader_return_after's and the host's "stop"
+ * have it: the DSPs stopped in order from a thread that may wait -- each asked to stop and acknowledging it before
+ * TrustZone shuts it down -- not only at loader_return()'s quiesce (interrupts off, a short wait). Until now the five
+ * fingers stopped the GPU only: the audio DSP then often went without acknowledging, and the next kernel of the session
+ * does not start such a one again (hakios.adsp.c step_header: no sound, run 235328 after 231252's five fingers); and
+ * both resets of a session's next kernel 30-40 s in (runs 204150, 220045) came after a five-finger end.
+ */
+extern void hakios_var_save_on_return(void);
+extern void hakios_wifi_stop(void);
+extern void hakios_adsp_stop(void);
+extern void hakios_slpi_stop(void);
+extern void hakios_mpss_stop(void);
+
+static void
+orderly_return(void)
+{
+	hakios_var_save_on_return();
+	hakios_adreno_stop();
+	hakios_wifi_stop();
+	hakios_adsp_stop();
+	hakios_slpi_stop();
+	hakios_mpss_stop();
+	loader_return();
+}
+
 static void
 exit_hold_elapsed(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
 {
 	printf("\n--- %d fingers held on the screen for %d ms: back to the loader ---\n", EXIT_FINGERS, EXIT_HOLD_MS);
-	hakios_adreno_stop();
-	loader_return();
+	orderly_return();
 }
 
 /* With touch_lock held. */
@@ -445,8 +470,7 @@ static void
 leave_elapsed(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
 {
 	printf("\n--- sysctl kern.hakios.leave=1: back to the loader ---\n");
-	hakios_adreno_stop();
-	loader_return();
+	orderly_return();
 }
 
 SYSCTL_DECL(_kern_hakios);
