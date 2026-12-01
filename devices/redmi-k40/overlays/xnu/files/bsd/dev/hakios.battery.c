@@ -33,6 +33,17 @@ hakios_battery_temperature(void)
 	return battery_temperature_c;
 }
 
+/* (12-02) for the haptic driver's fault lines: the battery and the charger as last reported */
+void
+hakios_battery_now(int *mv, int *ma, int *c, int *status, int *soc)
+{
+	*mv = battery_voltage_mv;
+	*ma = battery_current_ma;
+	*c = battery_temperature_c;
+	*status = battery_charger_action;
+	*soc = battery_soc_percent;
+}
+
 SYSCTL_NODE(_kern, OID_AUTO, hakios, CTLFLAG_RW | CTLFLAG_LOCKED, 0, "redwood phone bits");
 SYSCTL_INT(_kern_hakios, OID_AUTO, battery_soc, CTLFLAG_RD | CTLFLAG_LOCKED,
     &battery_soc_percent, 0, "battery state of charge, 0..100 percent, or -1 if unknown");

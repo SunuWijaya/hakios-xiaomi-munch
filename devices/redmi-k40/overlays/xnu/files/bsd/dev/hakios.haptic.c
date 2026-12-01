@@ -498,9 +498,19 @@ healthy(const char *when)
 		return false;
 	}
 	if (flags & SYSINT_FAULTS) {
+		int mv, ma, c, status, soc;
+
 		say("haptic: %s: the chip reports %#04x:%s%s%s%s%s\n", when, flags, flags & 0x80 ? " BOOST SHORT CIRCUIT" : "",
 		    flags & 0x40 ? " BOOST OVER-VOLTAGE" : "", flags & 0x20 ? " UNDER-VOLTAGE" : "", flags & 0x04 ? " OVER-CURRENT" : "",
 		    flags & 0x02 ? " OVER-TEMPERATURE" : "");
+		/*
+		 * (12-02) The boost faults come in stretches of hours -- the 12-01 day, 12-02 from 03:22 -- with the same kernel,
+		 * arguments and chip set-up as runs without any; most of the faulty ones began near a full battery on the
+		 * computer's USB. So each fault says what the battery and the charger were doing (the DSP's last report).
+		 */
+		hakios_battery_now(&mv, &ma, &c, &status, &soc);
+		say("haptic: at that fault the battery: %d mV, %d mA, %d C, %d%%, status %d (1 charging, 2 discharging, "
+		    "3 not charging, 4 full)\n", mv, ma, c, soc, status);
 		faulted = (flags & SYSINT_FAULTS) == 0x80;      /* (a boost short circuit alone: see recover()) */
 		give_up("a fault");
 		return false;
@@ -650,8 +660,13 @@ umi_report_status(const char *when)
 	uint8_t status = 0;
 
 	if (get(0x01, &status)) {
+		/*
+		 * (12-02) In standby SYSST is 0x30 in every run, as found right after the reset (UVLS and FIFO almost empty):
+		 * the UVLO bit there is the standby's, not a low supply -- umi_activate() looks at it again once active, and
+		 * it is clear then in every run that played. The VBAT measurement above is the supply.
+		 */
 		say("haptic: %s: AW8697 SYSST=%#04x%s\n", when, status,
-		    status & 0x20 ? " (VDD below UVLO threshold)" : "");
+		    status & 0x20 ? " (its UVLO bit, as in every standby: checked again once active)" : "");
 	}
 }
 
