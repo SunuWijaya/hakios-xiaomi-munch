@@ -68,6 +68,27 @@ dsu_command(char *cmd)
 		fb_reply("FAIL", "no DSU image (see oem log)");
 		return;
 	}
+	/*
+	 * (2026-12-02) Is it written in plaintext, as libfiemap is said to write it beneath dm-default-key? The image's first
+	 * block is an APFS container superblock ("NXSB" at 32) if so; on this phone's encrypted userdata a file read raw is
+	 * noise (darwinfile.c's trouble). Never loaded otherwise.
+	 */
+	{
+		uint64_t bs = data->media->block_size, n = bs < 4096 ? 4096 : bs;
+		int apfs;
+
+		if (bs < 512 || n > sizeof(ufs_buffer) || dsu_read(data, 0, n, ufs_buffer) != 0) {
+			fb_reply("FAIL", "system_gsi's first block cannot be read");
+			return;
+		}
+		apfs = memcmp(ufs_buffer + 32, "NXSB", 4) == 0;
+		print("dsu: system_gsi's first block %s\n", apfs ? "is an APFS container (NXSB): in plaintext on the storage" :
+		    "is NOT an APFS container: encrypted on the storage, or not this port's image");
+		if (!apfs) {
+			fb_reply("FAIL", "system_gsi is not a plaintext APFS image (see oem log)");
+			return;
+		}
+	}
 	if (!starts_with(cmd, "oem dsu load ")) {
 		fb_reply("OKAY", "");
 		return;
