@@ -38,6 +38,7 @@
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <time.h>
+#include <notify.h>
 #include <sys/un.h>
 #include <unistd.h>
 
@@ -433,6 +434,38 @@ tcp_input(const uint8_t *p, size_t len)
 }
 
 /*
+ * (2026-12-02) The computer's Pair answered PasswordProtected (the phone at its lock screen at boot, passcode or not):
+ * the computer then waits on the notification proxy for com.apple.mobile.lockdown.request_pair (run 005106: its
+ * ObserveNotification), which this port's lockdownd does not post once the phone is unlocked -- nothing came, no
+ * "Trust This Computer?", and Apple's service kept the phone out of its device list for the rest of the run. So it is
+ * posted from here, every 10 s for up to 10 minutes after such an answer, until a Pair is answered otherwise: while the
+ * phone is still locked the computer only hears PasswordProtected again; once it is unlocked lockdownd asks to trust
+ * it (run 010054: the dialog came up 26 s after the first answer, Trust tapped, the Pair went through, and Apple's
+ * service listed the phone).
+ */
+static time_t pair_wait_until, pair_nudged;
+
+static void
+pair_nudge(void)
+{
+	time_t now = time(NULL);
+
+	if (pair_wait_until == 0) {
+		return;
+	}
+	if (now > pair_wait_until) {
+		pair_wait_until = 0;
+		say("lockdown: no Pair went through in 10 minutes: request_pair no longer posted");
+		return;
+	}
+	if (now - pair_nudged >= 10) {
+		pair_nudged = now;
+		(void)notify_post("com.apple.mobile.lockdown.request_pair");
+		say("lockdown: request_pair posted (the computer's Pair was answered PasswordProtected)");
+	}
+}
+
+/*
  * (2026-12-02) What goes to and from lockdownd (port 62078) before its session's TLS, for the log: the request's name,
  * a service's, an error, a value's key -- never anything else (pair records, certificates, values). Apple's service on
  * the computer dropped the phone from its list minutes into a run (USB still there): which exchange came last.
@@ -463,6 +496,22 @@ peek_lockdown(const char *way, const uint8_t *data, size_t n)
 	}
 	if (used > 0) {
 		say("plist on %s: %s", way, found);
+	}
+	if (used > 0 && strstr(way, "62078 to the computer") != NULL && strstr(found, "Request=Pair") != NULL &&
+	    strstr(found, "Request=PairingStatus") == NULL) {
+		if (strstr(found, "Error=PasswordProtected") != NULL) {
+			if (pair_wait_until == 0) {
+				pair_wait_until = time(NULL) + 600;
+				pair_nudged = time(NULL);
+			}
+		} else if (pair_wait_until != 0) {
+			/* (run 010054: PairingDialogResponsePending = "Trust This Computer?" is up; from there on lockdownd posts
+			 * request_pair itself once it is answered, and the computer's next Pair goes through or is refused) */
+			pair_wait_until = 0;
+			say("lockdown: the computer's Pair %s", strstr(found, "Error=") == NULL ? "went through" :
+			    strstr(found, "Error=PairingDialogResponsePending") != NULL ? "brought up the Trust dialog" :
+			    "was answered with another error");
+		}
 	}
 }
 
@@ -608,6 +657,7 @@ main(int argc, char **argv)
 		int top = port;
 		struct timeval second = { 1, 0 };
 
+		pair_nudge();
 		FD_ZERO(&readable);
 		FD_ZERO(&writable);
 		fds[n].fd = port;
