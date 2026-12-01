@@ -10,9 +10,12 @@
 #include <sys/errno.h>
 #include <sys/proc.h>
 #include <sys/hakios.input.h>
+#include <sys/param.h>
 #include <sys/systm.h>
+#include <sys/sysctl.h>
 #include <sys/uio.h>
 #include <pexpert/pexpert.h>
+#include <vm/memory_types.h>
 
 #define TOUCH_QUEUE     512             /* records; a power of two */
 
@@ -331,6 +334,161 @@ static const struct cdevsw touch_cdevsw = {
 	.d_mmap = eno_mmap, .d_strategy = eno_strat, .d_type = 0
 };
 
+/*
+ * (2026-12-01) For the computer when the loader's USB link is the kernel's -- usb=3 is in the daily line since then, and
+ * with it the loader lends the controller for every run, its "oem screenshot" and "stop" with it. Through usbsh over
+ * Apple's usbmux instead (tools/usbmux.py, tools/netshot.py; usbsh -l 2323 of the test roots, whose port usbmux.c
+ * reaches on 127.0.0.1):
+ *
+ *   /dev/hakios-screen (root only): what the display shows. VIG0's source as alioth_dsi.c last wrote it (never the
+ *     engine's registers: they may be unclocked with the display off), read only where the loader's screenshot reads,
+ *     the display's reserved memory or the scan-out slots (fb_slots_pa=). A 32-byte header -- "HKSCREEN", then
+ *     little-endian 32-bit version 1, width, height, row stride, 0, 0 -- and stride x height bytes, as the loader's.
+ *   sysctl kern.hakios.leave=1 (root only): the run ends, as with five fingers held.
+ */
+extern int alioth_shown(uint64_t *phys, uint32_t *width, uint32_t *height, uint32_t *stride);
+extern vm_offset_t ml_io_map_unmappable(vm_offset_t phys_addr, vm_size_t size, unsigned int flags);
+extern void hakios_adreno_stop(void);
+
+#define SCREEN_DISPLAY_LO       0x9C000000ULL           /* the display's reserved memory, as loader.c's oem screenshot */
+#define SCREEN_DISPLAY_HI       0x9E300000ULL
+#define SCREEN_SLOT_BYTES       0xC80000ULL             /* = kSlotBytes (MiniIOMobileFramebuffer.cpp) */
+#define SCREEN_HEADER           32
+
+static vm_offset_t screen_display_va, screen_slots_va;
+static uint64_t screen_slots_pa, screen_slots_bytes;
+static struct {
+	vm_offset_t va;                 /* the frame's first byte, mapped */
+	uint32_t width, height, stride;
+	bool open;
+} shot;
+static LCK_MTX_DECLARE(shot_lock, &touch_lck_grp);
+
+/* the frame VIG0 scans, mapped (write-combining, as the GPU's writes are read back): 0 if outside both places */
+static vm_offset_t
+screen_frame(uint32_t *width, uint32_t *height, uint32_t *stride)
+{
+	uint64_t pa, bytes;
+
+	if (!alioth_shown(&pa, width, height, stride) || *width == 0 || *height == 0 || *stride < *width * 4) {
+		return 0;
+	}
+	bytes = (uint64_t)*stride * *height;
+	if (screen_display_va != 0 && pa >= SCREEN_DISPLAY_LO && pa + bytes <= SCREEN_DISPLAY_HI) {
+		return screen_display_va + (vm_offset_t)(pa - SCREEN_DISPLAY_LO);
+	}
+	if (screen_slots_va != 0 && pa >= screen_slots_pa && pa + bytes <= screen_slots_pa + screen_slots_bytes) {
+		return screen_slots_va + (vm_offset_t)(pa - screen_slots_pa);
+	}
+	return 0;
+}
+
+static int
+screen_open(__unused dev_t dev, __unused int flags, __unused int type, struct proc *p)
+{
+	int error = 0;
+
+	if (proc_suser(p) != 0) {
+		return EPERM;   /* (root only, besides the node's 0600) */
+	}
+	lck_mtx_lock(&shot_lock);
+	if (shot.open) {
+		error = EBUSY;
+	} else if ((shot.va = screen_frame(&shot.width, &shot.height, &shot.stride)) == 0) {
+		error = ENXIO;          /* (nothing known shown, or outside the places it may be read) */
+	} else {
+		shot.open = true;
+	}
+	lck_mtx_unlock(&shot_lock);
+	return error;
+}
+
+static int
+screen_close(__unused dev_t dev, __unused int flags, __unused int mode, __unused struct proc *p)
+{
+	lck_mtx_lock(&shot_lock);
+	shot.open = false;
+	lck_mtx_unlock(&shot_lock);
+	return 0;
+}
+
+static int
+screen_read(__unused dev_t dev, struct uio *uio, __unused int ioflag)
+{
+	uint32_t header[SCREEN_HEADER / 4] = { 0, 0, 1, shot.width, shot.height, shot.stride, 0, 0 };   /* ("HKSCREEN" below) */
+	uint64_t total = SCREEN_HEADER + (uint64_t)shot.stride * shot.height;
+	int error = 0;
+
+	memcpy(header, "HKSCREEN", 8);
+	while (error == 0 && uio_resid(uio) > 0 && (uint64_t)uio_offset(uio) < total) {
+		uint64_t at = (uint64_t)uio_offset(uio);
+		uint64_t n = MIN((uint64_t)uio_resid(uio), at < SCREEN_HEADER ? SCREEN_HEADER - at : MIN(total - at, 65536));
+
+		if (at < SCREEN_HEADER) {
+			error = uiomove((char *)header + at, (int)n, uio);
+		} else {
+			error = uiomove((char *)(shot.va + (vm_offset_t)(at - SCREEN_HEADER)), (int)n, uio);
+		}
+	}
+	return error;
+}
+
+static const struct cdevsw screen_cdevsw = {
+	.d_open = screen_open, .d_close = screen_close, .d_read = screen_read, .d_write = eno_rdwrt,
+	.d_ioctl = eno_ioctl, .d_stop = eno_stop, .d_reset = eno_reset, .d_select = eno_select,
+	.d_mmap = eno_mmap, .d_strategy = eno_strat, .d_type = 0
+};
+
+static thread_call_t leave_call;
+
+static void
+leave_elapsed(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
+{
+	printf("\n--- sysctl kern.hakios.leave=1: back to the loader ---\n");
+	hakios_adreno_stop();
+	loader_return();
+}
+
+SYSCTL_DECL(_kern_hakios);
+
+static int
+leave_sysctl(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int arg2, struct sysctl_req *req)
+{
+	int value = 0, error = sysctl_handle_int(oidp, &value, 0, req);
+
+	if (error != 0 || req->newptr == USER_ADDR_NULL) {
+		return error;
+	}
+	if (value == 1 && leave_call != NULL) {
+		(void)thread_call_enter(leave_call);    /* (not from this thread: it is a program's, in a system call) */
+	}
+	return 0;
+}
+
+SYSCTL_PROC(_kern_hakios, OID_AUTO, leave, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, leave_sysctl, "I",
+    "1: the run ends, back to the loader (as five fingers held)");
+
+static void
+hakios_screen_init(void)
+{
+	int major = cdevsw_add(-1, &screen_cdevsw);
+	uint64_t slots_pa = 0;
+	uint32_t slots = 0;
+
+	screen_display_va = ml_io_map_unmappable((vm_offset_t)SCREEN_DISPLAY_LO, SCREEN_DISPLAY_HI - SCREEN_DISPLAY_LO,
+	    VM_WIMG_WCOMB);
+	if (PE_parse_boot_argn("fb_slots_pa", &slots_pa, sizeof(slots_pa)) && slots_pa != 0 &&
+	    PE_parse_boot_argn("fb_slots_more", &slots, sizeof(slots)) && slots > 0 && slots <= 4) {
+		screen_slots_pa = slots_pa;
+		screen_slots_bytes = slots * SCREEN_SLOT_BYTES;
+		screen_slots_va = ml_io_map_unmappable((vm_offset_t)slots_pa, (vm_size_t)screen_slots_bytes, VM_WIMG_WCOMB);
+	}
+	leave_call = thread_call_allocate(leave_elapsed, NULL);
+	if (major < 0 || devfs_make_node(makedev(major, 0), DEVFS_CHAR, UID_ROOT, GID_WHEEL, 0600, "hakios-screen") == NULL) {
+		printf("hakios-screen: cannot create the device\n");
+	}
+}
+
 extern void umi_touch_init(void);
 extern void umi_keys_init(void);
 extern void hakios_prof_init(void);
@@ -351,6 +509,7 @@ hakios_input_init(void)
 		printf("hakios-touch: five fingers held do not end the run (touch_exit=0)\n");
 	}
 	touch_sync_call = thread_call_allocate_with_priority(touch_sync_elapsed, NULL, THREAD_CALL_PRIORITY_HIGH);
+	hakios_screen_init();
 	hakios_cpufreq_init();
 	hakios_virtio_input_init();
 	umi_touch_init();

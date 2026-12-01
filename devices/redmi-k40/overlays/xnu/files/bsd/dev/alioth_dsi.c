@@ -903,12 +903,42 @@ int alioth_flip_to(uint64_t phys, uint32_t timeout_us);
 int alioth_flip_wait(uint32_t timeout_us);
 
 static inline uint32_t md_rd(uint32_t off) { return *(volatile uint32_t *)(mdss + off); }
+
+/*
+ * (2026-12-01) What VIG0 was last told to scan, as written here: hakios.screen.c's screenshot reads it, so that it never
+ * touches the display engine's registers (they may be unclocked while the display is off). 0 until the first look.
+ */
+static volatile uint32_t shown_addr, shown_size, shown_stride;
+
 static inline void
 md_wr(uint32_t off, uint32_t v)
 {
 	__asm__ volatile("dsb sy" ::: "memory");       /* the pixels before the address */
 	*(volatile uint32_t *)(mdss + off) = v;
 	__asm__ volatile("dsb sy" ::: "memory");
+	if (off == VIG0_OFF + SSPP_SRC0_ADDR) {
+		shown_addr = v;
+	} else if (off == VIG0_OFF + SSPP_SRC_SIZE) {
+		shown_size = v;
+	} else if (off == VIG0_OFF + SSPP_SRC_YSTRIDE0) {
+		shown_stride = v & 0xffff;
+	}
+}
+
+/* VIG0's source as last written (and as found at the start): its physical address, size and row stride; 0 if unknown */
+int alioth_shown(uint64_t *phys, uint32_t *width, uint32_t *height, uint32_t *stride);
+
+int
+alioth_shown(uint64_t *phys, uint32_t *width, uint32_t *height, uint32_t *stride)
+{
+	if (shown_addr == 0 || shown_size == 0 || shown_stride == 0) {
+		return 0;
+	}
+	*phys = shown_addr;
+	*width = shown_size & 0xffff;
+	*height = shown_size >> 16;
+	*stride = shown_stride;
+	return 1;
 }
 
 /*
@@ -956,6 +986,11 @@ alioth_flip_probe(uint64_t fb_phys, uint32_t stride, uint32_t width, uint32_t he
 	}
 	uint32_t addr = md_rd(VIG0_OFF + SSPP_SRC0_ADDR), ys = md_rd(VIG0_OFF + SSPP_SRC_YSTRIDE0) & 0xffff;
 	uint32_t size = md_rd(VIG0_OFF + SSPP_SRC_SIZE), layer = md_rd(CTL0_OFF + CTL_LAYER0);
+	if (shown_addr == 0) {          /* (as found, until a write here: hakios.screen.c) */
+		shown_addr = addr;
+		shown_size = size;
+		shown_stride = ys;
+	}
 	uint32_t refresh = intf_rd(TEAR_AUTOREFRESH_CONFIG);
 	printf("alioth flip: VIG0 addr %#x stride %u size %ux%u, CTL0 layer0 %#x flush %#x, autorefresh %#x\n",
 	    addr, ys, size & 0xffff, size >> 16, layer, md_rd(CTL0_OFF + CTL_FLUSH), refresh);
