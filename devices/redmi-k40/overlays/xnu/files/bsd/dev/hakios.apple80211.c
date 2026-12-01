@@ -43,8 +43,10 @@
  * link comes up after it. Set 89 (eapolclient: forget the PMKs cached) is answered: nothing is cached; get 83 (the
  * PMKs cached) is not, so each join does the whole EAP conversation.
  */
+#include <kern/clock.h>
 #include <kern/kalloc.h>
 #include <kern/locks.h>
+#include <kern/thread_call.h>
 #include <libkern/libkern.h>
 #include <pexpert/pexpert.h>
 #include <sys/errno.h>
@@ -229,7 +231,7 @@ _Static_assert(sizeof(struct apple80211_scan_result) == 1164 && offsetof(struct 
 
 /* Apple80211's events (APPLE80211_M_...) */
 enum { EVENT_POWER_CHANGED = 1, EVENT_SSID_CHANGED = 2, EVENT_BSSID_CHANGED = 3, EVENT_LINK_CHANGED = 4, EVENT_ASSOC_DONE = 9,
-       EVENT_SCAN_DONE = 10 };
+       EVENT_SCAN_DONE = 10, EVENT_RSSI_CHANGED = 39 };
 
 static const char interface_name[16] = "en0";   /* (bsd/dev/hakios.net.c makes one interface, and that is its name) */
 
@@ -787,6 +789,55 @@ post(uint32_t code, const void *data, uint32_t length)
 	kev_post_msg(&message);
 }
 
+/*
+ * (2026-12-02) How strongly the network joined is heard, for the status bar. Its Wi-Fi bars come only from wifid's LQM
+ * callback (SpringBoard: WiFiDeviceClientRegisterLQMCallback -> -[SBWiFiManager _updateSignalStrengthFromRawRSSI:
+ * andScaledRSSI:]), which wifid sends on APPLE80211_M_RSSI_CHANGED (39, its event names) from the driver; IO80211's
+ * __dispatchlqmChangedEvent turns the event's data (180 bytes at least) into the dictionary wifid reads: a flag byte
+ * then the value -- RSSI (0 / int32 at 4), PER_CORE_RSSI (8 / bytes at 9, 10), SNR (0xb / int16 at 0xc), NOISE (0xe /
+ * int16 at 0x10); the counters and rates after them stay 0. Never posted before: the bars SpringBoard read at its start
+ * were all it had, and after any reconnect (Wi-Fi off and on, a join from Settings) the icon stayed at 0 bars, grey
+ * (run 015423: a SpringBoard restart showed full bars). Boot-arg wifi_rssi_event=1: posted at each link-up and every
+ * 5 s while joined.
+ */
+static uint32_t rssi_event;
+static thread_call_t rssi_call;
+
+static void
+post_rssi(int16_t rssi)
+{
+	uint8_t data[0xb4] = { 0 };
+	int32_t all = rssi;
+	int16_t noise = -95, snr = (int16_t)(rssi - noise);
+
+	data[0x00] = 1;
+	memcpy(data + 0x04, &all, sizeof(all));
+	data[0x08] = 1;
+	data[0x09] = data[0x0a] = (uint8_t)(int8_t)rssi;
+	data[0x0b] = 1;
+	memcpy(data + 0x0c, &snr, sizeof(snr));
+	data[0x0e] = 1;
+	memcpy(data + 0x10, &noise, sizeof(noise));
+	post(EVENT_RSSI_CHANGED, data, sizeof(data));
+}
+
+static void
+rssi_tick(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
+{
+	struct hakios_sta_state *state = kalloc_data(sizeof(*state), Z_WAITOK | Z_ZERO);
+	uint64_t deadline;
+
+	if (state != NULL) {
+		hakios_sta_state(state);
+		if (state->phase == HAKIOS_STA_JOINED && state->bss.rssi < 0) {
+			post_rssi(state->bss.rssi);
+		}
+		kfree_data(state, sizeof(*state));
+	}
+	clock_interval_to_deadline(5, NSEC_PER_SEC, &deadline);
+	thread_call_enter_delayed(rssi_call, deadline);
+}
+
 /* What the station side says has happened (bsd/dev/hakios.sta.c calls this, on its thread or the station's). */
 void
 hakios_apple80211_event(enum hakios_sta_event event, int status)
@@ -861,6 +912,24 @@ hakios_apple80211_event(enum hakios_sta_event event, int status)
 		post(EVENT_SSID_CHANGED, NULL, 0);
 		post(EVENT_BSSID_CHANGED, NULL, 0);
 		post(EVENT_LINK_CHANGED, &link, sizeof(link));
+		if (status == 1) {
+			static bool asked;
+
+			if (!asked) {
+				asked = true;
+				PE_parse_boot_argn("wifi_rssi_event", &rssi_event, sizeof(rssi_event));
+				if (rssi_event != 0 && (rssi_call = thread_call_allocate(rssi_tick, NULL)) != NULL) {
+					uint64_t deadline;
+
+					clock_interval_to_deadline(5, NSEC_PER_SEC, &deadline);
+					thread_call_enter_delayed(rssi_call, deadline);
+					printf("apple80211: the signal is told to wifid at each link-up and every 5 s (wifi_rssi_event=1)\n");
+				}
+			}
+			if (rssi_event != 0 && link.rssi < 0) {
+				post_rssi((int16_t)link.rssi);
+			}
+		}
 		break;
 	}
 	}
