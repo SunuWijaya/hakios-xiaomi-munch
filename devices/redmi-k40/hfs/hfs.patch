@@ -1,3 +1,15 @@
+--- a/bsd/hfs/hfs_cprotect.c
++++ b/bsd/hfs/hfs_cprotect.c
+@@ -607,7 +607,8 @@
+ 
+ 	/* Is the mount point formatted for content protection? */
+ 	if (!cp_fs_protected(VTOVFS(vp))) {
+-		return ENOTSUP;
++		/* HakiOS: hfs_cp_none=1 -- taken and not kept, as the memory filesystem did (bsd/hfs/hfs_builtin.c) */
++		return hfs_cp_none_ok() ? 0 : ENOTSUP;
+ 	}
+ 
+ 	hfsmp = VTOHFS(vp);
 --- a/bsd/hfs/hfs_iokit.h
 +++ b/bsd/hfs/hfs_iokit.h
 @@ -30,7 +30,9 @@
@@ -18,15 +30,17 @@
  int hfs_unwrap_key(aks_cred_t access, const aks_wrapped_key_t wrapped_key_in,
  				   aks_raw_key_t key_out);
  int hfs_rewrap_key(aks_cred_t access, cp_key_class_t dp_class,
-@@ -52,6 +55,8 @@
+@@ -51,6 +54,10 @@
+ 				aks_raw_key_t key_out, aks_wrapped_key_t wrapped_key_out);
  int hfs_backup_key(aks_cred_t access, const aks_wrapped_key_t wrapped_key_in,
  				   aks_wrapped_key_t wrapped_key_out);
- 
-+#endif /* CONFIG_PROTECT */
++/* HakiOS: boot-arg hfs_cp_none=1 (bsd/hfs/hfs_builtin.c) */
++int hfs_cp_none_ok(void);
 +
++#endif /* CONFIG_PROTECT */
+ 
  __END_DECLS
  
- #endif /* hfs_iokit_h */
 --- a/bsd/hfs/hfs_vfsops.c
 +++ b/bsd/hfs/hfs_vfsops.c
 @@ -2622,6 +2622,10 @@
