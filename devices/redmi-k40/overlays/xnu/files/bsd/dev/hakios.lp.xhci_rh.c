@@ -53,6 +53,8 @@ xhci_rh_port_status_changed(usbdev_t *const dev, const int port)
 	volatile u32 *const portsc = &xhci->opreg->prs[port - 1].portsc;
 
 	const int changed = !!(*portsc & (PORTSC_CSC | PORTSC_PRC));
+	if (changed)	/* (K40) what changed, for the log */
+		usb_debug("xhci_rh: port %d PORTSC %#x\n", port, *portsc);
 	/* always clear all the status change bits */
 	*portsc = (*portsc & PORTSC_RW_MASK) | 0x00fe0000;
 	return changed;

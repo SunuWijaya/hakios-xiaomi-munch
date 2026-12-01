@@ -83,8 +83,8 @@ generic_hub_debounce(usbdev_t *const dev, const int port)
 		if (!changed && connected) {
 			stable_ms += step_ms;
 		} else {
-			usb_debug("generic_hub: Unstable connection at %d\n",
-				  port);
+			usb_debug("generic_hub: Unstable connection at %d (changed %d, connected %d, %d ms in)\n",
+				  port, changed, connected, total_ms);
 			stable_ms = 0;
 		}
 		total_ms += step_ms;

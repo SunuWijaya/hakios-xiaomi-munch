@@ -10,14 +10,15 @@
  * Here: libpayload's environment (hakios.lp.h): kernel memory for its structures and a DMA pool for what the
  * controller reads and writes -- 2 MB, physically contiguous, below 4 GB (libpayload's rings carry 32-bit pointers),
  * mapped write-combining so that neither side needs a cache operation; the USB controller's SMMU stream is left
- * untranslated by the firmware, so the controller gets physical addresses. Then the controller into host mode:
- * the device side stopped (DCTL.RUN_STOP, it should be already), GCTL's port capability to host, the Qualcomm
- * wrapper's VBUS override off (dwc3-qcom keeps it for device mode only). At the run's end (hakios_usbhost_quiesce(),
- * from loader_return() before hakios_usb_quiesce()): the xHCI halted, GCTL back to device and the wrapper as found,
- * and the loader, which lent the controller, starts its own link again from scratch.
+ * untranslated by the firmware, so the controller gets physical addresses. Then, once the port has been free (the
+ * computer's cable out, otg=2's dual role on), the controller into host mode (switch_to_host(): the device side
+ * stopped, a core soft reset, the UTMI clock as the PIPE clock, GCTL's port capability to host, the PHYs kept out of
+ * suspend, the Qualcomm wrapper's VBUS override off). At the run's end (hakios_usbhost_quiesce(), from
+ * loader_return() before hakios_usb_quiesce()): the xHCI halted, a core soft reset, everything as found, and the
+ * loader, which lent the controller, starts its own link again from scratch.
  *
  * Boot-args: otg=3 (with usb=2); otg_debug=1 has libpayload say what it does; otg_poll_us=N the polling interval
- * (default 2000).
+ * (default 2000); otg_step_ms=N (up to 5000): N ms after each line of the switch and of the stack's first 10 s.
  */
 #include <stdarg.h>
 #include <kern/clock.h>
@@ -47,6 +48,21 @@ void hakios_usbhost_counts(uint64_t *reports, uint64_t *keys, uint64_t *moves);
 
 unsigned lp_debugging;
 static volatile bool leaving;
+static volatile bool stepping;          /* the switch to host mode and its first seconds (otg_step_ms) */
+static uint32_t step_ms;
+static thread_t host_thread_self;       /* (only that thread waits after a line: never a caller holding a lock) */
+static bool host_running;               /* (the start went through: the thread runs) */
+static char last_line[200];
+
+const char *hakios_usbhost_refusal(void);
+
+/* the last line said before the start went wrong (hakios.otg.c says it again once the port is free: by then the
+ * run's log over Wi-Fi is going, and the message buffer no longer has the kernel's start) */
+const char *
+hakios_usbhost_refusal(void)
+{
+	return host_running ? "" : last_line;
+}
 
 /* every line into the loader's log as well, and to the console while it may be written (not at the run's end) */
 void
@@ -58,11 +74,17 @@ lp_say(const char *format, ...)
 	va_start(list, format);
 	vsnprintf(line, sizeof(line), format, list);
 	va_end(list);
+	if (!host_running) {
+		strlcpy(last_line, line, sizeof(last_line));    /* (why the start failed, said again later: refusal()) */
+	}
 	for (const char *c = line; *c != 0; c++) {
 		loader_log_putc(*c);
 	}
 	if (!leaving && ml_get_interrupts_enabled()) {
 		printf("%s", line);
+		if (stepping && step_ms != 0 && current_thread() == host_thread_self) {
+			delay((int)step_ms * 1000);     /* (otg_step_ms: the line out over Wi-Fi before the next step) */
+		}
 	}
 }
 
@@ -86,14 +108,22 @@ lp_calloc(size_t count, size_t size)
 	return count != 0 && size > SIZE_MAX / count ? NULL : lp_malloc(count * size);
 }
 
-#define POOL_BYTES              (2u << 20)
+/*
+ * The pool: as large as can be had in one piece below 4 GB, 2 MB down to 128 KB (12-01 run 205547: no 2 MB there --
+ * the K40's kernel has memory from 3 GB up, and the 2.2 GB root image sits on all of it above 3.125 GB, so only the
+ * window's first 128 MB are below 4 GB; libpayload uses some 200 KB: its 64 KB bounce buffer, rings, contexts).
+ */
+#define POOL_MAX                (2u << 20)
+#define POOL_MIN                (128u << 10)
+#define POOL_BYTES              pool_bytes
 #define GRANULE                 64u
-#define GRANULES                (POOL_BYTES / GRANULE)
+#define GRANULES                (pool_bytes / GRANULE)
 
 static vm_offset_t pool_va;
 static uint64_t pool_pa;
-static uint8_t pool_used[GRANULES / 8];
-static uint16_t pool_run[GRANULES];             /* at a block's first granule: how many it has */
+static uint32_t pool_bytes;
+static uint8_t pool_used[POOL_MAX / GRANULE / 8];
+static uint16_t pool_run[POOL_MAX / GRANULE];   /* at a block's first granule: how many it has */
 static uint32_t pool_peak;
 
 static bool
@@ -208,10 +238,45 @@ static bool
 pool_init(void)
 {
 	vm_offset_t cached = 0;
+	uint64_t given = 0;
 
-	if (kmem_alloc_contig(kernel_map, &cached, POOL_BYTES, 0, (ppnum_t)(atop(0x100000000ULL) - 1), 0,
-	    KMA_KOBJECT | KMA_ZERO | KMA_DATA, VM_KERN_MEMORY_IOKIT) != KERN_SUCCESS) {
-		lp_say("usbhost: no %u KB of memory in one piece below 4 GB\n", POOL_BYTES >> 10);
+	/*
+	 * otg_pool_pa=PA (12-01): 2 MB the loader holds below 4 GB, outside XNU's memory -- for the tests, the second of
+	 * its two scan-out slots, with the display given only the first (fb_slots_more=1 fb_slots_pa=<the loader's>):
+	 * runs 205547 / 210556 found no 128 KB of the kernel's own below 4 GB. Cleaned out of the caches (the firmware's
+	 * memory before), then used through the write-combining map only.
+	 */
+	if (PE_parse_boot_argn("otg_pool_pa", &given, sizeof(given)) && given != 0) {
+		if ((given & 0xffffULL) != 0 || given + POOL_MAX > 0x100000000ULL || given >= 0xc0000000ULL) {
+			lp_say("usbhost: otg_pool_pa=%#llx: not 64 KB aligned, or not 2 MB below 3 GB: no pool\n",
+			    (unsigned long long)given);
+			return false;
+		}
+		pool_pa = given;
+		pool_bytes = POOL_MAX;
+		if ((pool_va = ml_io_map_unmappable((vm_offset_t)pool_pa, pool_bytes, VM_WIMG_WCOMB)) == 0) {
+			lp_say("usbhost: the DMA pool at %#llx could not be mapped\n", (unsigned long long)pool_pa);
+			return false;
+		}
+		for (vm_offset_t line = pool_va; line < pool_va + pool_bytes; line += 64) {
+			__asm__ volatile ("dc civac, %0" : : "r" (line));
+		}
+		__asm__ volatile ("dsb sy" ::: "memory");
+		memset((void *)pool_va, 0, pool_bytes);
+		__asm__ volatile ("dsb sy" ::: "memory");
+		lp_say("usbhost: DMA pool: %u KB at %#llx (otg_pool_pa: the loader's memory), write-combining\n", pool_bytes >> 10,
+		    (unsigned long long)pool_pa);
+		return true;
+	}
+	for (pool_bytes = POOL_MAX; pool_bytes >= POOL_MIN; pool_bytes /= 2) {
+		if (kmem_alloc_contig(kernel_map, &cached, pool_bytes, 0, (ppnum_t)(atop(0x100000000ULL) - 1), 0,
+		    KMA_KOBJECT | KMA_ZERO | KMA_DATA, VM_KERN_MEMORY_IOKIT) == KERN_SUCCESS) {
+			break;
+		}
+		lp_say("usbhost: no %u KB of memory in one piece below 4 GB\n", pool_bytes >> 10);
+	}
+	if (pool_bytes < POOL_MIN) {
+		pool_bytes = 0;
 		return false;
 	}
 	pool_pa = kvtophys(cached);
@@ -294,12 +359,28 @@ usb_msc_init(usbdev_t *dev)
 #define HS_PHY_VBUS_OVERRIDE    ((1u << 20) | (1u << 28))
 #define QSCRATCH_SS_PHY_CTRL    0xf8830         /* [24] LANE0_PWR_PRESENT */
 #define SS_PHY_PWR_PRESENT      (1u << 24)
+#define QSCRATCH_GENERAL_CFG    0xf8808         /* dwc3-qcom.c:35-38 */
+#define PIPE_UTMI_CLK_SEL       (1u << 0)
+#define PIPE3_PHYSTATUS_SW      (1u << 3)
+#define PIPE_UTMI_CLK_DIS       (1u << 8)
+#define DWC3_GSTS               0xc118          /* [1:0] CURMOD: 0 device, 1 host */
+#define DWC3_GUSB2PHYCFG0       0xc200
+#define GUSB2PHYCFG_SUSPHY      (1u << 6)
+#define GUSB2PHYCFG_ENBLSLPM    (1u << 8)
+#define DWC3_GUSB3PIPECTL0      0xc2c0
+#define GUSB3PIPECTL_SUSPHY     (1u << 17)
+#define DWC3_GEVNTSIZ0          0xc408
+#define GEVNTSIZ_INTMASK        (1u << 31)
+#define DWC3_DEVTEN             0xc708
+#define GCTL_CORESOFTRESET      (1u << 11)
 #define XHCI_USBCMD_OFFSET      0x00            /* (after CAPLENGTH) */
 #define XHCI_USBSTS_OFFSET      0x04
 
+extern bool hakios_otg_dual_role(void);
+
 static vm_offset_t gcc, dwc;
-static uint32_t gctl_found, hs_found, ss_found;
-static bool host_on;
+static uint32_t gctl_found, hs_found, ss_found, cfg_found, u2_found, u3_found, devten_found, evsz_found;
+static bool host_on, xhci_started;
 static hci_t *host;
 static uint32_t poll_us = 2000;
 static uint64_t polls;
@@ -342,23 +423,147 @@ wait_bits(vm_offset_t reg, uint32_t mask, uint32_t want, uint32_t us)
 	return true;
 }
 
+/*
+ * GCTL.CORESOFTRESET around a role change: DWC_usb31 before 1.90a needs it (ours is 1.10a), held 100 ms for the
+ * internal clocks (Linux core.c __dwc3_set_mode; UniXNU QcomDwc3.cpp setCoreRole). Also with interrupts off: delay()
+ * spins then.
+ */
+static void
+core_soft_reset(void)
+{
+	wr(dwc + DWC3_GCTL, rd(dwc + DWC3_GCTL) | GCTL_CORESOFTRESET);
+	delay(100000);
+	wr(dwc + DWC3_GCTL, rd(dwc + DWC3_GCTL) & ~GCTL_CORESOFTRESET);
+}
+
+/*
+ * The UTMI clock as the core's PIPE clock (dwc3-qcom.c dwc3_qcom_select_utmi_clk; UniXNU selectUtmiClock when it has
+ * no SuperSpeed PHY): the firmware runs this port at USB 2.0 only and its SuperSpeed PHY is not ours to start, and a
+ * host core waiting for a PIPE clock that is not there may never come out of reset. `on' false: GENERAL_CFG as found.
+ */
+static void
+utmi_as_pipe_clock(bool on)
+{
+	uint32_t v = rd(dwc + QSCRATCH_GENERAL_CFG);
+
+	wr(dwc + QSCRATCH_GENERAL_CFG, v | PIPE_UTMI_CLK_DIS);
+	delay(1000);
+	wr(dwc + QSCRATCH_GENERAL_CFG, (on ? v | PIPE_UTMI_CLK_SEL | PIPE3_PHYSTATUS_SW : cfg_found) | PIPE_UTMI_CLK_DIS);
+	delay(1000);
+	wr(dwc + QSCRATCH_GENERAL_CFG, on ? (v | PIPE_UTMI_CLK_SEL | PIPE3_PHYSTATUS_SW) & ~PIPE_UTMI_CLK_DIS : cfg_found);
+}
+
+/*
+ * Device -> host, as research/otg-plan-1130.md step 3 has it (Linux __dwc3_set_mode + dwc3-qcom, UniXNU's
+ * setCoreRole/selectUtmiClock/vbusOverride), each step said (otg_step_ms=N: and N ms given to the log after each line,
+ * so that one taken over Wi-Fi has it before the next step runs). 12-01 run 204150 (the first otg=3): with only the
+ * last two of these steps, at the kernel's start, the phone was reset 34 s in, before any log.
+ */
+static bool
+switch_to_host(void)
+{
+	gctl_found = rd(dwc + DWC3_GCTL);
+	hs_found = rd(dwc + QSCRATCH_HS_PHY_CTRL);
+	ss_found = rd(dwc + QSCRATCH_SS_PHY_CTRL);
+	cfg_found = rd(dwc + QSCRATCH_GENERAL_CFG);
+	u2_found = rd(dwc + DWC3_GUSB2PHYCFG0);
+	u3_found = rd(dwc + DWC3_GUSB3PIPECTL0);
+	devten_found = rd(dwc + DWC3_DEVTEN);
+	evsz_found = rd(dwc + DWC3_GEVNTSIZ0);
+	lp_say("usbhost: found GCTL %#x, GSTS %#x, DCTL %#x, DSTS %#x, GUSB2PHYCFG %#x, GUSB3PIPECTL %#x, GENERAL_CFG %#x, "
+	    "HS_PHY_CTRL %#x, SS_PHY_CTRL %#x, DEVTEN %#x, GEVNTSIZ %#x\n", gctl_found, rd(dwc + DWC3_GSTS), rd(dwc + DWC3_DCTL),
+	    rd(dwc + DWC3_DSTS), u2_found, u3_found, cfg_found, hs_found, ss_found, devten_found, evsz_found);
+	host_on = true;                 /* (from here on the run's end puts it all back) */
+	if (rd(dwc + DWC3_DCTL) & DCTL_RUN_STOP) {
+		wr(dwc + DWC3_DCTL, rd(dwc + DWC3_DCTL) & ~DCTL_RUN_STOP);
+		if (!wait_bits(dwc + DWC3_DSTS, DSTS_DEVCTRLHLT, DSTS_DEVCTRLHLT, 100000)) {
+			lp_say("usbhost: step 1: the device side did not halt: no host mode\n");
+			return false;
+		}
+	}
+	wr(dwc + DWC3_DEVTEN, 0);
+	wr(dwc + DWC3_GEVNTSIZ0, evsz_found | GEVNTSIZ_INTMASK);
+	lp_say("usbhost: step 1: the device side stopped (DCTL %#x, DSTS %#x), its events off\n", rd(dwc + DWC3_DCTL),
+	    rd(dwc + DWC3_DSTS));
+	core_soft_reset();
+	lp_say("usbhost: step 2: core soft reset held 100 ms (GCTL %#x)\n", rd(dwc + DWC3_GCTL));
+	utmi_as_pipe_clock(true);
+	lp_say("usbhost: step 3: the UTMI clock as the PIPE clock (GENERAL_CFG %#x)\n", rd(dwc + QSCRATCH_GENERAL_CFG));
+	wr(dwc + DWC3_GCTL, (rd(dwc + DWC3_GCTL) & ~GCTL_PRTCAP_MASK) | GCTL_PRTCAP_HOST);
+	delay(10000);
+	lp_say("usbhost: step 4: port capability host (GCTL %#x, GSTS %#x)\n", rd(dwc + DWC3_GCTL), rd(dwc + DWC3_GSTS));
+	wr(dwc + DWC3_GUSB2PHYCFG0, rd(dwc + DWC3_GUSB2PHYCFG0) & ~(GUSB2PHYCFG_SUSPHY | GUSB2PHYCFG_ENBLSLPM));
+	wr(dwc + DWC3_GUSB3PIPECTL0, rd(dwc + DWC3_GUSB3PIPECTL0) & ~GUSB3PIPECTL_SUSPHY);
+	lp_say("usbhost: step 5: PHYs kept out of suspend (GUSB2PHYCFG %#x, GUSB3PIPECTL %#x)\n", rd(dwc + DWC3_GUSB2PHYCFG0),
+	    rd(dwc + DWC3_GUSB3PIPECTL0));
+	wr(dwc + QSCRATCH_HS_PHY_CTRL, rd(dwc + QSCRATCH_HS_PHY_CTRL) & ~HS_PHY_VBUS_OVERRIDE);
+	wr(dwc + QSCRATCH_SS_PHY_CTRL, rd(dwc + QSCRATCH_SS_PHY_CTRL) & ~SS_PHY_PWR_PRESENT);
+	lp_say("usbhost: step 6: the wrapper's VBUS override off (HS_PHY_CTRL %#x, SS_PHY_CTRL %#x); xHCI CAPLENGTH %#x, "
+	    "HCIVERSION %#x\n", rd(dwc + QSCRATCH_HS_PHY_CTRL), rd(dwc + QSCRATCH_SS_PHY_CTRL), rd(dwc) & 0xff, rd(dwc) >> 16);
+	return true;
+}
+
+/* the controller as found (also at the run's end, interrupts off) */
+static void
+switch_back(void)
+{
+	core_soft_reset();
+	utmi_as_pipe_clock(false);
+	wr(dwc + DWC3_GCTL, gctl_found);
+	wr(dwc + DWC3_GUSB2PHYCFG0, u2_found);
+	wr(dwc + DWC3_GUSB3PIPECTL0, u3_found);
+	wr(dwc + DWC3_GEVNTSIZ0, evsz_found);
+	wr(dwc + DWC3_DEVTEN, devten_found);
+	wr(dwc + QSCRATCH_HS_PHY_CTRL, hs_found);
+	wr(dwc + QSCRATCH_SS_PHY_CTRL, ss_found);
+	host_on = false;
+}
+
 static void
 host_thread(__unused void *parameter, __unused wait_result_t result)
 {
 	uint64_t said_at = 0, now, minute;
+	bool said = false;
 
 	nanoseconds_to_absolutetime(60ull * NSEC_PER_SEC, &minute);
-	host = xhci_init((unsigned long)dwc);
-	if (host == NULL) {
-		lp_say("usbhost: the xHCI did not start (libpayload's xhci_init): host mode given up\n");
-		wr(dwc + DWC3_GCTL, gctl_found);
-		wr(dwc + QSCRATCH_HS_PHY_CTRL, hs_found);
-		wr(dwc + QSCRATCH_SS_PHY_CTRL, ss_found);
-		host_on = false;
+	host_thread_self = current_thread();
+	/* not before the port has been free once (the computer's cable out: otg=2's dual role on), so not while the
+	 * loader's computer is on it, and with the run's log over Wi-Fi going by then */
+	while (!leaving && !hakios_otg_dual_role()) {
+		if (!said) {
+			said = true;
+			lp_say("usbhost: waiting for the port to be free (the computer's cable out) before host mode\n");
+		}
+		delay(250000);
+	}
+	if (leaving || !dwc_readable()) {
+		if (!leaving) {
+			lp_say("usbhost: the controller's power or clocks are off now: no host mode\n");
+		}
 		thread_terminate(current_thread());
 		return;
 	}
+	stepping = true;
+	if (!switch_to_host()) {
+		switch_back();
+		stepping = false;
+		thread_terminate(current_thread());
+		return;
+	}
+	lp_say("usbhost: libpayload's xhci_init\n");
+	host = xhci_init((unsigned long)dwc);
+	if (host == NULL) {
+		lp_say("usbhost: the xHCI did not start (libpayload's xhci_init): host mode given up\n");
+		switch_back();
+		stepping = false;
+		thread_terminate(current_thread());
+		return;
+	}
+	xhci_started = true;
 	lp_say("usbhost: the xHCI runs; polling every %u us for devices and their reports\n", poll_us);
+	/* (no waits after the lines from here: 12-01 run 211255, a hub's debounce -- a look every ms for up to 1.5 s, each
+	 * "Unstable connection" said -- took 1.5 s a look with them, and the first poll never ended) */
+	stepping = false;
 	while (!leaving) {
 		usb_poll();
 		polls++;
@@ -405,25 +610,11 @@ hakios_usbhost_start(void)
 	if (!pool_init()) {
 		return -1;
 	}
-	gctl_found = rd(dwc + DWC3_GCTL);
-	hs_found = rd(dwc + QSCRATCH_HS_PHY_CTRL);
-	ss_found = rd(dwc + QSCRATCH_SS_PHY_CTRL);
-	if (rd(dwc + DWC3_DCTL) & DCTL_RUN_STOP) {
-		wr(dwc + DWC3_DCTL, rd(dwc + DWC3_DCTL) & ~DCTL_RUN_STOP);
-		if (!wait_bits(dwc + DWC3_DSTS, DSTS_DEVCTRLHLT, DSTS_DEVCTRLHLT, 100000)) {
-			lp_say("usbhost: the device side did not halt: no host mode\n");
-			return -1;
-		}
-	}
-	wr(dwc + DWC3_GCTL, (gctl_found & ~GCTL_PRTCAP_MASK) | GCTL_PRTCAP_HOST);
-	wr(dwc + QSCRATCH_HS_PHY_CTRL, hs_found & ~HS_PHY_VBUS_OVERRIDE);
-	wr(dwc + QSCRATCH_SS_PHY_CTRL, ss_found & ~SS_PHY_PWR_PRESENT);
-	host_on = true;
-	delay(10000);
-	lp_say("usbhost: GCTL %#x -> %#x (host), HS_PHY_CTRL %#x -> %#x, SS_PHY_CTRL %#x -> %#x; xHCI CAPLENGTH %#x\n",
-	    gctl_found, rd(dwc + DWC3_GCTL), hs_found, rd(dwc + QSCRATCH_HS_PHY_CTRL), ss_found,
-	    rd(dwc + QSCRATCH_SS_PHY_CTRL), rd(dwc) & 0xff);
+	(void)PE_parse_boot_argn("otg_step_ms", &step_ms, sizeof(step_ms));
+	step_ms = step_ms > 5000 ? 5000 : step_ms;
+	host_running = true;            /* (before the thread: its lines are not a refusal) */
 	if (kernel_thread_start(host_thread, NULL, &thread) != KERN_SUCCESS) {
+		host_running = false;
 		lp_say("usbhost: no thread\n");
 		return -1;
 	}
@@ -446,23 +637,37 @@ hakios_usbhost_quiesce(void)
 	if (dwc_readable()) {
 		uint32_t caplength = rd(dwc) & 0xff;
 
-		if (caplength != 0 && caplength != 0xff) {
+		if (xhci_started && caplength != 0 && caplength != 0xff) {
 			wr(dwc + caplength + XHCI_USBCMD_OFFSET, rd(dwc + caplength + XHCI_USBCMD_OFFSET) & ~1u);   /* RS */
 			if (!wait_bits(dwc + caplength + XHCI_USBSTS_OFFSET, 1u, 1u, 20000)) {                       /* HCH */
 				lp_say("usbhost: the xHCI did not halt in 20 ms\n");
 			}
 		}
-		wr(dwc + DWC3_GCTL, gctl_found);
-		wr(dwc + QSCRATCH_HS_PHY_CTRL, hs_found);
-		wr(dwc + QSCRATCH_SS_PHY_CTRL, ss_found);
+		switch_back();
 	}
 	lp_say("usbhost: at the run's end: %llu polls, %llu reports (%llu keys, %llu pointer reports); the controller "
 	    "back as found (GCTL %#x)\n", (unsigned long long)polls, (unsigned long long)reports, (unsigned long long)keys,
 	    (unsigned long long)moves, gctl_found);
 }
 
+static void
+usb_nop_poll(__unused usbdev_t *dev)
+{
+}
+
+static void
+usb_nop_destroy(__unused usbdev_t *dev)
+{
+}
+
+/*
+ * libpayload's do-nothing driver (its usb_dev.c, not taken over): a device entry's poll and destroy until a driver has
+ * it. (12-01: the first version set neither -- usb_poll() calls every entry's poll, usb_detach_device() its destroy:
+ * a NULL call for a device between its address and its driver, or one no driver took.)
+ */
 void
 usb_nop_init(usbdev_t *dev)
 {
-	dev->descriptor = dev->descriptor;      /* (libpayload's do-nothing driver entry: a device already set up) */
+	dev->poll = usb_nop_poll;
+	dev->destroy = usb_nop_destroy;
 }

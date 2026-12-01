@@ -592,6 +592,17 @@ static uint8_t mode_found = 0xff, limit_found = 0xff;  /* as the run found them 
 static bool mode_written, limit_written, dual_role, dual_role_given_up, said_waiting;
 static uint64_t source_since;                           /* (mach time) when this phone became the source with a device */
 
+bool hakios_otg_dual_role(void);
+extern const char *hakios_usbhost_refusal(void);
+static bool host_refused;                               /* (otg=3: hakios_usbhost_start() said no at the start) */
+
+/* (otg=3, hakios.usbhost.c: host mode only once the port has been free -- the computer's cable out -- and is dual role) */
+bool
+hakios_otg_dual_role(void)
+{
+	return dual_role;
+}
+
 static void
 dual_role_step(const struct state *s)
 {
@@ -642,6 +653,9 @@ dual_role_step(const struct state *s)
 	}
 	mode_written = true;
 	dual_role = true;
+	if (level >= 3 && host_refused) {
+		note("otg=3: no host mode this run; at the kernel's start: %s", hakios_usbhost_refusal());
+	}
 	note("otg=2: the port is free: boost limit %#04x -> %#04x (1000 mA), Type-C mode %#04x -> %#04x (dual role, try sink)",
 	    limit_found, (limit_found & ~7) | OTG_LIMIT_1000MA, mode_found, (mode_found & ~TC_MODE_MASK) | TC_MODE_DRP_TRY_SINK);
 }
@@ -719,6 +733,7 @@ otg_thread(__unused void *parameter, __unused wait_result_t result)
 	}
 	/* otg=3: the controller as a host, the stack in a thread of its own (hakios.usbhost.c) */
 	if (level >= 3 && hakios_usbhost_start() != 0) {
+		host_refused = true;
 		say("otg=3: no host mode this run (above): the port as otg=2 has it\n");
 	}
 	for (;;) {
