@@ -47,6 +47,9 @@ def kernel():
             subprocess.run(['git', '-C', str(KERNEL), 'apply', str(patch)], check=True)
         copy_changed(patch, applied)
     copy_overlay(DEVICE / 'overlays/xnu/files', KERNEL)
+    # (2026-12-01) HFS Plus, the data volume: Apple's hfs-627.100.6 fetched and patched in once (devices/redmi-k40/hfs)
+    if not (KERNEL / 'bsd/hfs/hfs_vfsops.c').exists():
+        subprocess.run(['bash', str(DEVICE / 'hfs/hfs.sh'), 'put', str(KERNEL)], check=True)
     print(KERNEL)
 
 def userland():
