@@ -1097,6 +1097,18 @@ focaltech_crc(const uint8_t *data, uint32_t length)
 	return crc;
 }
 
+/*
+ * (2026-12-01, issue #3: a K40 with a replacement screen whose FocalTech part has this phone's runtime ID 0x5652, but
+ * every touch report read failed) Why the last read failed, for the log: the transfer, the chip's status byte, or the
+ * CRC -- and the first bytes that came back.
+ */
+static struct {
+	int kind;               /* 1 the SPI transfer, 2 the status byte (busy / CRC error), 3 the data's CRC */
+	uint8_t status;
+	uint16_t expected, received;
+	uint8_t head[10];
+} focaltech_why;
+
 static bool
 focaltech_read(uint8_t address, uint8_t *data, uint32_t length)
 {
@@ -1114,9 +1126,11 @@ focaltech_read(uint8_t address, uint8_t *data, uint32_t length)
 		focaltech_tx[2] = (uint8_t)(length >> 8);
 		focaltech_tx[3] = (uint8_t)length;
 		if (!spi_transfer(focaltech_tx, focaltech_rx, transfer_length)) {
+			focaltech_why.kind = 1;
 			sleep_us(150);
 			continue;
 		}
+		memcpy(focaltech_why.head, focaltech_rx, sizeof(focaltech_why.head));
 		/* vendor: bit 7 of status (rx[3]) is BUSY, bit 5 is CRC error */
 		if (!(focaltech_rx[3] & 0xa0)) {
 			uint16_t expected = focaltech_crc(focaltech_rx + data_offset, length);
@@ -1127,10 +1141,36 @@ focaltech_read(uint8_t address, uint8_t *data, uint32_t length)
 				sleep_us(150);		/* minimum CS-high time in the vendor driver */
 				return true;
 			}
+			focaltech_why.kind = 3;
+			focaltech_why.expected = expected;
+			focaltech_why.received = received;
+		} else {
+			focaltech_why.kind = 2;
+			focaltech_why.status = focaltech_rx[3];
 		}
 		sleep_us(150);
 	}
 	return false;
+}
+
+static const char *
+focaltech_why_text(char *buf, size_t size)
+{
+	size_t n = (size_t)snprintf(buf, size, "%s", focaltech_why.kind == 1 ? "the SPI transfer failed" : "");
+
+	if (focaltech_why.kind == 2) {
+		n = (size_t)snprintf(buf, size, "the chip's status byte %#04x (%s%s)", focaltech_why.status,
+		    focaltech_why.status & 0x80 ? "busy" : "", focaltech_why.status & 0x20 ? " CRC error" : "");
+	} else if (focaltech_why.kind == 3) {
+		n = (size_t)snprintf(buf, size, "CRC %04x expected, %04x came", focaltech_why.expected, focaltech_why.received);
+	}
+	if (focaltech_why.kind >= 2) {
+		n += (size_t)snprintf(buf + n, n < size ? size - n : 0, "; the first bytes back:");
+		for (size_t i = 0; i < sizeof(focaltech_why.head) && n < size; i++) {
+			n += (size_t)snprintf(buf + n, size - n, " %02x", focaltech_why.head[i]);
+		}
+	}
+	return buf;
 }
 
 /*
@@ -1463,19 +1503,65 @@ focaltech_report(const uint8_t *report)
 	}
 }
 
+/*
+ * (issue #3) When every touch report read so far has failed: shorter reports tried once (5, 4, 3, 2 and 1 touches'
+ * worth: a replacement part may keep fewer than this phone's ten), and the part's firmware version (0xa6) and vendor
+ * (0xa8) said. The longest length that reads is used from then on, the rest of the report as "no touch" (0xff).
+ */
+static uint32_t focaltech_report_len = FOCALTECH_TOUCH_REPORT_LEN;
+
+static void
+focaltech_try_lengths(uint8_t *report)
+{
+	static const uint32_t touches[] = { 5, 4, 3, 2, 1 };
+	char why[160];
+	uint8_t value = 0;
+
+	if (focaltech_read(0xa6, &value, 1)) {
+		printf("focaltech: firmware version %#04x\n", value);
+	}
+	if (focaltech_read(0xa8, &value, 1)) {
+		printf("focaltech: vendor ID %#04x\n", value);
+	}
+	for (size_t i = 0; i < sizeof(touches) / sizeof(touches[0]); i++) {
+		uint32_t len = 2 + 6 * touches[i];
+		bool ok = focaltech_read(FOCALTECH_TOUCH_DATA, report, len);
+
+		printf("focaltech: a touch report of %u bytes (%u touches): %s\n", len, touches[i],
+		    ok ? "READ" : focaltech_why_text(why, sizeof(why)));
+		if (ok) {
+			focaltech_report_len = len;
+			printf("focaltech: %u-byte touch reports from here on (the %u-byte ones all failed)\n", len,
+			    FOCALTECH_TOUCH_REPORT_LEN);
+			return;
+		}
+	}
+	printf("focaltech: no shorter touch report reads either\n");
+}
+
 static void
 focaltech_poll(void)
 {
 	static uint8_t report[FOCALTECH_TOUCH_REPORT_LEN];
 	static unsigned bad;
+	static bool tried;
+	char why[160];
 
 	seen.polls++;
-	if (!focaltech_read(FOCALTECH_TOUCH_DATA, report, sizeof(report))) {
+	if (!focaltech_read(FOCALTECH_TOUCH_DATA, report, focaltech_report_len)) {
 		seen.bad++;
 		if (bad++ < 8) {
-			printf("focaltech: SPI read failed for touch report\n");
+			printf("focaltech: SPI read failed for touch report (%u bytes): %s\n", focaltech_report_len,
+			    focaltech_why_text(why, sizeof(why)));
+		}
+		if (bad >= 16 && seen.reports == 0 && !tried) {
+			tried = true;
+			focaltech_try_lengths(report);
 		}
 		return;
+	}
+	if (focaltech_report_len < sizeof(report)) {
+		memset(report + focaltech_report_len, 0xff, sizeof(report) - focaltech_report_len);
 	}
 	seen.reports++;
 	focaltech_report(report);
