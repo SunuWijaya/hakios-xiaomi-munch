@@ -110,14 +110,8 @@ there), Increase Contrast on, Color White. Settings stay changeable, until the n
 Wired keyboards and mice through a USB-C adapter or a hub, in steps, each a level of `otg=N`: step 1 looks and writes
 nothing, step 2 lets the port give power, step 3 is host mode. Step 3 works on the phone since 2026-12-01 (run
 212132): a keyboard and a mouse each on a plain adapter, then both through a hub (one with a second hub inside),
-plugged and unplugged. For now it needs memory of the loader's for its DMA, so a test boot adds:
-
-```
-usb=2 otg=3 fb_slots_more=1 fb_slots_pa=0x00000000b7ff0000 otg_pool_pa=0xb8c70000
-```
-
-The display then has one more scan-out slot instead of two, and the host stack has the second one.
-`0xb7ff0000` is where this loader puts its slots; its log says so ("display: 2 more scan-out slots at ...").
+plugged and unplugged. A test boot adds `usb=2 otg=3`. The loader then lends the controller and gives the host stack
+2 MB below 4 GB for its DMA (`otg_pool_pa=`, its log: "usb host: 2 MB for its DMA at ..."; run 220510).
 
 Since run 215440 (12-01):
 - The keyboard and mouse services in iOS go with the last device of their kind, so after an unplug the software
@@ -134,7 +128,7 @@ Known limits, being worked on:
 | boot-arg | values | what it does | measured |
 |---|---|---|---|
 | `otg=3` | 3, with `usb=2` (default: off; 4 and up act as 3) | otg=2, and the USB controller as a host. The loader lends the controller (`usb=2`), and `hakios.usb.c` then leaves it alone: no serial port of the kernel's that run. Once the port has been free (the computer's cable out) the DWC3 is switched to host mode the way Linux and UniXNU do it: the device side stopped, a core soft reset held 100 ms (DWC_usb31 1.10a needs it), the UTMI clock as the PIPE clock (the port runs at USB 2.0 only), the port capability host, the PHYs kept out of suspend, the wrapper's VBUS override off. Then it runs libpayload's xHCI, hub and enumeration code (coreboot, BSD-3: `hakios.lp.*.c`, polled every 2 ms by a thread). Keyboards and mice in the boot protocol (`hakios.usbhid.c`) reach iOS the way a Bluetooth one does: the same records, the same keyboard and pointer services in backboardd. The log counts reports and keys, never which keys. At the run's end: the xHCI halted, a core soft reset, the controller as found, then the loader starts its link again | 12-01 (run 212132): a keyboard (1a81:2038) and a mouse (046d:c08b), full speed, each on a plain adapter, then both through a hub with a second hub inside, plugged and unplugged; typing in Notes, the pointer, clicks and scrolling. 127357 polls, 5755 reports; at the end the controller, the Type-C mode and the boost limit as found, the loader's link back, Android charging. Runs 205547 / 210556: the kernel found no DMA memory below 4 GB (from 2 MB down to 128 KB), hence `otg_pool_pa` |
-| `otg_pool_pa=PA` | with `otg=3` | 2 MB that the loader holds below 3 GB, for what the controller reads and writes (libpayload's rings carry 32-bit addresses; the kernel's memory starts at 3 GB, and the system image fills it above 3.125 GB). For now the second display slot (above); without it, the kernel tries its own | |
+| `otg_pool_pa=PA` | the loader's (with `otg=3` and up, or `usb=2` / `usb=3`) | 2 MB that the loader holds below 3 GB, for what the controller reads and writes (libpayload's rings carry 32-bit addresses; the kernel's memory starts at 3 GB, and the system image fills it above 3.125 GB). The loader takes it from the firmware's memory once a session, like the display's scan-out slots, and only while 48 MB stay free. Without it, the kernel tries its own | 12-01 (run 220510): 2 MB at 0x93fd0000, the display still with both of its extra slots; a keyboard and a mouse through a hub |
 | `otg_step_ms=N` | with `otg=3`, up to 5000 | N ms after each line of the switch to host mode and of xHCI init, so that a log taken over Wi-Fi has a line before the next step runs (for a run that may end in a reset) | |
 | `otg_debug=1`, `otg_poll_us=N` | with `otg=3` | libpayload says what it does; the polling interval (500 to 20000 µs, default 2000) | |
 | `otg=2` | 2 (default: off) | otg=1, and the port may give power. Once the port is free (detached, no VBUS from outside) the boost's limit drops to 1000 mA and the Type-C port becomes dual role, trying to be the sink (MODE_CFG 0x1544 bits 4:0 = 0x10). Then the PMIC itself gives 5 V only where it is the source and sees a device's Rd, and takes it away when the device goes. Never written: source only, the boost by software (CMD_OTG). An OTG fault or a VBUS error makes it sink only again. At the run's end both registers are put back as found | 12-01 (run 202539): an adapter (Rd) and a hub (Rd + Ra) got 5 V, which went again within 250 ms of each unplug; with the PC cable back this phone was the sink and the boost stayed off. A mouse on the adapter stays dark: with no host talking to it, a USB device suspends (otg=3 lights it). Put back as found at the end (0x02, 0x03) |

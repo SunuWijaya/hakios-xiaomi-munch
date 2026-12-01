@@ -3035,6 +3035,63 @@ scan_slots_take(void)
 	}
 	SAY("display: no room for more scan-out slots below c0000000 (%d MB free): the kernel keeps two\n", spare >> 20);
 }
+
+/*
+ * (2026-12-01) The USB host stack's DMA pool (the kernel's hakios.usbhost.c, otg_pool_pa=): 2 MB below 4 GB for what
+ * the controller reads and writes. libpayload's rings carry 32-bit addresses, and below 4 GB the kernel's window is its
+ * image and the system image's (runs 205547 / 210556: the kernel found no 128 KB there). So, like the scan-out slots:
+ * the firmware's memory below 0xc0000000, once a session, kept for every run, and only while 48 MB of it stay free
+ * besides (a fresh look at the map: the slots may have just been taken). For a kernel that may be a host: otg=3 and up,
+ * or usb=2 / usb=3 without usb_host=0 (tools/k40.py loader_args_len counts it the same way).
+ */
+#define OTG_POOL_BYTES  0x200000ULL
+#define OTG_POOL_ALIGN  0x10000ULL
+static uint64_t otg_pool_pa;
+static const char *arg_of(const char *cmdline, const char *name);
+
+static int
+otg_pool_wanted(const char *cmdline)
+{
+	const char *otg = arg_of(cmdline, "otg="), *usb = arg_of(cmdline, "usb="), *host = arg_of(cmdline, "usb_host=");
+
+	return (otg != NULL && otg[0] >= '3' && otg[0] <= '9') ||
+	    (usb != NULL && (usb[0] == '2' || usb[0] == '3') && (usb[1] == 0 || usb[1] == ' ') &&
+	    !(host != NULL && host[0] == '0'));
+}
+
+static void
+otg_pool_take(void)
+{
+	static uint8_t map_buf[65536];
+	static int tried;
+	uint64_t map_size = sizeof(map_buf), map_key, desc_size, spare = 0;
+	uint64_t bytes = OTG_POOL_BYTES + OTG_POOL_ALIGN, at = 0xc0000000ULL - 1;
+	uint32_t desc_ver;
+
+	if (tried) {
+		return;
+	}
+	tried = 1;
+	if (EFI_ERROR(BS->get_memory_map(&map_size, map_buf, &map_key, &desc_size, &desc_ver))) {
+		return;
+	}
+	for (uint64_t off = 0; off < map_size; off += desc_size) {
+		efi_memory_descriptor *d = (efi_memory_descriptor *)(map_buf + off);
+		uint64_t lo = d->phys_start, hi = d->phys_start + (d->pages << 12);
+
+		if (d->type == EfiConventionalMemory && lo < 0xc0000000ULL) {
+			spare += (hi < 0xc0000000ULL ? hi : 0xc0000000ULL) - lo;
+		}
+	}
+	if (spare < bytes + (48ULL << 20) ||
+	    EFI_ERROR(BS->allocate_pages(AllocateMaxAddress, EfiLoaderData, bytes >> 12, &at))) {
+		SAY("usb host: no 2 MB for its DMA below c0000000 (%d MB free): the kernel looks for its own\n", spare >> 20);
+		return;
+	}
+	otg_pool_pa = (at + OTG_POOL_ALIGN - 1) & ~(OTG_POOL_ALIGN - 1);
+	SAY("usb host: 2 MB for its DMA at %x (%d MB of the firmware's below c0000000 left)\n", otg_pool_pa,
+	    (spare - bytes) >> 20);
+}
 #endif
 
 static int
@@ -3829,6 +3886,21 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 			kernel_line[n++] = hex[(scan_slots_pa >> shift) & 0xf];
 		}
 		if (n < KERNEL_LINE_LENGTH - 1) kernel_line[n++] = ' ';
+	}
+	/* the USB host stack's DMA pool (otg_pool_take) for a kernel that may be a USB host, unless it names its own */
+	if (otg_pool_wanted(pi.cmdline) && arg_of(pi.cmdline, "otg_pool_pa=") == NULL) {
+		otg_pool_take();
+		if (otg_pool_pa != 0) {
+			static const char hex[] = "0123456789abcdef";
+
+			for (const char *c = "otg_pool_pa=0x"; *c && n < KERNEL_LINE_LENGTH - 1; c++) {
+				kernel_line[n++] = *c;
+			}
+			for (int shift = 60; shift >= 0 && n < KERNEL_LINE_LENGTH - 1; shift -= 4) {
+				kernel_line[n++] = hex[(otg_pool_pa >> shift) & 0xf];
+			}
+			if (n < KERNEL_LINE_LENGTH - 1) kernel_line[n++] = ' ';
+		}
 	}
 #endif
 	if (block_enabled) {
