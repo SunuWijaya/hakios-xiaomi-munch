@@ -415,8 +415,11 @@ tcp_input(const uint8_t *p, size_t len)
 			conn_close(c, 1, "more than the window");
 			return;
 		}
-		if (c->port == 62078) {
-			peek_lockdown("from the computer", p + off, n);
+		if (c->port != 2323) {
+			char way[48];
+
+			snprintf(way, sizeof(way), "%u from the computer", c->port);
+			peek_lockdown(way, p + off, n);
 		}
 		memcpy(c->out + c->out_used, p + off, n);
 		c->out_used += (uint32_t)n;
@@ -437,7 +440,8 @@ tcp_input(const uint8_t *p, size_t len)
 static void
 peek_lockdown(const char *way, const uint8_t *data, size_t n)
 {
-	static const char *const keys[] = { "Request", "Service", "Error", "Key", "Domain" };
+	/* (Command / Name: the notification proxy's -- which notification the computer waits for, and whether it comes) */
+	static const char *const keys[] = { "Request", "Service", "Error", "Key", "Domain", "Command", "Name" };
 	char found[240] = "";
 	size_t used = 0;
 
@@ -458,7 +462,7 @@ peek_lockdown(const char *way, const uint8_t *data, size_t n)
 		    (const char *)s);
 	}
 	if (used > 0) {
-		say("lockdown %s: %s", way, found);
+		say("plist on %s: %s", way, found);
 	}
 }
 
@@ -704,8 +708,11 @@ main(int argc, char **argv)
 					continue;
 				}
 				if (r > 0) {
-					if (c->port == 62078) {
-						peek_lockdown("to the computer", data, (size_t)r);
+					if (c->port != 2323) {
+						char way[48];
+
+						snprintf(way, sizeof(way), "%u to the computer", c->port);
+						peek_lockdown(way, data, (size_t)r);
 					}
 					if (send_tcp(c, c->host_port, c->port, c->seq, c->host_next, TH_ACK, data, (size_t)r) != 0) {
 						conn_close(c, 0, "the port failed");
