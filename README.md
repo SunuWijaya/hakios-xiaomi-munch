@@ -175,10 +175,7 @@ are on each repository's Releases page.
 
 - The system's own programs (the home screen, the compositor) draw with OpenGL ES, not Metal; Apple's Maps and Measure
   are left out of the system image.
-- **Persistence of iOS's data**: the system image can stay on the phone (above), but the data volume is still a RAM
-  disk, so settings, photos and installed apps are gone after a reboot (an app's own data can be kept on the PC,
-  above). The DSU install already reserves a writable area for a data volume next to the system image; nothing uses
-  it yet.
+- **iOS's data on the phone's own storage as it runs**: the data volume is still a RAM disk. With the DSU install it can be kept between boots -- packed into the DSU's writable area when a run ends in order and put back at the next boot (`var_store`, [boot-args](docs/alioth/boot-args.md#persistence-ios-s-data-on-android-s-dsu); a screenshot came back byte for byte) -- but iOS's space is still the RAM disk's, a save takes about 3 minutes for 650 MB, and a crash loses what changed since the last save. Not yet in the kit. A volume on the storage itself (HFS+, the whole 48 GiB) is next.
 - **Starting without a computer** (an untethered boot): not yet. The loader would have to start from the phone's own
   boot partition, and the one free for it is the other A/B slot's -- but on this phone a switch of slots also moves
   the boot firmware to the other slot, whose firmware is not installed here.

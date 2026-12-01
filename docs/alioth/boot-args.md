@@ -162,6 +162,15 @@ Known limits:
 | `otg=1` | 1 (default: off) | a read-only look at what host mode needs: which system may write the PMIC's DCDC (the OTG boost), USB input, Type-C and PD PHY channels, the controller's xHCI capability registers, then the Type-C port, the boost, the USB input and the controller whenever they change (every 250 ms), said again at the run's end | 12-01 (run 114714): all four channels are ours (system 0). The port is set to sink only (Type-C mode 0x02), so an adapter, a keyboard, a mouse or a hub on it is not seen at all (CC open, VBUS 0 V). The boost is off, its limit 2000 mA, switched by the Type-C hardware (OTG_CFG 0x22). xHCI 1.10: 64 slots, 3 interrupters, port 1 USB 2.0, port 2 USB 3.1, 2 scratchpads, 64-byte contexts. Android charged afterwards as before |
 | `otg_xhci=0` | 0 (default: read) | with `otg=1`: the xHCI registers are left unread | |
 
+## Persistence (iOS's data on Android's DSU)
+
+With the system image installed as an Android DSU image, `gsi_tool` also made a writable `userdata_gsi` beside it (48 GiB here); the loader makes it the partition `darwin` for the kernel (its extents from the DSU's `lp_metadata`, every request cut along them, a marker in its first block), and `var_store` keeps `/private/var` there: packed into an archive when a run ends in order, unpacked by init at the next boot. iOS's data volume stays a RAM disk while it runs (Settings shows its size, not the 48 GiB).
+
+| boot-arg | values (default: off) | what it does | measured |
+|---|---|---|---|
+| `ufs=2 ufs_write=1 var_store=1` | together | the block service (the kernel reads the storage through the loader), writes into `darwin` alone and from its block 2042368 on (the loader claims a new `userdata_gsi` by writing its marker into its zeroed first block), and `var_store`: init loads the newest good slot at boot, the `com.hakios.varstore` job saves into the other slot when the run ends in order (two slots of 2 GiB from 8 GiB in) | 12-02, runs 045354-0516: a screenshot (4 265 832 bytes) and two marker files came back after a restart through Android, the screenshot byte for byte (SHA-256) and in Photos; 17 357 entries, 656 MB, saved in 168 s (about 4 MB/s through the loader); the next boot loaded it, the run's end saved again |
+| `var_save_ms=N` | ms (default 20000) | how long the kernel waits for the save on the way out | 20000 was too short (the save of 656 MB takes about 165 s: the store kept what it had); 180000 worked |
+
 ## CPU and temperature
 
 | boot-arg | values (default: off) | what it does | measured |
