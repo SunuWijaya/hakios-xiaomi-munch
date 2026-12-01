@@ -507,8 +507,15 @@ set_address(hci_t *controller, usb_speed speed, int hubport, int hubaddr)
 	/* Gather up all endpoints belonging to this interface */
 	dev->num_endp = 1;
 	for (; ptr + 2 <= end && ptr[0] && ptr + ptr[0] <= end; ptr += ptr[0]) {
-		if (ptr[1] == DT_INTF || ptr[1] == DT_CFG ||
-				dev->num_endp >= ARRAY_SIZE(dev->endpoints))
+		if (ptr[1] == DT_INTF) {
+			/* (K40) a HID device's further HID interfaces: their endpoints too (hakios.usbhid.c) */
+			const interface_descriptor_t *more = (const void *)ptr;
+			if (intf->bInterfaceClass == 3 && ptr[0] >= sizeof(*more) &&
+			    more->bInterfaceClass == 3 && more->bAlternateSetting == 0)
+				continue;
+			break;
+		}
+		if (ptr[1] == DT_CFG || dev->num_endp >= ARRAY_SIZE(dev->endpoints))
 			break;
 		if (ptr[1] != DT_ENDP)
 			continue;
