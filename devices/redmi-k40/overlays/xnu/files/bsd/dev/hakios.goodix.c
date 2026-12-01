@@ -1517,43 +1517,62 @@ focaltech_report(const uint8_t *report)
  */
 static uint32_t focaltech_report_len = FOCALTECH_TOUCH_REPORT_LEN;
 
-static void
-focaltech_try_lengths(uint8_t *report)
+/*
+ * (issue #3, jiesenx 12-02: dac4075 on the replacement screen) That part answers with frames of zeros -- every CRC
+ * wrong, at every length -- for some 49 s after the start, then reads as it should: the one round of lengths at
+ * 0.13 s found nothing and was never tried again (touch dead; with touch_report_len=63 it worked once the part was
+ * ready). So a round that finds nothing is tried again every 500 ms for as long as no report has ever been read; its
+ * lines said for the first round and every 20th (a round of failures every 500 ms would fill the log).
+ */
+#define FOCALTECH_TRY_AGAIN_US      500000
+
+static bool
+focaltech_try_lengths(uint8_t *report, unsigned round)
 {
 	static const uint32_t lengths[] = { FOCALTECH_TOUCH_REPORT_MOST, 2 + 6 * 5, 2 + 6 * 4, 2 + 6 * 3, 2 + 6 * 2,
 		2 + 6 * 1 };
 	char why[160];
 	uint8_t value = 0;
+	bool talk = round == 1 || round % 20 == 0;     /* (not say: printf here is a macro that calls say()) */
 
-	if (focaltech_read(0xa6, &value, 1)) {
+	if (talk && focaltech_read(0xa6, &value, 1)) {
 		printf("focaltech: firmware version %#04x\n", value);
 	}
-	if (focaltech_read(0xa8, &value, 1)) {
+	if (talk && focaltech_read(0xa8, &value, 1)) {
 		printf("focaltech: vendor ID %#04x\n", value);
 	}
 	for (size_t i = 0; i < sizeof(lengths) / sizeof(lengths[0]); i++) {
 		uint32_t len = lengths[i];
 		bool ok = focaltech_read(FOCALTECH_TOUCH_DATA, report, len);
 
-		printf("focaltech: a touch report of %u bytes (%u touches%s): %s\n", len, (len - 2) / 6,
-		    len == FOCALTECH_TOUCH_REPORT_MOST ? " and one byte more" : "",
-		    ok ? "READ" : focaltech_why_text(why, sizeof(why)));
+		if (talk || ok) {
+			printf("focaltech: round %u: a touch report of %u bytes (%u touches%s): %s\n", round, len, (len - 2) / 6,
+			    len == FOCALTECH_TOUCH_REPORT_MOST ? " and one byte more" : "",
+			    ok ? "READ" : focaltech_why_text(why, sizeof(why)));
+		}
 		if (ok) {
 			focaltech_report_len = len;
-			printf("focaltech: %u-byte touch reports from here on (the %u-byte ones all failed)\n", len,
-			    FOCALTECH_TOUCH_REPORT_LEN);
-			return;
+			printf("focaltech: %u-byte touch reports from here on (the %u-byte ones all failed; found in round %u)\n",
+			    len, FOCALTECH_TOUCH_REPORT_LEN, round);
+			return true;
 		}
 	}
-	printf("focaltech: no other touch report length reads either\n");
+	if (talk) {
+		printf("focaltech: round %u: no other touch report length reads either; again every %u ms while none has\n",
+		    round, FOCALTECH_TRY_AGAIN_US / 1000);
+	}
+	return false;
 }
+
+static uint64_t micros_now(void);
 
 static void
 focaltech_poll(void)
 {
 	static uint8_t report[FOCALTECH_TOUCH_REPORT_MOST];
-	static unsigned bad;
+	static unsigned bad, rounds;
 	static bool tried, asked;
+	static uint64_t next_round_us;
 	char why[160];
 
 	if (!asked) {
@@ -1573,9 +1592,9 @@ focaltech_poll(void)
 			printf("focaltech: SPI read failed for touch report (%u bytes): %s\n", focaltech_report_len,
 			    focaltech_why_text(why, sizeof(why)));
 		}
-		if (bad >= 16 && seen.reports == 0 && !tried) {
-			tried = true;
-			focaltech_try_lengths(report);
+		if (bad >= 16 && seen.reports == 0 && !tried && micros_now() >= next_round_us) {
+			tried = focaltech_try_lengths(report, ++rounds);
+			next_round_us = micros_now() + FOCALTECH_TRY_AGAIN_US;
 		}
 		return;
 	}

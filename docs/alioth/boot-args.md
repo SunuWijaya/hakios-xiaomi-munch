@@ -58,7 +58,7 @@ own event, or for N ms at most, and wakes at once when work arrives.
 
 | boot-arg | values | what it does | measured |
 |---|---|---|---|
-| `touch_report_len=N` | bytes, 8–63 (default: 62, and other lengths tried by themselves when every read fails) | the FocalTech touch report is read as N bytes from the start. Without it: when the first 16 reads all fail, the kernel logs the firmware version and vendor, then tries 63 bytes (ten touches and one byte more, which the CRC covers: issue #3's replacement screen, found by jiesenx), then 32, 26, 20, 14 and 8 (fewer touches), and keeps the first length that reads. The `focaltech:` lines of the kernel log say which | this phone's part: 62 bytes, the fallback never runs. Issue #3's part: 63 bytes, touch works (jiesenx, with their own build reading 63) |
+| `touch_report_len=N` | bytes, 8–63 (default: 62, and other lengths tried by themselves when every read fails) | the FocalTech touch report is read as N bytes from the start. Without it: when the first 16 reads all fail, the kernel logs the firmware version and vendor, then tries 63 bytes (ten touches and one byte more, which the CRC covers: issue #3's replacement screen, found by jiesenx), then 32, 26, 20, 14 and 8 (fewer touches), and keeps the first length that reads -- the round again every 500 ms for as long as no report has ever been read (issue #3's part answers with frames of zeros for about 49 s after the start). The `focaltech:` lines of the kernel log say which (round 1 and every 20th in full) | this phone's part: 62 bytes, the fallback never runs. Issue #3's part: 63 bytes, touch works (jiesenx, with their own build reading 63) |
 
 ## Sound
 
