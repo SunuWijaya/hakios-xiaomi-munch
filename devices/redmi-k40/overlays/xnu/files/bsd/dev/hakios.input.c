@@ -309,6 +309,14 @@ touch_write(__unused dev_t dev, struct uio *uio, __unused int ioflag)
 		if (error) {
 			break;
 		}
+		if (t.type == HAKIOS_OUTPUT) {
+			/* (to a driver, not queued: what iOS says the USB keyboards' lock lights are) */
+			if (t.finger != HAKIOS_OUTPUT_USB_LEDS) {
+				return EINVAL;
+			}
+			hakios_usbhid_set_leds(t.x);
+			continue;
+		}
 		if (t.type < HAKIOS_TOUCH_DOWN || t.type > HAKIOS_BUTTON_UP) {
 			return EINVAL;
 		}

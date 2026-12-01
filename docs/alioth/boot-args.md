@@ -119,9 +119,15 @@ usb=2 otg=3 fb_slots_more=1 fb_slots_pa=0x00000000b7ff0000 otg_pool_pa=0xb8c7000
 The display then has one more scan-out slot instead of two, and the host stack has the second one.
 `0xb7ff0000` is where this loader puts its slots; its log says so ("display: 2 more scan-out slots at ...").
 
+Since run 215440 (12-01):
+- The keyboard and mouse services in iOS go with the last device of their kind, so after an unplug the software
+  keyboard is back and the pointer is gone. They come at plug time, so a keyboard hides the software keyboard before
+  any key is pressed.
+- Caps Lock's light follows iOS: iOS sends the keyboard service LED events, which go to the kernel through
+  `/dev/hakios-touch` (`HAKIOS_OUTPUT`) and on to every keyboard as SET_REPORT.
+- Num Lock's light stays on, since iOS has no Num Lock and the keypad always types digits.
+
 Known limits, being worked on:
-- An unplugged keyboard or mouse stays known to iOS, so there is no software keyboard until the run ends.
-- No keyboard lights.
 - The boot protocol only, so no media keys.
 - No link to the PC for the whole run, because the loader lends the controller.
 

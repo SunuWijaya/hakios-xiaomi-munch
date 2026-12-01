@@ -11,7 +11,13 @@
  *   a key:      BUTTON_DOWN / BUTTON_UP, finger 0x11000000 | page << 16 | usage
  *   the pointer: BUTTON_DOWN, finger 0x12000000 | buttons, x = 32768 + dX, y = 32768 + dY
  *   the wheel:  BUTTON_DOWN, finger 0x13000000, x = 32768 + pan, y = 32768 + wheel
+ *   how many:   BUTTON_UP, finger 0x14000000 | 1 (keyboards) or 2 (mice), x = how many of them are in now -- at each
+ *               one's start and end, so that iOS's service goes when the last one does (12-01, the owner: with the
+ *               keyboard unplugged iOS still had one, and Notes gave no software keyboard)
  * (Bluetooth's kinds 0x01..0x03 with 0x10000000 set: inject.c makes "USB keyboard" and "USB mouse" services of them.)
+ * The lock lights: iOS's (inject.c writes them as HAKIOS_OUTPUT records: hakios_usbhid_set_leds()), sent to each
+ * keyboard with SET_REPORT(Output) by the host thread; Num Lock on (iOS has no Num Lock: the keypad types digits).
+ * Until iOS has said any, Caps Lock's light follows the key here.
  * The log counts reports and keys and never says which keys.
  */
 #include <stdarg.h>
@@ -22,14 +28,20 @@
 
 void hakios_usbhost_counts(uint64_t *reports, uint64_t *keys, uint64_t *moves);
 
+#define HID_SET_REPORT          0x09
 #define HID_SET_IDLE            0x0a
 #define HID_SET_PROTOCOL        0x0b
 #define HID_PROTOCOL_BOOT       0
+#define HID_REPORT_OUTPUT       2
 #define KEY_PAGE                7u
+#define USAGE_CAPS_LOCK         0x39
+#define LED_NUM_LOCK            0x01
+#define LED_CAPS_LOCK           0x02
 #define USB_RECORD              0x10000000u     /* (inject.c: services of their own, "USB keyboard"/"USB mouse") */
 #define KEY_RECORD(usage)       (USB_RECORD | 0x01000000u | KEY_PAGE << 16 | (usage))
 #define POINTER_RECORD(buttons) (USB_RECORD | 0x02000000u | ((buttons) & 0xffffu))
 #define SCROLL_RECORD           (USB_RECORD | 0x03000000u)
+#define PRESENCE_RECORD(kind)   (USB_RECORD | 0x04000000u | (uint32_t)(kind))
 #define QUEUE_REPORTS           8
 
 enum kind { KEYBOARD = 1, MOUSE = 2 };
@@ -39,10 +51,30 @@ struct hid {
 	endpoint_t *in;
 	void *queue;
 	int size;
+	int interface;
+	int leds_sent;          /* the lights this keyboard was last sent; -1: none yet */
+	bool leds_refused;
 	u8 last[8];             /* the keyboard's previous report */
 };
 
 static uint64_t count_reports, count_keys, count_moves, count_devices;
+static unsigned present[3];                     /* how many keyboards ([1]) and mice ([2]) are in */
+static volatile uint32_t leds_wanted = LED_NUM_LOCK;
+static volatile bool leds_from_ios;             /* iOS has said its lights: Caps Lock no longer toggled here */
+
+/* (HAKIOS_OUTPUT_USB_LEDS from inject.c, any thread: the host thread sends them, in hid_poll) */
+void
+hakios_usbhid_set_leds(uint32_t leds)
+{
+	leds_from_ios = true;
+	leds_wanted = (leds & 0x1f) | LED_NUM_LOCK;
+}
+
+static void
+say_present(enum kind kind)
+{
+	hakios_touch_post(HAKIOS_BUTTON_UP, PRESENCE_RECORD(kind), present[kind], 0);
+}
 
 void
 hakios_usbhost_counts(uint64_t *reports, uint64_t *keys, uint64_t *moves)
@@ -87,9 +119,32 @@ keyboard_report(struct hid *h, const u8 *r)
 		if (r[i] > 3 && !held(h->last, r[i])) {
 			hakios_touch_post(HAKIOS_BUTTON_DOWN, KEY_RECORD(r[i]), 0, 0);
 			count_keys++;
+			if (r[i] == USAGE_CAPS_LOCK && !leds_from_ios) {
+				leds_wanted ^= LED_CAPS_LOCK;   /* (until iOS says its own: see the top) */
+			}
 		}
 	}
 	memcpy(h->last, r, 8);
+}
+
+/* the lock lights to a keyboard: SET_REPORT(Output, report 0), one byte (the boot protocol's) */
+static void
+send_leds(usbdev_t *dev, struct hid *h)
+{
+	u8 leds = (u8)leds_wanted;
+	dev_req_t dr = {
+		.bmRequestType = gen_bmRequestType(host_to_device, class_type, iface_recp),
+		.bRequest = HID_SET_REPORT,
+		.wValue = HID_REPORT_OUTPUT << 8,
+		.wIndex = (unsigned short)h->interface,
+		.wLength = 1,
+	};
+
+	h->leds_sent = leds;    /* (once per change, answered or not: a keyboard without lights may refuse it) */
+	if (dev->controller->control(dev, OUT, sizeof(dr), &dr, 1, &leds) < 0 && !h->leds_refused) {
+		h->leds_refused = true;
+		lp_say("usbhid: device %d: its lights refused (SET_REPORT)\n", dev->address);
+	}
 }
 
 static void
@@ -121,6 +176,9 @@ hid_poll(usbdev_t *dev)
 			mouse_report(h, report);
 		}
 	}
+	if (h->kind == KEYBOARD && h->leds_sent != (int)leds_wanted) {
+		send_leds(dev, h);
+	}
 }
 
 static void
@@ -136,11 +194,19 @@ hid_destroy(usbdev_t *dev)
 		u8 none[8] = { 0 };
 
 		keyboard_report(h, none);
+	} else {
+		/* buttons still down: let go of them (no motion) */
+		hakios_touch_post(HAKIOS_BUTTON_DOWN, POINTER_RECORD(0), 32768, 32768);
 	}
 	if (h->queue != NULL) {
 		dev->controller->destroy_intr_queue(h->in, h->queue);
 	}
-	lp_say("usbhid: device %d (a %s) gone\n", dev->address, h->kind == KEYBOARD ? "keyboard" : "mouse");
+	if (present[h->kind] > 0) {
+		present[h->kind]--;
+	}
+	say_present(h->kind);
+	lp_say("usbhid: device %d (a %s) gone; %u %s left\n", dev->address, h->kind == KEYBOARD ? "keyboard" : "mouse",
+	    present[h->kind], h->kind == KEYBOARD ? "keyboards" : "mice");
 	free(h);
 	dev->data = NULL;
 }
@@ -197,6 +263,8 @@ usb_hid_init(usbdev_t *dev)
 		return;
 	}
 	h->kind = kind;
+	h->interface = intf->bInterfaceNumber;
+	h->leds_sent = -1;
 	for (int i = 1; i < dev->num_endp; i++) {
 		if (dev->endpoints[i].type == INTERRUPT && dev->endpoints[i].direction == IN) {
 			h->in = &dev->endpoints[i];
@@ -231,6 +299,8 @@ usb_hid_init(usbdev_t *dev)
 	}
 	dev->data = h;
 	count_devices++;
+	present[kind]++;
+	say_present(kind);              /* (iOS's service now, not at the first key: the software keyboard goes at once) */
 	lp_say("usbhid: device %d (%04x:%04x, %s speed): a %s, reports of %d bytes from endpoint %#x\n", dev->address,
 	    dev->descriptor->idVendor, dev->descriptor->idProduct,
 	    dev->speed == LOW_SPEED ? "low" : dev->speed == FULL_SPEED ? "full" : dev->speed == HIGH_SPEED ? "high" : "super",

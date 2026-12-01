@@ -1250,6 +1250,61 @@ static const struct virtual_service_callbacks service_callbacks = {
 };
 
 /*
+ * (2026-12-01) The USB keyboards' lock lights (otg=3, the kernel's hakios.usbhid.c): what iOS sends a keyboard service
+ * as output events -- IOHIDKeyboardFilter's LED events, it seems (type 26, fields Number = usage on the LED page: 1 Num
+ * Lock, 2 Caps Lock, 3 Scroll Lock; State) -- goes to the kernel as a HAKIOS_OUTPUT record. The first events are said
+ * (type and fields) whatever they are, to see what iOS really sends. (No such events: the kernel then follows the
+ * Caps Lock key itself.)
+ */
+#ifndef HAKIOS_OUTPUT
+#define HAKIOS_OUTPUT           6
+#define HAKIOS_OUTPUT_USB_LEDS  0x15000000u
+#endif
+#define HID_EVENT_LED           26
+extern CFIndex IOHIDEventGetIntegerValue(IOHIDEventRef event, uint32_t field);
+
+static int
+usb_keyboard_output(__unused void *target, __unused void *refcon, __unused IOHIDServiceClientRef service, IOHIDEventRef event)
+{
+	static unsigned said;
+	static uint32_t leds = 0x01;            /* (Num Lock on: the kernel keeps it so) */
+	static int fd = -1;
+	uint32_t type = event != NULL ? IOHIDEventGetType(event) : 0;
+
+	if (said < 12) {
+		said++;
+		say("hakios: input: USB keyboard: iOS's output event, type %u: fields 0..3 = %ld %ld %ld %ld\n", type,
+		    (long)IOHIDEventGetIntegerValue(event, type << 16), (long)IOHIDEventGetIntegerValue(event, type << 16 | 1),
+		    (long)IOHIDEventGetIntegerValue(event, type << 16 | 2), (long)IOHIDEventGetIntegerValue(event, type << 16 | 3));
+	}
+	if (type == HID_EVENT_LED) {
+		CFIndex number = IOHIDEventGetIntegerValue(event, HID_EVENT_LED << 16 | 1);
+		CFIndex state = IOHIDEventGetIntegerValue(event, HID_EVENT_LED << 16 | 2);
+		uint32_t bit = number == 1 ? 0x01 : number == 2 ? 0x02 : number == 3 ? 0x04 : 0;
+		struct hakios_touch t = { 0 };
+
+		if (bit != 0) {
+			leds = state ? leds | bit : leds & ~bit;
+			if (fd < 0) {
+				fd = open(HAKIOS_TOUCH_DEVICE, O_WRONLY);
+			}
+			t.type = HAKIOS_OUTPUT;
+			t.finger = HAKIOS_OUTPUT_USB_LEDS;
+			t.x = leds;
+			if (fd < 0 || write(fd, &t, sizeof(t)) != (ssize_t)sizeof(t)) {
+				say("hakios: input: USB keyboard: its lights could not be passed on: %s\n", strerror(errno));
+			}
+		}
+	}
+	return 0;
+}
+
+static const struct virtual_service_callbacks usb_keyboard_callbacks = {
+	.version = 2, .notification = service_notification, .setProperty = service_set_property,
+	.copyProperty = service_copy_property, .setOutputEvent = usb_keyboard_output,
+};
+
+/*
  * The ambient light sensor (boot-arg slpi=1: the sensor DSP's, which the kernel reads -- sysctl
  * kern.hakios.als_millilux, bsd/dev/hakios.slpi.c step 13): a service of Apple's vendor page, usage 4,
  * that sends an IOHIDEventTypeAmbientLightSensor event (12) whenever the light changes and answers
@@ -1509,6 +1564,12 @@ send_button(IOHIDServiceClientRef buttons, const struct hakios_touch *t)
  * hakios.usbhid.c): services of their own, "USB keyboard" and "USB mouse", transport USB.
  */
 #define BTHID_USB       0x10000000u
+/*
+ * (2026-12-01) ... and 0x04000000 | 1 (keyboards) or 2 (mice), x = how many of them are in now: from the USB side at
+ * each one's start and end, from the Bluetooth side when the daemon lets a device go -- the service goes with the last
+ * one (the owner: an unplugged keyboard left iOS with no software keyboard), and comes at the first, before any key.
+ */
+#define BTHID_PRESENCE  0x04000000u
 #define HID_PAGE_GENERIC_DESKTOP 0x01
 #define HID_USAGE_MOUSE         0x02
 #define HID_USAGE_KEYBOARD      0x06
@@ -1832,16 +1893,39 @@ send_bthid(IOHIDEventSystemClientRef client, IOHIDServiceClientRef *keyboard, IO
 	IOHIDEventRef event = NULL;
 	static unsigned keys, moves;
 
+	if (kind == BTHID_PRESENCE) {
+		bool keys = (t->finger & 0xff) == 1;
+		IOHIDServiceClientRef *of = keys ? (usb ? &usb_keyboard : keyboard) : (usb ? &usb_mouse : mouse);
+
+		if ((t->finger & 0xff) != 1 && (t->finger & 0xff) != 2) {
+			return;
+		}
+		if (t->x == 0 && *of != NULL) {
+			/* (its struct service, the callbacks' refcon, is left: a callback may still be on its way) */
+			IOHIDVirtualServiceClientRemove(*of);
+			CFRelease(*of);
+			*of = NULL;
+			say("hakios: input: the last %s %s is gone: its service removed\n", usb ? "USB" : "Bluetooth",
+			    keys ? "keyboard" : "mouse");
+		} else if (t->x != 0 && *of == NULL) {
+			kind = keys ? BTHID_KEY : BTHID_POINTER;
+			to = of;
+			goto make;
+		}
+		return;
+	}
 	if (kind != BTHID_KEY && kind != BTHID_POINTER && kind != BTHID_SCROLL) {
 		return;
 	}
 	if (*to == NULL) {
+make:
 		*to = make_service_full(client, kind == BTHID_KEY ? (usb ? "USB keyboard" : "Bluetooth keyboard") :
 		    (usb ? "USB mouse" : "Bluetooth mouse"), HID_PAGE_GENERIC_DESKTOP, kind == BTHID_KEY ? HID_USAGE_KEYBOARD :
-		    HID_USAGE_MOUSE, false, &service_callbacks, usb ? "USB" : "Bluetooth Low Energy");
+		    HID_USAGE_MOUSE, false, usb && kind == BTHID_KEY ? &usb_keyboard_callbacks : &service_callbacks,
+		    usb ? "USB" : "Bluetooth Low Energy");
 		say("hakios: input: bt_hid=1: a %s %s service %p\n", usb ? "USB" : "Bluetooth", kind == BTHID_KEY ? "keyboard" : "mouse",
 		    (void *)*to);
-		if (*to == NULL) {
+		if (*to == NULL || (t->finger & BTHID_KIND & ~BTHID_USB) == BTHID_PRESENCE) {
 			return;
 		}
 	}

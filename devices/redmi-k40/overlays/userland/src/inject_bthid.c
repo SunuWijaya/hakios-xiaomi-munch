@@ -46,6 +46,7 @@
 #define BTHID_KEY       0x01000000u
 #define BTHID_POINTER   0x02000000u
 #define BTHID_SCROLL    0x03000000u
+#define BTHID_PRESENCE  0x04000000u     /* | 1 keyboards, 2 mice; x = how many (say_present) */
 
 typedef struct __IOHIDUserDevice *IOHIDUserDeviceRef;
 extern IOHIDUserDeviceRef IOHIDUserDeviceCreateWithOptions(CFAllocatorRef allocator, CFDictionaryRef properties,
@@ -102,6 +103,7 @@ struct device {
 	unsigned nheld;
 	uint32_t buttons;
 	unsigned reports, keys, moves;
+	bool scheduled;                 /* (the daemon has it on a queue: connected) */
 };
 
 static struct device devices[MAX_DEVICES];
@@ -344,11 +346,9 @@ array_usage(const struct field *f, int32_t value)
 
 /* ---- the records ------------------------------------------------------------------------------- */
 
-static void
-post(uint32_t type, uint32_t finger, int32_t x, int32_t y)
+static bool
+input_open(void)
 {
-	struct hakios_touch t = { 0 };
-
 	if (input < 0) {
 		input = open(HAKIOS_TOUCH_DEVICE, O_WRONLY);
 		if (input < 0) {
@@ -358,8 +358,19 @@ post(uint32_t type, uint32_t finger, int32_t x, int32_t y)
 				told = true;
 				say("%s: cannot open it\n", HAKIOS_TOUCH_DEVICE);
 			}
-			return;
+			return false;
 		}
+	}
+	return true;
+}
+
+static void
+post(uint32_t type, uint32_t finger, int32_t x, int32_t y)
+{
+	struct hakios_touch t = { 0 };
+
+	if (!input_open()) {
+		return;
 	}
 	x = x < -32767 ? -32767 : x > 32767 ? 32767 : x;
 	y = y < -32767 ? -32767 : y > 32767 ? 32767 : y;
@@ -562,10 +573,63 @@ ours(IOHIDUserDeviceRef device)
 	return found;
 }
 
+/*
+ * (2026-12-01) How many keyboards and mice of ours the daemon has on a queue, said to backboardd (inject.c: its
+ * Bluetooth keyboard and mouse services go when the count is 0 -- an unplugged USB keyboard showed that a service left
+ * behind keeps iOS from giving a software keyboard): finger 0x04000000 | 1 or 2, x = the count, as it is.
+ */
+static void
+say_present(void)
+{
+	unsigned keyboards = 0, mice = 0;
+	struct hakios_touch t = { 0 };
+
+	pthread_mutex_lock(&lock);
+	for (unsigned i = 0; i < ndevices; i++) {
+		const struct device *d = &devices[i];
+		bool k = false, m = false;
+
+		for (unsigned j = 0; d->scheduled && j < d->nfields; j++) {
+			k |= d->fields[j].page == PAGE_KEYBOARD;
+			m |= d->fields[j].page == PAGE_GENERIC_DESKTOP && d->fields[j].relative;
+		}
+		keyboards += k;
+		mice += m;
+	}
+	pthread_mutex_unlock(&lock);
+	if (!input_open()) {
+		return;
+	}
+	t.type = HAKIOS_BUTTON_UP;
+	t.finger = BTHID_PRESENCE | 1;
+	t.x = keyboards;
+	(void)write(input, &t, sizeof(t));
+	t.finger = BTHID_PRESENCE | 2;
+	t.x = mice;
+	(void)write(input, &t, sizeof(t));
+	say("now %u keyboards and %u mice of ours on the daemon's queues\n", keyboards, mice);
+}
+
+static bool
+set_scheduled(IOHIDUserDeviceRef device, bool scheduled)
+{
+	struct device *d;
+
+	pthread_mutex_lock(&lock);
+	if ((d = find(device)) != NULL) {
+		d->scheduled = scheduled;
+	}
+	pthread_mutex_unlock(&lock);
+	if (d != NULL) {
+		say_present();
+	}
+	return d != NULL;
+}
+
 static void
 my_schedule(IOHIDUserDeviceRef device, dispatch_queue_t queue)
 {
-	if (!ours(device)) {
+	if (!set_scheduled(device, true)) {
 		IOHIDUserDeviceScheduleWithDispatchQueue(device, queue);
 	}
 }
@@ -573,7 +637,7 @@ my_schedule(IOHIDUserDeviceRef device, dispatch_queue_t queue)
 static void
 my_unschedule(IOHIDUserDeviceRef device, dispatch_queue_t queue)
 {
-	if (!ours(device)) {
+	if (!set_scheduled(device, false)) {
 		IOHIDUserDeviceUnscheduleFromDispatchQueue(device, queue);
 	}
 }

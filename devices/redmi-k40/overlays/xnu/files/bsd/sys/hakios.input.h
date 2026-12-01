@@ -22,6 +22,12 @@
 #define HAKIOS_TOUCH_UP        3       /* it has lifted (x, y: where it was last) */
 #define HAKIOS_BUTTON_DOWN     4       /* a hardware button; `finger` says which (HAKIOS_BUTTON_*), x and y are 0 */
 #define HAKIOS_BUTTON_UP       5
+/*
+ * (2026-12-01) write() only, never queued: for a driver. finger 0x15000000 = the lock lights of the USB keyboards
+ * (otg=3, hakios.usbhid.c), x = bit 0 Num Lock, bit 1 Caps Lock, bit 2 Scroll Lock (iOS's, from inject.c).
+ */
+#define HAKIOS_OUTPUT          6
+#define HAKIOS_OUTPUT_USB_LEDS 0x15000000u
 
 #define HAKIOS_BUTTON_LOCK     1       /* the side button */
 #define HAKIOS_BUTTON_VOLUME_UP 2
@@ -38,6 +44,7 @@ struct hakios_touch {
 #ifdef KERNEL
 /* For drivers; not from interrupt context. */
 void hakios_touch_post(uint32_t type, uint32_t finger, uint32_t x, uint32_t y);
+void hakios_usbhid_set_leds(uint32_t leds);   /* (HAKIOS_OUTPUT_USB_LEDS written to the device: hakios.usbhid.c) */
 void hakios_input_init(void);
 void hakios_virtio_input_init(void);   /* boot-arg virtio_input=1: QEMU's virtio pointer and keyboard */
 void hakios_goodix_init(void);         /* boot-arg touchscreen=1: the phone's Goodix or FocalTech touch screen */
