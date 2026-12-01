@@ -1980,7 +1980,8 @@ images_said(const void *cache, size_t length)
 }
 
 /*
- * (2026-12-01) mrui_nobackdrop=1, off by default: the other way out of MediaRemoteUI's trap (see mrui_metal= in
+ * (2026-12-01) mrui_nobackdrop: ON by default since the owner's word the same evening ("你直接打开吧", no boot-arg
+ * needed); mrui_nobackdrop=0 leaves MediaRemoteUI as it is. The other way out of MediaRemoteUI's trap (see mrui_metal= in
  * metal_for_allowed()) -- no cover backdrop at all. CoverSheetBackgroundViewController's view is a plain, empty
  * UIView instead of CoverSheetBackgroundView (whose initialiser force-unwraps the Metal context that is not there),
  * and the controller's view callbacks are UIViewController's own: its Swift ones cast the view to the backdrop's
@@ -2069,10 +2070,10 @@ mrui_no_backdrop(void)
 	    sysctlbyname("kern.bootargs", args, &size, NULL, 0) != 0) {
 		return;
 	}
-	say("mrui: libhakios.ui in MediaRemoteUI; mrui_nobackdrop=1 %s, mrui_metal=1 %s; the backdrop's controller %s\n",
-	    strstr(args, "mrui_nobackdrop=1") ? "given" : "not given", strstr(args, "mrui_metal=1") ? "given" : "not given",
+	say("mrui: libhakios.ui in MediaRemoteUI; mrui_nobackdrop %s, mrui_metal=1 %s; the backdrop's controller %s\n",
+	    strstr(args, "mrui_nobackdrop=0") ? "=0 (off)" : "on (the default)", strstr(args, "mrui_metal=1") ? "given" : "not given",
 	    vc != Nil ? "found" : "NOT found");
-	if (strstr(args, "mrui_nobackdrop=1") == NULL || strstr(args, "mrui_metal=1") != NULL) {
+	if (strstr(args, "mrui_nobackdrop=0") != NULL || strstr(args, "mrui_metal=1") != NULL) {
 		return;
 	}
 	if (vc == Nil || base == Nil) {
