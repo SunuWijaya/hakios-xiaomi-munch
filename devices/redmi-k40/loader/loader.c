@@ -5337,6 +5337,7 @@ fb_help(void)
 #if defined(LOADER_ALIOTH)
 		"oem usb-own         the loader's own USB link (faster)",
 #endif
+		"oem dsu [load N]    Android's DSU image: where (read only); N bytes of it as the system image",
 		"oem memmax MB       cap the kernel's memory (tests)",
 		"oem stage away|back where downloads go (tests)",
 		"oem hang            stop the watchdog: it resets (test)",
@@ -5349,6 +5350,8 @@ fb_help(void)
 	}
 	fb_reply("OKAY", "");
 }
+
+#include "dsu.c"                /* (2026-12-01) "oem dsu": the system image from Android's DSU, read only */
 
 /*
  * One command from the host. While a kernel runs on another core (running_live) only what does
@@ -5364,6 +5367,7 @@ fb_command(char *cmd)
 	}
 	{
 		if (busy && (starts_with(cmd, "oem ramdisk") || starts_with(cmd, "download:") || starts_with(cmd, "oem run") ||
+		    starts_with(cmd, "oem dsu") ||
 		    starts_with(cmd, "oem memmax") || starts_with(cmd, "oem stage") ||
 		    starts_with(cmd, "oem selftest") || starts_with(cmd, "oem hang") || starts_with(cmd, "oem recording") ||
 		    starts_with(cmd, "oem sound") || starts_with(cmd, "oem clearscreen") || starts_with(cmd, "oem memmap"))) {
@@ -5475,6 +5479,8 @@ fb_command(char *cmd)
 			payload_at = PAYLOAD_BASE;
 			SAY("stage: downloads at %x again\n", payload_at);
 			fb_reply("OKAY", "");
+		} else if (starts_with(cmd, "oem dsu")) {
+			dsu_command(cmd);                 /* (dsu.c: "oem dsu", "oem dsu load N") */
 		} else if (starts_with(cmd, "oem ramdisk")) {
 			/* "oem ramdisk": the next download is a root image for the resident area; "oem ramdisk none" drops it */
 			struct payload_info pi;
