@@ -7,8 +7,15 @@
  *           start, then again on every change (polled every 250 ms), and what changed once more at the run's end
  *           (hakios_otg_quiesce()). Nothing is written: safe with the loader's own link (no usb= needed), with a
  *           cable or an adapter plugged in and out during the run. otg_xhci=0 leaves the xHCI registers unread.
- *   otg=2.. not there yet: they act as otg=1.
- *
+ *   otg=2   and the port may give power (12-01): otg=1 found it left by the boot chain as sink only (Type-C MODE_CFG
+ *           0x1544 = 0x02), so an adapter was not even seen, and the OTG boost switched by the Type-C hardware itself
+ *           (OTG_CFG 0x1153 bit 1). So the port is made dual role, trying to be the sink first (0x1544 bits 4:0 = 0x10),
+ *           and the PMIC gives 5 V only where it is the source and sees a device's Rd -- off again by itself when the
+ *           device goes. Never written: source only, CMD_OTG (the boost by software). Before it: the boost's current
+ *           limit 0x1152 from 2000 mA down to 1000 mA (bits 2:0 = 1); only once the port is detached and the USB input
+ *           has no VBUS from outside (a computer's or a charger's cable out); each write read back. An OTG fault or a
+ *           VBUS error: sink only again for the rest of the run. At the run's end both registers are put back as found.
+ *   otg=3.. not there yet: they act as otg=2. *
  * What the look is for (work/research/otg-plan-1130.md, step 1): how the firmware leaves the port's mode (sink only?
  * dual role?), what an adapter shows (attached, this phone the source, Rd seen), whether the DCDC and Type-C channels
  * are this system's (0) to write, whether the firmware on the loader's core turns the 5 V on by itself when a device
@@ -46,7 +53,7 @@ static void say(const char *format, ...) __printflike(1, 2);
 static void
 say(const char *format, ...)
 {
-	char line[400];
+	char line[540];
 	va_list list;
 
 	va_start(list, format);
@@ -65,7 +72,7 @@ say(const char *format, ...)
  * its beginning and its end, and a plug-in minutes into the run falls in between.
  */
 #define NOTES                   64
-static char notes[NOTES][300];
+static char notes[NOTES][480];
 static unsigned noted;
 
 static void note(const char *format, ...) __printflike(1, 2);
@@ -129,6 +136,9 @@ wr(vm_offset_t address, uint32_t value)
 #define STATUS_DENIED           0x4
 #define STATUS_DROPPED          0x8
 #define COMMAND_READ            (1u << 27)      /* "extended register read long"; [11:4] register, [2:0] bytes - 1 */
+#define COMMAND_WRITE           (0u << 27)      /* "extended register write long"; [11:4] register, [2:0] bytes - 1 */
+#define CHANNEL_WDATA0          0x10
+#define ARB_CHNLS_PHYS          0x0c600000UL    /* writes: 0x10000 per channel (otg=2 only) */
 #define TRANSFER_TIMEOUT_US     2000
 #define DROPPED                 "the transfer was dropped"
 
@@ -138,6 +148,7 @@ struct peripheral {
 	uint16_t        channel;
 	uint8_t         owner;
 	bool            found, writable;
+	vm_offset_t     write;          /* its write channel, mapped for otg=2 only */
 };
 static struct peripheral dcdc = { .name = "SMB5 DCDC (the OTG boost)", .id = 0x211 };
 static struct peripheral usbin = { .name = "SMB5 USBIN (the USB input)", .id = 0x213 };
@@ -217,6 +228,66 @@ spmi_read(const struct peripheral *p, uint8_t reg, uint8_t *bytes, uint32_t coun
 	if (problem != NULL) {
 		memset(bytes, 0xff, count);
 		failures++;
+		return false;
+	}
+	return true;
+}
+
+/* ---- otg=2: the only two registers ever written ------------------------------------------------------------------- */
+
+#define TC_MODE_CFG             0x44            /* Type-C: [4] try sink, [3] try source, [2] source only, [1] sink only, [0] off */
+#define TC_MODE_MASK            0x1f
+#define TC_MODE_DRP_TRY_SINK    0x10
+#define OTG_LIMIT_CFG           0x52            /* DCDC: [2:0] the boost's current limit, 500 + 500 n mA */
+#define OTG_LIMIT_1000MA        0x01
+
+static bool write_broken;
+
+static void
+give_up_writing(const char *why)
+{
+	if (!write_broken) {
+		write_broken = true;
+		note("otg=2: %s: nothing more is written this run", why);
+	}
+}
+
+/*
+ * One register written and read back -- Type-C 0x44 or DCDC 0x52, nothing else: false (and no more writing) if not.
+ * estoring': a register put back as the run found it, which is tried even after a write failed.
+ */
+static bool
+spmi_write(struct peripheral *p, uint8_t reg, uint8_t value, bool restoring)
+{
+	const char *problem = NULL;
+	uint8_t back = 0xff;
+	bool allowed = (p == &typec && reg == TC_MODE_CFG && (value & 0x04) == 0) || (p == &dcdc && reg == OTG_LIMIT_CFG);
+
+	if ((write_broken && !restoring) || !allowed || !p->found || !p->writable || p->write == 0) {
+		give_up_writing(allowed ? "a write that may not be made (no channel of ours)" : "a register that is not to be written");
+		return false;
+	}
+	/* (the channel is still the peripheral's: its entry in the arbiter's table is looked at again) */
+	if (((rd(arb_core + ARB_CHANNEL(p->channel)) >> 8) & 0xfff) != p->id) {
+		give_up_writing("the arbiter's channel is no longer the peripheral's");
+		return false;
+	}
+	for (int tries = 0; tries < 3; tries++) {
+		lock();
+		wr(p->write + CHANNEL_WDATA0, value);
+		wr(p->write + CHANNEL_COMMAND, COMMAND_WRITE | (uint32_t)reg << 4);
+		problem = wait_done(p->write);
+		unlock();
+		if (problem == NULL || strcmp(problem, DROPPED) != 0) {
+			break;          /* (a dropped write has not been made: asked for again, then read back) */
+		}
+	}
+	if (problem == NULL && !spmi_read(p, reg, &back, 1)) {
+		problem = "it could not be read back";
+	}
+	if (problem != NULL || back != value) {
+		say("otg=2: %s %#04x <- %#04x: %s (reads %#04x)\n", p->name, reg, value, problem ? problem : "not as written", back);
+		give_up_writing("a write that failed");
 		return false;
 	}
 	return true;
@@ -399,16 +470,17 @@ charger_kind(uint8_t result)
 static void
 say_typec(const char *when, const struct state *s, bool as_note)
 {
-	char line[300];
+	char line[460];
 	uint8_t misc = s->tc[5], sm = s->tc[4];
 
 	snprintf(line, sizeof(line), "%sType-C: %s (machine %#04x); CC %s%s; this phone the %s; partner: %s; as a sink: Rp %#04x; "
-	    "VBUS %s%s%s; mode %#04x (%s), VCONN %#04x, legacy %#04x, interrupts %#04x", when,
+	    "VBUS %s%s%s; mode %#04x (%s), VCONN %#04x, legacy %#04x, interrupts %#04x; raw 06-0d %02x %02x %02x %02x %02x %02x %02x %02x", when,
 	    s->tc[3] == 0xff ? "unread" : (s->tc[3] & 0x20) ? "ATTACHED" : "detached", s->tc[3],
 	    misc & 0x01 ? "attached" : "open", misc & 0x01 ? (misc & 0x02 ? " (CC2)" : " (CC1)") : "",
 	    misc & 0x40 ? "SOURCE" : "sink", partner(s->tc[2]), s->tc[0],
 	    sm & 0x20 ? "at 5 V" : sm & 0x40 ? "at 0 V" : "between", misc & 0x20 ? ", detected" : "", misc & 0x10 ? ", ERROR" : "",
-	    s->tc_cfg[0], mode_name(s->tc_cfg[0]), s->tc_cfg[2], s->tc[7], s->tc_rt);
+	    s->tc_cfg[0], mode_name(s->tc_cfg[0]), s->tc_cfg[2], s->tc[7], s->tc_rt, s->tc[0], s->tc[1], s->tc[2], s->tc[3], s->tc[4],
+	    s->tc[5], s->tc[6], s->tc[7]);
 	if (as_note) {
 		note("%s", line);
 	} else {
@@ -508,6 +580,66 @@ compare(const struct state *was, const struct state *now)
 	}
 }
 
+/* ---- otg=2: dual role once nothing is plugged in, sink only again on a fault, as found at the end ------------------ */
+
+static uint8_t mode_found = 0xff, limit_found = 0xff;  /* as the run found them (put back at its end) */
+static bool mode_written, limit_written, dual_role, dual_role_given_up, said_waiting;
+static uint64_t source_since;                           /* (mach time) when this phone became the source with a device */
+
+static void
+dual_role_step(const struct state *s)
+{
+	if (level < 2 || dual_role_given_up || write_broken) {
+		return;
+	}
+	if (dual_role) {
+		bool fault = (s->otg_rt != 0xff && (s->otg_rt & 0x07) != 0) || (s->tc[5] != 0xff && (s->tc[5] & 0x10) != 0);
+		bool source = s->tc[5] != 0xff && (s->tc[5] & 0x41) == 0x41 && s->tc[2] != 0xff && (s->tc[2] & 0x08) != 0;
+
+		if (source && source_since == 0) {
+			source_since = mach_absolute_time();
+			note("otg=2: this phone is the source, a device's Rd seen: VBUS %s", (s->tc[4] & 0x20) ? "at 5 V" : "not yet up");
+		} else if (!source && source_since != 0) {
+			source_since = 0;
+			note("otg=2: no longer the source (VBUS %s)", (s->tc[4] & 0x40) ? "at 0 V" : "not yet down");
+		}
+		if (fault) {
+			dual_role_given_up = true;
+			note("otg=2: %s: sink only again for the rest of the run", (s->otg_rt & 0x07) ? "an OTG fault" : "a VBUS error");
+			(void)spmi_write(&typec, TC_MODE_CFG, mode_found, true);
+			dual_role = false;
+		}
+		return;
+	}
+	/* not before the port is free: detached, and no VBUS from outside (a computer's or a charger's cable is out) */
+	if (s->in_rt == 0xff || (s->in_rt & 0x10) != 0 || s->tc[3] == 0xff || (s->tc[3] & 0x20) != 0 || (s->tc[5] & 0x21) != 0) {
+		if (!said_waiting) {
+			said_waiting = true;
+			note("otg=2: the port is in use (a cable or VBUS from outside): dual role once it is free");
+		}
+		return;
+	}
+	if (mode_found == 0xff || limit_found == 0xff || (mode_found & 0x04) != 0) {
+		dual_role_given_up = true;
+		note("otg=2: the mode (%#04x) or the limit (%#04x) was not read as expected at the start: nothing written", mode_found,
+		    limit_found);
+		return;
+	}
+	if (!spmi_write(&dcdc, OTG_LIMIT_CFG, (uint8_t)((limit_found & ~7) | OTG_LIMIT_1000MA), false)) {
+		dual_role_given_up = true;
+		return;
+	}
+	limit_written = true;
+	if (!spmi_write(&typec, TC_MODE_CFG, (uint8_t)((mode_found & ~TC_MODE_MASK) | TC_MODE_DRP_TRY_SINK), false)) {
+		dual_role_given_up = true;
+		return;
+	}
+	mode_written = true;
+	dual_role = true;
+	note("otg=2: the port is free: boost limit %#04x -> %#04x (1000 mA), Type-C mode %#04x -> %#04x (dual role, try sink)",
+	    limit_found, (limit_found & ~7) | OTG_LIMIT_1000MA, mode_found, (mode_found & ~TC_MODE_MASK) | TC_MODE_DRP_TRY_SINK);
+}
+
 /* ---- the start ----------------------------------------------------------------------------------------------------- */
 
 static bool pmic_ok;
@@ -519,8 +651,8 @@ otg_thread(__unused void *parameter, __unused wait_result_t result)
 	uint32_t version, channels;
 	uint8_t id[2];
 
-	say("otg: level %u: a look, reading only: the Type-C port, the OTG boost, the USB input and the controller, every 250 ms\n",
-	    level);
+	say("otg: level %u: %s: the Type-C port, the OTG boost, the USB input and the controller, every 250 ms\n", level,
+	    level >= 2 ? "dual role once the port is free (writes Type-C 0x44 and the boost's limit 0x52 only)" : "a look, reading only");
 	arb_core = ml_io_map(ARB_CORE_PHYS, ARB_CORE_SIZE);
 	arb_cnfg = ml_io_map(ARB_CNFG_PHYS, ARB_CNFG_SIZE);
 	arb_observer = ml_io_map(ARB_OBSERVER_PHYS, ARB_OBSERVER_SIZE);
@@ -546,6 +678,14 @@ otg_thread(__unused void *parameter, __unused wait_result_t result)
 		}
 	}
 	pmic_ok = typec.found && dcdc.found && usbin.found;
+	if (level >= 2 && pmic_ok) {
+		typec.write = typec.writable ? ml_io_map(ARB_CHNLS_PHYS + 0x10000UL * typec.channel, 0x1000) : 0;
+		dcdc.write = dcdc.writable ? ml_io_map(ARB_CHNLS_PHYS + 0x10000UL * dcdc.channel, 0x1000) : 0;
+		if (typec.write == 0 || dcdc.write == 0) {
+			say("otg=2: the Type-C port's or the boost's channel is not ours to write: a look only\n");
+			level = 1;
+		}
+	}
 	if (!pmic_ok) {
 		say("otg: the Type-C port, the OTG boost or the USB input has no channel: the PMIC is not looked at again\n");
 	}
@@ -566,11 +706,19 @@ otg_thread(__unused void *parameter, __unused wait_result_t result)
 	say_boost("at the start: ", &was, true);
 	say_input("at the start: ", &was, true);
 	say_controller("at the start: ", &was, true);
+	mode_found = was.tc_cfg[0];
+	limit_found = was.otg_cfg[0];
+	if (pmic_ok) {
+		dual_role_step(&was);
+	}
 	for (;;) {
 		delay_for_interval(250, NSEC_PER_MSEC);
 		read_state(&now);
 		polls++;
 		compare(&was, &now);
+		if (pmic_ok) {
+			dual_role_step(&now);
+		}
 		was = now;
 		if (polls % (4 * 300) == 0) {           /* every 5 minutes */
 			say("otg: still looking: %llu looks, %llu changes, %llu reads failed\n", (unsigned long long)polls,
@@ -590,9 +738,9 @@ hakios_otg_init(void)
 		level = 0;
 		return;
 	}
-	if (level > 1) {
-		say("otg: otg=%u is not there yet: a look only, as otg=1\n", level);
-		level = 1;
+	if (level > 2) {
+		say("otg: otg=%u is not there yet: as otg=2\n", level);
+		level = 2;
 	}
 	if (kernel_thread_start(otg_thread, NULL, &thread) == KERN_SUCCESS) {
 		thread_set_thread_name(thread, "otg:otg_thread");
@@ -614,6 +762,16 @@ hakios_otg_quiesce(void)
 	    (unsigned long long)changes, (unsigned long long)failures, noted < NOTES ? noted : NOTES);
 	for (unsigned i = noted > NOTES ? noted - NOTES : 0; i < noted; i++) {
 		say("otg:   %s\n", notes[i % NOTES]);
+	}
+	/* (put back first: the loader's link wants the port as it found it) */
+	if (mode_written && !spmi_write(&typec, TC_MODE_CFG, mode_found, true)) {
+		say("otg=2: the Type-C mode could NOT be put back to %#04x\n", mode_found);
+	}
+	if (limit_written && !spmi_write(&dcdc, OTG_LIMIT_CFG, limit_found, true)) {
+		say("otg=2: the boost's limit could NOT be put back to %#04x\n", limit_found);
+	}
+	if (mode_written || limit_written) {
+		say("otg=2: put back as found: Type-C mode %#04x, boost limit %#04x\n", mode_found, limit_found);
 	}
 	if (pmic_ok) {
 		read_state(&s);
