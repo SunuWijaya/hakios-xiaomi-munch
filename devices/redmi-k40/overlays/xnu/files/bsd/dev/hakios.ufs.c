@@ -246,6 +246,7 @@ static uint32_t ufs_data_bsize = 4096;
 static uint32_t ufs_data_writer;
 static bool ufs_data_used;
 static uint64_t ufs_data_flushes;
+static uint8_t *ufs_data_bounce;                        /* ufs_buffer_size, for partial writes (ufs_data_io) */
 static LCK_MTX_DECLARE(ufs_data_mtx, &ufs_lck_grp);     /* one write of the data volume at a time */
 
 SYSCTL_DECL(_kern_hakios);
@@ -736,7 +737,11 @@ static int
 ufs_data_io(bool write, uint64_t offset, uint8_t *p, uint64_t len)
 {
 	uint64_t base = ufs_write_first * 4096, size = ufs_data_bytes();
-	uint8_t *bounce;
+	/*
+	 * the blocks around a partial write: one buffer, made when the device was (hakios_ufs_init), used under
+	 * ufs_data_mtx -- not an allocation here, in a strategy routine the pageout path may be waiting on
+	 */
+	uint8_t *bounce = ufs_data_bounce;
 	int error = 0;
 
 	if (offset > size || len > size - offset) {
@@ -751,7 +756,6 @@ ufs_data_io(bool write, uint64_t offset, uint8_t *p, uint64_t len)
 		lck_mtx_unlock(&ufs_data_mtx);
 		return error;
 	}
-	bounce = kalloc_data(ufs_buffer_size, Z_WAITOK);
 	if (bounce == NULL) {
 		lck_mtx_unlock(&ufs_data_mtx);
 		return ENOMEM;
@@ -773,7 +777,6 @@ ufs_data_io(bool write, uint64_t offset, uint8_t *p, uint64_t len)
 		p += take;
 		len -= take;
 	}
-	kfree_data(bounce, ufs_buffer_size);
 	lck_mtx_unlock(&ufs_data_mtx);
 	return error;
 }
@@ -1969,7 +1972,8 @@ hakios_ufs_init(void)
 			    "everything else of the storage is read only\n", ufs_write_first,
 			    (ufs_page->part[ufs_write_part].blocks - ufs_write_first) * 4096 >> 20);
 			/* the same stretch as a disk of its own, for the data volume (var_hfs=ufs_darwin_data) */
-			if (devfs_make_node(makedev(ufs_bmajor, UFS_DATA_MINOR), DEVFS_BLOCK, UID_ROOT, GID_OPERATOR, 0640,
+			ufs_data_bounce = kalloc_data(ufs_buffer_size, Z_WAITOK);
+			if (ufs_data_bounce != NULL && devfs_make_node(makedev(ufs_bmajor, UFS_DATA_MINOR), DEVFS_BLOCK, UID_ROOT, GID_OPERATOR, 0640,
 			    "ufs_darwin_data") != NULL) {
 				(void)devfs_make_node(makedev(ufs_cmajor, UFS_DATA_MINOR), DEVFS_CHAR, UID_ROOT, GID_OPERATOR, 0640,
 				    "rufs_darwin_data");
