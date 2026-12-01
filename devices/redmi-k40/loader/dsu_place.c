@@ -9,11 +9,16 @@
 #define LP_GEOMETRY_MAGIC 0x616c4467u
 #define LP_HEADER_MAGIC   0x414c5030u
 
-static struct {
+struct dsu_ext {
 	uint64_t sector, count;         /* in userdata, 512-byte sectors */
-} dsu_extent[DSU_MAX_EXTENTS];
+};
+static struct dsu_ext dsu_extent[DSU_MAX_EXTENTS];
 static unsigned dsu_extents;
 static uint64_t dsu_bytes;
+/* (2026-12-02) userdata_gsi's, the writable image beside it (dsu_data.c): from the copy system_gsi's came from */
+static struct dsu_ext dsu_data_extent[DSU_MAX_EXTENTS];
+static unsigned dsu_data_extents;
+static uint64_t dsu_data_bytes;
 
 /*
  * A 64-bit number of the metadata, a byte at a time: an extent is 24 bytes packed, so its sector (at 12)
@@ -30,9 +35,13 @@ dsu_u64(const uint8_t *p)
 	return v;
 }
 
-/* The extents of system_gsi from one lp_metadata at `p` (its geometry first), `room` bytes of it here; 0 = none. */
+/*
+ * The extents of the partition `want` from one lp_metadata at `p` (its geometry first), `room` bytes of it here,
+ * into out[] / *out_n / *out_bytes; 0 = none.
+ */
 static int
-dsu_parse(const uint8_t *p, uint64_t room, uint64_t userdata_sectors)
+dsu_parse_named(const uint8_t *p, uint64_t room, uint64_t userdata_sectors, const char *want, struct dsu_ext *out,
+    unsigned *out_n, uint64_t *out_bytes)
 {
 	const uint8_t *h = p + 4096;
 	uint32_t header_size, tables_size, po, pn, ps, eo, en, es;
@@ -54,15 +63,15 @@ dsu_parse(const uint8_t *p, uint64_t room, uint64_t userdata_sectors)
 	}
 	for (uint32_t i = 0; i < pn; i++) {
 		const uint8_t *e = t + po + (uint64_t)i * ps;
-		static const char want[] = "system_gsi";
 		uint32_t first, n;
 		uint64_t bytes = 0;
 		unsigned k = 0;
 
-		while (k < sizeof(want) && e[k] == (uint8_t)want[k]) {
+		/* the name and its terminating zero (a name of 36 bytes at most, as liblp keeps it) */
+		while (k < 36 && want[k] != 0 && e[k] == (uint8_t)want[k]) {
 			k++;
 		}
-		if (k != sizeof(want)) {
+		if (k >= 36 || want[k] != 0 || e[k] != 0) {
 			continue;
 		}
 		first = *(const uint32_t *)(e + 40);
@@ -83,15 +92,22 @@ dsu_parse(const uint8_t *p, uint64_t room, uint64_t userdata_sectors)
 		for (uint32_t x = 0; x < n; x++) {
 			const uint8_t *ex = t + eo + (uint64_t)(first + x) * es;
 
-			dsu_extent[x].sector = dsu_u64(ex + 12);
-			dsu_extent[x].count = dsu_u64(ex);
-			bytes += dsu_extent[x].count * 512;
+			out[x].sector = dsu_u64(ex + 12);
+			out[x].count = dsu_u64(ex);
+			bytes += out[x].count * 512;
 		}
-		dsu_extents = n;
-		dsu_bytes = bytes;
+		*out_n = n;
+		*out_bytes = bytes;
 		return 1;
 	}
 	return 0;
+}
+
+/* The extents of system_gsi from one lp_metadata at `p` (its geometry first), `room` bytes of it here; 0 = none. */
+static int
+dsu_parse(const uint8_t *p, uint64_t room, uint64_t userdata_sectors)
+{
+	return dsu_parse_named(p, room, userdata_sectors, "system_gsi", dsu_extent, &dsu_extents, &dsu_bytes);
 }
 
 /* system_gsi's extents; 1 if there is exactly one plausible copy of the metadata (older ones a rename left are taken
@@ -133,10 +149,29 @@ dsu_find(efi_block_io **userdata_out)
 			if (found++ == 0) {
 				first_bytes = dsu_bytes, first_extents = dsu_extents;
 				memcpy(first_table, dsu_extent, dsu_extents * sizeof(dsu_extent[0]));
+				/* (2026-12-02) userdata_gsi from the same copy, if it has one (dsu_data.c) */
+				dsu_data_extents = 0, dsu_data_bytes = 0;
+				if (dsu_parse_named(ufs_buffer + b, n - b, (data->media->last_block + 1) * data->media->block_size / 512,
+				    "userdata_gsi", dsu_data_extent, &dsu_data_extents, &dsu_data_bytes)) {
+					print("dsu: and userdata_gsi %d bytes in %d extents, the first at sector %x\n", dsu_data_bytes,
+					    (uint64_t)dsu_data_extents, dsu_data_extent[0].sector);
+				}
 			} else if (dsu_bytes != first_bytes || dsu_extents != first_extents ||
 			    memcmp(first_table, dsu_extent, dsu_extents * sizeof(dsu_extent[0])) != 0) {
 				print("dsu: two different copies of the metadata: not choosing\n");
 				return 0;
+			} else if (dsu_data_extents != 0) {
+				/* a later copy must agree on userdata_gsi as well, or it is not used */
+				static struct dsu_ext again[DSU_MAX_EXTENTS];
+				unsigned again_n = 0;
+				uint64_t again_bytes = 0;
+
+				if (!dsu_parse_named(ufs_buffer + b, n - b, (data->media->last_block + 1) * data->media->block_size / 512,
+				    "userdata_gsi", again, &again_n, &again_bytes) || again_n != dsu_data_extents ||
+				    again_bytes != dsu_data_bytes || memcmp(again, dsu_data_extent, again_n * sizeof(again[0])) != 0) {
+					print("dsu: the copies of the metadata differ on userdata_gsi: no data partition\n");
+					dsu_data_extents = 0, dsu_data_bytes = 0;
+				}
 			}
 		}
 		if (at + n >= meta_bytes) {

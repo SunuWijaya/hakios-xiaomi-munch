@@ -66,6 +66,7 @@ extern void FlushPoC_DcacheRegion(vm_offset_t va, size_t length);   /* osfmk/arm
 #define BLOCK_MAX_PARTS    160
 #define BLOCK_MAX_UNITS    16
 #define BLOCK_PART_UNIT    1u                          /* a whole logical unit, not a partition */
+#define UFS_PART_VIRTUAL   2u                          /* the loader's BLOCK_PART_VIRTUAL: darwin on no unit of its own */
 #define BLOCK_OP_READ      0u
 #define BLOCK_OP_WRITE     1u
 
@@ -1552,6 +1553,17 @@ hakios_ufs_init(void)
 				why = "the loader offers another partition";
 			} else if (ufs_page->part[i].flags & BLOCK_PART_UNIT) {
 				why = "it is a whole logical unit, not the partition";
+			} else if (ufs_page->part[i].flags & UFS_PART_VIRTUAL) {
+				/*
+				 * (2026-12-02) darwin on no unit of its own: a file of userdata (the loader's darwinfile.c) or the
+				 * DSU's userdata_gsi (dsu_data.c) -- the loader serves it along its map and refuses every block
+				 * outside it, the same bound as a partition's; only the size and the block size are left to see
+				 */
+				if (ufs_page->part[i].blocks < UFS_WRITE_FIRST + (4ULL << 30) / 4096) {
+					why = "it is too small for the data store past its first writable block";
+				} else if (ufs_page->part[i].block_size != 4096) {
+					why = "its blocks are not 4096 bytes";
+				}
 			} else if (ufs_page->part[i].unit != 0) {
 				/* the first unit UEFI lists, which this kernel's own driver reads as LUN 0 and
 				 * has compared with the loader's reads; the device path this firmware gives

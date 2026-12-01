@@ -22,38 +22,7 @@
  * Nothing here writes to the storage (upstream's "oem dsu patch" is not taken over).
  */
 
-/* the block device of the GPT partition named `name` (ASCII), or NULL -- as find_log_partition() looks */
-static efi_block_io *
-partition_named(const char *name)
-{
-	static const efi_guid part_guid = EFI_PARTITION_INFO_GUID;
-	static const efi_guid blk_guid = EFI_BLOCK_IO_GUID;
-	efi_handle *handles;
-	uint64_t count;
-
-	if (EFI_ERROR(BS->locate_handle_buffer(ByProtocol, &part_guid, NULL, &count, &handles))) {
-		return NULL;
-	}
-	for (uint64_t i = 0; i < count; i++) {
-		efi_partition_info *info;
-		efi_block_io *bio;
-		unsigned k = 0;
-
-		if (EFI_ERROR(BS->handle_protocol(handles[i], &part_guid, (void **)&info)) || info->type != 2) {
-			continue;
-		}
-		while (name[k] != 0 && info->name[k] == (char16)(uint8_t)name[k]) {
-			k++;
-		}
-		if (name[k] == 0 && info->name[k] == 0 &&
-		    !EFI_ERROR(BS->handle_protocol(handles[i], &blk_guid, (void **)&bio))) {
-			return bio;
-		}
-	}
-	return NULL;
-}
-
-#include "dsu_place.c"
+/* (partition_named() and dsu_place.c: in dsu_data.c, included before block_start(), which needs them too) */
 
 static void dsu_command_said(char *cmd);
 

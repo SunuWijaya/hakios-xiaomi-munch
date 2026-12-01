@@ -2114,6 +2114,7 @@ hc_init(void)
  * where the storage controller is).
  */
 #include "darwinfile.c"
+#include "dsu_data.c"           /* (2026-12-02) darwin on the DSU's userdata_gsi; partition_named(), dsu_place.c */
 
 static void
 block_tables(void)
@@ -2272,6 +2273,36 @@ block_start(void)
 				darwin_file_publish(k);
 				break;
 			}
+		}
+	}
+	/*
+	 * (2026-12-02) darwin on the DSU's userdata_gsi (dsu_data.c): the same partition to the kernel, when there is no
+	 * darwin of either kind above -- its blocks through the loader only (no map for the kernel's own driver: not with
+	 * ufs_native=1).
+	 */
+	if (darwin_file_bio() == NULL && block_write_part < 0 && block_shared.parts + nunits < BLOCK_MAX_PARTS) {
+		int have = 0;
+
+		for (uint32_t k = 0; k < block_shared.parts; k++) {
+			have |= str_eq(block_shared.part[k].name, "darwin");
+		}
+		if (!have && dsu_data_bio(block_write_requested) != NULL) {
+			struct loader_block_part *bp = &block_shared.part[block_shared.parts];
+			static const char darwin_name[] = "darwin";
+
+			memcpy(bp->name, darwin_name, sizeof(darwin_name));
+			bp->block_size = DD_BLOCK;
+			bp->blocks = dd_blocks;
+			bp->start_lba = 0;
+			bp->unit = 0xffff;
+			bp->lun = 0xff;
+			bp->flags = BLOCK_PART_VIRTUAL;
+			if (block_write_requested) {
+				block_write_part = (int)block_shared.parts;
+				print("ufs: darwin (the DSU's userdata_gsi): its blocks from %d on may be written this run\n",
+				    BLOCK_WRITE_FIRST);
+			}
+			block_bios[block_shared.parts++] = &dd_bio;
 		}
 	}
 	for (uint64_t u = 0; u < nunits; u++) {
