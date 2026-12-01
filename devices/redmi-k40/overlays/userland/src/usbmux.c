@@ -37,6 +37,7 @@
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/time.h>
+#include <time.h>
 #include <sys/un.h>
 #include <unistd.h>
 
@@ -98,6 +99,7 @@ static unsigned long packets_in, packets_out;
 static unsigned session_packets_in;     /* (the first few of each session shown) */
 
 static void tell(int to_kernel, const char *format, va_list list) __printflike(2, 0);
+static void peek_lockdown(const char *way, const uint8_t *data, size_t n);
 
 /*
  * A line into the kernel's history of the port, which also puts it on the console (HAKIOS_USB_NOTE: once the kernel
@@ -126,6 +128,14 @@ tell(int to_kernel, const char *format, va_list list)
 		va_end(again);
 	}
 	if (copy != NULL) {
+		/* (12-02: the time of each line -- Apple's service dropped the phone from its list minutes into a run, and
+		 * the file had no way to say when) */
+		struct timeval now;
+		struct tm when;
+
+		gettimeofday(&now, NULL);
+		localtime_r(&now.tv_sec, &when);
+		fprintf(copy, "%02d:%02d:%02d.%03d ", when.tm_hour, when.tm_min, when.tm_sec, (int)(now.tv_usec / 1000));
 		va_copy(again, list);
 		vfprintf(copy, format, again);
 		fputc('\n', copy);
@@ -405,6 +415,9 @@ tcp_input(const uint8_t *p, size_t len)
 			conn_close(c, 1, "more than the window");
 			return;
 		}
+		if (c->port == 62078) {
+			peek_lockdown("from the computer", p + off, n);
+		}
 		memcpy(c->out + c->out_used, p + off, n);
 		c->out_used += (uint32_t)n;
 		c->host_next += (uint32_t)n;
@@ -413,6 +426,39 @@ tcp_input(const uint8_t *p, size_t len)
 			return;
 		}
 		(void)send_tcp(c, c->host_port, c->port, c->seq, c->host_next, TH_ACK, NULL, 0);
+	}
+}
+
+/*
+ * (2026-12-02) What goes to and from lockdownd (port 62078) before its session's TLS, for the log: the request's name,
+ * a service's, an error, a value's key -- never anything else (pair records, certificates, values). Apple's service on
+ * the computer dropped the phone from its list minutes into a run (USB still there): which exchange came last.
+ */
+static void
+peek_lockdown(const char *way, const uint8_t *data, size_t n)
+{
+	static const char *const keys[] = { "Request", "Service", "Error", "Key", "Domain" };
+	char found[240] = "";
+	size_t used = 0;
+
+	for (size_t k = 0; k < sizeof(keys) / sizeof(keys[0]) && used < sizeof(found) - 1; k++) {
+		char needle[40];
+		const uint8_t *at, *s, *e;
+
+		snprintf(needle, sizeof(needle), "<key>%s</key>", keys[k]);
+		if ((at = memmem(data, n, needle, strlen(needle))) == NULL ||
+		    (s = memmem(at, n - (size_t)(at - data), "<string>", 8)) == NULL || s - at > 64) {
+			continue;
+		}
+		s += 8;
+		if ((e = memmem(s, n - (size_t)(s - data), "</string>", 9)) == NULL || e - s > 60) {
+			continue;
+		}
+		used += (size_t)snprintf(found + used, sizeof(found) - used, "%s%s=%.*s", used ? ", " : "", keys[k], (int)(e - s),
+		    (const char *)s);
+	}
+	if (used > 0) {
+		say("lockdown %s: %s", way, found);
 	}
 }
 
@@ -658,6 +704,9 @@ main(int argc, char **argv)
 					continue;
 				}
 				if (r > 0) {
+					if (c->port == 62078) {
+						peek_lockdown("to the computer", data, (size_t)r);
+					}
 					if (send_tcp(c, c->host_port, c->port, c->seq, c->host_next, TH_ACK, data, (size_t)r) != 0) {
 						conn_close(c, 0, "the port failed");
 						continue;
