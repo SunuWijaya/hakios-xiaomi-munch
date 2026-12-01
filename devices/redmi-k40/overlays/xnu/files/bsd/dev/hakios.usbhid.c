@@ -8,9 +8,10 @@
  *
  * What reaches iOS goes the way a Bluetooth keyboard's and mouse's already do (bt_hid, inject_bthid.c): records of
  * /dev/hakios-touch that libhakios.dylib in backboardd makes keyboard and pointer events of (inject.c send_bthid):
- *   a key:      BUTTON_DOWN / BUTTON_UP, finger 0x01000000 | page << 16 | usage
- *   the pointer: BUTTON_DOWN, finger 0x02000000 | buttons, x = 32768 + dX, y = 32768 + dY
- *   the wheel:  BUTTON_DOWN, finger 0x03000000, x = 32768 + pan, y = 32768 + wheel
+ *   a key:      BUTTON_DOWN / BUTTON_UP, finger 0x11000000 | page << 16 | usage
+ *   the pointer: BUTTON_DOWN, finger 0x12000000 | buttons, x = 32768 + dX, y = 32768 + dY
+ *   the wheel:  BUTTON_DOWN, finger 0x13000000, x = 32768 + pan, y = 32768 + wheel
+ * (Bluetooth's kinds 0x01..0x03 with 0x10000000 set: inject.c makes "USB keyboard" and "USB mouse" services of them.)
  * The log counts reports and keys and never says which keys.
  */
 #include <stdarg.h>
@@ -25,9 +26,10 @@ void hakios_usbhost_counts(uint64_t *reports, uint64_t *keys, uint64_t *moves);
 #define HID_SET_PROTOCOL        0x0b
 #define HID_PROTOCOL_BOOT       0
 #define KEY_PAGE                7u
-#define KEY_RECORD(usage)       (0x01000000u | KEY_PAGE << 16 | (usage))
-#define POINTER_RECORD(buttons) (0x02000000u | ((buttons) & 0xffffu))
-#define SCROLL_RECORD           0x03000000u
+#define USB_RECORD              0x10000000u     /* (inject.c: services of their own, "USB keyboard"/"USB mouse") */
+#define KEY_RECORD(usage)       (USB_RECORD | 0x01000000u | KEY_PAGE << 16 | (usage))
+#define POINTER_RECORD(buttons) (USB_RECORD | 0x02000000u | ((buttons) & 0xffffu))
+#define SCROLL_RECORD           (USB_RECORD | 0x03000000u)
 #define QUEUE_REPORTS           8
 
 enum kind { KEYBOARD = 1, MOUSE = 2 };

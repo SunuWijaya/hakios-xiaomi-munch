@@ -1504,6 +1504,11 @@ send_button(IOHIDServiceClientRef buttons, const struct hakios_touch *t)
 #define BTHID_KEY       0x01000000u
 #define BTHID_POINTER   0x02000000u
 #define BTHID_SCROLL    0x03000000u
+/*
+ * (2026-12-01) ... and the same kinds with 0x10000000 set come from a wired keyboard or mouse (otg=3, the kernel's
+ * hakios.usbhid.c): services of their own, "USB keyboard" and "USB mouse", transport USB.
+ */
+#define BTHID_USB       0x10000000u
 #define HID_PAGE_GENERIC_DESKTOP 0x01
 #define HID_USAGE_MOUSE         0x02
 #define HID_USAGE_KEYBOARD      0x06
@@ -1820,8 +1825,10 @@ static void
 send_bthid(IOHIDEventSystemClientRef client, IOHIDServiceClientRef *keyboard, IOHIDServiceClientRef *mouse,
     const struct hakios_touch *t)
 {
-	uint32_t kind = t->finger & BTHID_KIND;
-	IOHIDServiceClientRef *to = kind == BTHID_KEY ? keyboard : mouse;
+	static IOHIDServiceClientRef usb_keyboard, usb_mouse;
+	bool usb = (t->finger & BTHID_USB) != 0;
+	uint32_t kind = t->finger & BTHID_KIND & ~BTHID_USB;
+	IOHIDServiceClientRef *to = kind == BTHID_KEY ? (usb ? &usb_keyboard : keyboard) : (usb ? &usb_mouse : mouse);
 	IOHIDEventRef event = NULL;
 	static unsigned keys, moves;
 
@@ -1829,10 +1836,11 @@ send_bthid(IOHIDEventSystemClientRef client, IOHIDServiceClientRef *keyboard, IO
 		return;
 	}
 	if (*to == NULL) {
-		*to = make_service_full(client, kind == BTHID_KEY ? "Bluetooth keyboard" : "Bluetooth mouse",
-		    HID_PAGE_GENERIC_DESKTOP, kind == BTHID_KEY ? HID_USAGE_KEYBOARD : HID_USAGE_MOUSE, false, &service_callbacks,
-		    "Bluetooth Low Energy");
-		say("hakios: input: bt_hid=1: a Bluetooth %s service %p\n", kind == BTHID_KEY ? "keyboard" : "mouse", (void *)*to);
+		*to = make_service_full(client, kind == BTHID_KEY ? (usb ? "USB keyboard" : "Bluetooth keyboard") :
+		    (usb ? "USB mouse" : "Bluetooth mouse"), HID_PAGE_GENERIC_DESKTOP, kind == BTHID_KEY ? HID_USAGE_KEYBOARD :
+		    HID_USAGE_MOUSE, false, &service_callbacks, usb ? "USB" : "Bluetooth Low Energy");
+		say("hakios: input: bt_hid=1: a %s %s service %p\n", usb ? "USB" : "Bluetooth", kind == BTHID_KEY ? "keyboard" : "mouse",
+		    (void *)*to);
 		if (*to == NULL) {
 			return;
 		}
