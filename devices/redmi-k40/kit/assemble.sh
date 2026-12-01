@@ -11,16 +11,17 @@
 #
 # usage: assemble.sh [OUT_DIR]          (default: ./ios-alioth-k40 beside the kit)
 #   ADB=...        the adb to use (on WSL, Windows' adb.exe works: the script finds the package's own)
-#   WIFI_SETUP=settings       choose networks on the phone (default; no password embedded)
-#   WIFI_SETUP=preconfigured  ask for a boot-time network (SSID=... PSK=... avoids the prompt)
+#   WIFI_SETUP=preconfigured  the network iOS joins at every boot, asked for here (the default; SSID=... PSK=...
+#                             avoid the prompt; an empty name there = settings)
+#   WIFI_SETUP=settings       no network built in: choose one on the phone, in Settings > Wi-Fi (wifi_file=0; no
+#                             password embedded; what is typed there lasts until the phone restarts)
 #   FW_FROM=DIR    take the fw-* directories from DIR instead of the phone (a second assembly)
 #   SYSIMAGE_FROM=DIR  use an IPSW extraction already made (another kit's source/sysimage)
 set -euo pipefail
 # (2026-11-20, issue #1) what is made here is read by the phone's iOS, whose daemons refuse group-writable files: the
 # same modes whatever the computer's umask (an umask of 002 made every job plist 0664 -- launchd then skipped them)
 umask 022
-WIFI_SETUP=${WIFI_SETUP:-${SSID:+preconfigured}}
-WIFI_SETUP=${WIFI_SETUP:-settings}
+WIFI_SETUP=${WIFI_SETUP:-preconfigured}
 case "$WIFI_SETUP" in
 	settings) INCLUDE_WIFI_NETWORK=0 ;;
 	preconfigured) INCLUDE_WIFI_NETWORK=1 ;;
@@ -122,14 +123,23 @@ s=${SERIAL:-$("$ADB" get-serialno 2> /dev/null | tr -d '\r' || true)}
 mkdir -p "$ROOT/fw-usb"
 [[ "$s" =~ ^[A-Za-z0-9]+$ ]] && echo "$s" > "$ROOT/fw-usb/serial" || rm -f "$ROOT/fw-usb/serial"
 
-log "3/5 Wi-Fi setup: $WIFI_SETUP"
+log "3/5 the Wi-Fi network iOS joins at every boot"
+if [ "$WIFI_SETUP" = preconfigured ] && { [ ! -f "$ROOT/fw-wifi/network" ] || [ -n "${SSID:-}" ]; }; then
+	echo "(Enter alone instead: no network built in -- choose one on the phone, in Settings > Wi-Fi; WIFI_SETUP=settings)"
+	[ -n "${SSID:-}" ] || read -r -p "Wi-Fi name (SSID): " SSID || SSID=
+	if [ -z "$SSID" ]; then
+		WIFI_SETUP=settings INCLUDE_WIFI_NETWORK=0
+	else
+		[ -n "${PSK:-}" ] || { read -r -s -p "its password: " PSK; echo; }
+		mkdir -p "$ROOT/fw-wifi"
+		(umask 077; printf '%s\n%s\n' "$SSID" "$PSK" > "$ROOT/fw-wifi/network")
+	fi
+elif [ "$WIFI_SETUP" = preconfigured ]; then
+	echo "the network of $ROOT/fw-wifi/network (WIFI_SETUP=settings: none built in, choose one in Settings > Wi-Fi)"
+fi
 if [ "$WIFI_SETUP" = settings ]; then
-	echo "Choose a network in Settings > Wi-Fi on the phone; no network password is embedded."
-elif [ ! -f "$ROOT/fw-wifi/network" ] || [ -n "${SSID:-}" ]; then
-	[ -n "${SSID:-}" ] || read -r -p "Wi-Fi name (SSID): " SSID
-	[ -n "${PSK:-}" ] || { read -r -s -p "its password: " PSK; echo; }
-	mkdir -p "$ROOT/fw-wifi"
-	(umask 077; printf '%s\n%s\n' "$SSID" "$PSK" > "$ROOT/fw-wifi/network")
+	echo "No network built in (wifi_file=0): choose one on the phone, in Settings > Wi-Fi. What is typed there lasts"
+	echo "until the phone restarts (iOS runs from RAM)."
 fi
 
 log "4/5 the system image and the root disk, with the kit's programs (about an hour, mostly packing 2.3 GB)"

@@ -20,14 +20,15 @@
 
 ## 构建与运行
 
-新 kit 的 assemble.sh 默认 `WIFI_SETUP=settings`，不询问或嵌入预配置的网络密码，
-生成的启动参数包含 `wifi_file=0`。现有 fw-wifi/network 文件仍留在电脑上，但不复制进新镜像。
-
-需要保留预配置联网时：
+kit 的 assemble.sh 默认仍是 `WIFI_SETUP=preconfigured`：第 3 步询问网络，写进包里，每次开机自动连接（`wifi_file=1`）。
+想在手机上的「设置 → Wi-Fi」里自己选网络：在询问网络名时直接按回车，或者
 
 ```sh
-WIFI_SETUP=preconfigured bash assemble.sh
+WIFI_SETUP=settings bash assemble.sh
 ```
+
+这样生成的启动参数包含 `wifi_file=0`，包里不放网络密码；电脑上已有的 fw-wifi/network 文件留着，但不复制进镜像。
+（2026-12-02 合入 hakios-alioth 时，默认值改回 preconfigured，与之前的 kit 一致；上面的 settings 模式不变。）
 
 直接从源码构建时：
 

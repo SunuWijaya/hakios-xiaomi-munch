@@ -26,17 +26,19 @@ Connect the phone in Android, then run `assemble.bat` (or `./assemble.sh`). It
 1. downloads the iOS 16.5 IPSW for the iPhone X (`iPhone10,3`) from Apple's public servers and unpacks the parts it
    needs (about 7.4 GB; nothing is decrypted or circumvented);
 2. copies the firmware from the phone (`source/devices/redmi-k40/kit/pull-firmware.sh`; allow root when the phone asks);
-3. selects on-phone Wi-Fi setup (or asks for a boot-time network in preconfigured mode);
+3. asks for the Wi-Fi network iOS should join at every boot (Enter alone: none -- you choose one in Settings);
 4. builds the system image and the root disk with the programs in `prebuilt/` (about an hour, mostly packing);
 5. builds the loader with the iPhone identity from the IPSW, the boot image and the payload;
 6. writes `ios-alioth-k40/` beside the kit, with `start.bat`, Google's adb and fastboot, and the port's apps.
 
 Then run `start.bat` in `ios-alioth-k40/` with the phone in Android. A reboot brings Android back.
 
-Wi-Fi is selected on the phone in Settings > Wi-Fi by default (`WIFI_SETUP=settings`); assembly does not ask for
-or embed a network password. For the previous boot-time configuration, run `WIFI_SETUP=preconfigured bash assemble.sh`.
-Passwords entered on the phone are kept for the current RAM session; they do not survive a reboot yet.
-Control-path changes and the pending on-phone checks: [Wi-Fi validation](../../../docs/alioth/wifi-settings.md).
+**Wi-Fi.** By default the network given in step 3 is built into the package and joined at every boot
+(`wifi_file=1`), and Settings > Wi-Fi shows it joined. To build no network in,
+press Enter alone at the network's name, or run `WIFI_SETUP=settings ./assemble.sh`: the package then starts with
+`wifi_file=0` and holds no Wi-Fi password, and you choose the network on the phone, in Settings > Wi-Fi. A network
+chosen there lasts until the phone restarts (iOS runs from RAM). How choosing and switching works, and what was
+checked: [Wi-Fi in Settings](../../../docs/alioth/wifi-settings.md).
 
-**Keep `ios-alioth-k40/` to yourself**: it holds Apple's files, the vendor's firmware and, in preconfigured mode,
-your Wi-Fi password.
+**Keep `ios-alioth-k40/` to yourself**: it holds Apple's files, the vendor's firmware and, unless built with
+`WIFI_SETUP=settings`, your Wi-Fi password.

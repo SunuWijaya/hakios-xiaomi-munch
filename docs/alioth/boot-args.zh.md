@@ -50,6 +50,7 @@
 | `wifi_ht_ampdu=N` | 1–3（2026-11-26 起默认 3；0：和以前一样） | 关联请求里的 HT A-MPDU 系数（16 / 32 / 64 KB）。FreeBSD 的 LinuxKPI 把 ath11k 的「64K」定义成 0，实际意思是 8 KB | 量不出提升（VHT 帧路由器按 VHT 自己的上限发） |
 | `wifi_off_wait=N` | 毫秒，1–10000（2026-11-26 起默认 300；0：和以前一样） | 关 Wi-Fi 时固件从来不回「关」这个请求：只等 N 毫秒，不再等 10 秒，然后把服务消失当成回答，跟 Linux 的 ath11k 一样 | N=300：每轮结束时关驱动从 11.36 秒变成 0.39 秒 |
 | `wifi_answers=1` | 1（2026-11-26 起默认 1；0：和以前一样） | Apple80211：wifid 的 SET_PROPERTY（383）照收、不做什么；COUNTRY_CODE（51）记下来，对应的 get 原样返回。不动射频的地区设置 | 4 分钟里 wifid 的「Failed to set locale」13 → 0 次 |
+| `wifi_file=0` | 0（默认 1：包里的网络 `fw/network` 每次开机自动连接） | 开机不连任何网络，射频等「设置 → Wi-Fi」来要：在那里扫描、输入密码连接、切换网络（SunStarJ 的 35fae74，2026-12-02 合入）。kit 用 `WIFI_SETUP=settings`，或者打包时网络名直接回车，就会写成这个 | 作者那边（12-01）：在 K40 上反馈可用，控制路径在电脑上带 sanitizer 测过；[wifi-settings.md](wifi-settings.md) 里的 7 项真机检查还没逐项做。我这边还没在手机上跑过 |
 
 ## 声音
 
