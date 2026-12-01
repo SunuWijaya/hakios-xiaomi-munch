@@ -2,7 +2,7 @@
 
 English · [中文](status.zh.md)
 
-State of the Redmi K40 / POCO F3 (`alioth`, Snapdragon 870 / SM8250) port as of November 2026. Every "works" here
+State of the Redmi K40 / POCO F3 (`alioth`, Snapdragon 870 / SM8250) port as of December 2026. Every "works" here
 was checked on the phone; numbers are measurements from it.
 The boot-args added in November are listed in [boot-args.md](boot-args.md): the code's own defaults since November 26, the haptics' defaults, the daily line since November 29 (`devices/redmi-k40/boot.args`), and the ones that stay off until given.
 
@@ -10,8 +10,9 @@ The boot-args added in November are listed in [boot-args.md](boot-args.md): the 
 
 1. From Android, `adb reboot bootloader`, then `fastboot boot` of one image: a boot shim, the UEFI stage for this
    phone, our loader and the phone's device tree. The stock bootloader runs it from RAM; nothing is written.
-2. The loader speaks fastboot over the UEFI's USB device protocol. It takes the system image into RAM
-   (`fastboot stage`, 2.6 GB, about 104 s at 25 MB/s) and then the payload: kernel, root disk and arguments.
+2. The loader speaks fastboot over USB (its own DWC3 driver, about 40 MB/s). It takes the system image into RAM --
+   over USB (`fastboot stage`, 2.3 GB in about 56 s), or from the phone's own storage where it is installed as an Android
+   DSU image (`oem dsu load`, 2.3 s) -- and then the payload: kernel, root disk and arguments.
 3. XNU (`xnu-8796.121.2` with the HakiOS patch and this phone's drivers) starts on seven cores
    (`bootcpu=7 cpus=7`). The eighth stays with the loader, which keeps its USB link during development runs:
    the kernel log, screenshots and the end of a run. In the release the USB controller goes to iOS instead.
@@ -29,18 +30,18 @@ The one-click release does all of this from a PC script; development runs do it 
 | GPU | Adreno 650 brought up by the kernel itself: GMU, SMMU page tables, ring buffer, the SQE microcode from the phone's firmware; 370–670 MHz, chosen every 50 ms from its busy time and voted to the GMU. Mesa's freedreno talks to it through an msm-style interface (buffers, submissions, fences, IOSurface import). Every client has its own GPU address space: before a client's commands the core is let go idle and the SMMU context gets that client's tables. | Works |
 | Touch, keys, haptics | FocalTech touch controller with multitouch; power and volume keys from the PMIC; vibration motor | Works |
 | Sound | The audio DSP started and driven over APR; two CS35L41 amplifiers; the WCD938x codec's microphone over SoundWire | Works |
-| Wi-Fi | PCIe and MHI to the Qualcomm Wi-Fi chip, its firmware, Linux's ath11k under a compatibility layer; joins WPA2 networks, prefers 5 GHz | Works |
+| Wi-Fi | PCIe and MHI to the Qualcomm Wi-Fi chip, its firmware, Linux's ath11k under a compatibility layer; joins WPA2 networks, prefers 5 GHz; Settings scans, joins and switches networks through iOS's own wifid (SunStarJ) | Works |
 | Bluetooth | HCI over UART at 921600 baud, firmware and NVM loaded; iOS's own bluetoothd on top | Works, including audio |
 | Cameras | Titan 480 IFE-lite path into memory, power through the PM8008; four sensors (IMX582 wide, S5K3T2 front, IMX355 ultra-wide, S5K5E9 macro) with colour tuning made from Android's files | Works; one back camera per boot |
 | Flashlight | PM8150L flash module | Works |
 | Sensors | The sensor DSP (SLPI) started; FastRPC and its sensor service: ambient light, accelerometer, gyroscope, magnetometer, rotation vector, orientation | Works |
 | Battery | The fuel gauge: level and charging state | Works |
-| USB | DWC3 in device mode: a serial port for development, or an iPhone with Apple's usbmux for the PC (pairing, AFC) | Works, the cable pulled and put back too |
+| USB | DWC3 in device mode: a serial port for development, or an iPhone with Apple's usbmux for the PC (pairing, AFC; "Trust This Computer?" at every boot); in host mode (OTG) libpayload's xHCI stack with HID keyboards and mice, hubs, LEDs and media keys, the role chosen by what is on the port (`usb=2`/`usb=3`) | Works, the cable pulled and put back too |
 | CPU | Frequency scaling by load (every 20 ms, full speed at a touch) and thermal limits on seven cores | Works |
 | Modem | The external SDX55 over PCIe: powered on from the PMIC and GPIOs, its boot loader fed over MHI's BHI (MSI on first, or its PBL refuses the image), then Sahara (12 images), mission mode, QRTR (64 services), the AP's TFTP server for its configuration files, DMS (the IMEI, kept off every log) and online. A launchd job answers CoreTelephony in CommCenter's place, so About shows the IMEI and Settings its Cellular row. Boot-args `dt_baseband=1 mdm_step=6 mdm_msi=1 mdm_loc=1 mdm_opmode=0 mdm_listen=86400`; it needs the phone's modem partitions and the modem configuration from Xiaomi's ROM, which a kit package does not copy yet | Works without a SIM |
 | GPS | QMI LOC: a GNSS session of our own (GPS, BeiDou, GLONASS, Galileo, QZSS), with the time, XTRA predicted orbits and a Wi-Fi position injected; the fixes go to iOS's location services (CoreLocation's simulation path), the satellites to apps through `sysctl kern.hakios.gnss`. First fix: 716 s with no help, 41–63 s with all of it | Works |
 | NFC, fingerprint, proximity | — | Not started |
-| USB host (OTG: a keyboard, a mouse) | — | Not started yet: no host controller driver or USB host stack, and no key event into iOS ([issue #1](https://github.com/xiongnemo/hakios-alioth/issues/1)) |
+| USB storage (OTG) | — | Not started (USB host mode itself works: keyboards, mice, hubs -- [issue #1](https://github.com/xiongnemo/hakios-alioth/issues/1)) |
 
 ## User space
 
@@ -73,13 +74,13 @@ The one-click release does all of this from a PC script; development runs do it 
 | Battery current with the frequency scaling and the panel sleep (on USB, so differences only) | home screen at rest 239 → 147 mA, Minecraft 443 → 296 mA, screen off about 180 mA less; frame rates and the scrolling pace unchanged |
 | Wakeups of our drivers' threads at rest (home screen, the modem's GNSS session on) | about 7,900 a second as shipped; about 2,000 with the polling boot-args of November 22–24 (`idle_set=1`, on by default since November 26, turns them on: `glink_idle`, `glink_follow`, `wifi_idle`, `sound_idle`, `bt_idle`, `mdm_idle`, `wifi_wq_idle`, `haptic_idle`, `sound_feed_wait`, `net_idle`, `mic_idle`, `torch_idle`; `idle_set=1` turns all of them on at their measured values), each thread waiting for its own event instead of looking every few milliseconds; Wi-Fi throughput, sound, Bluetooth and the modem's traffic the same |
 | All kernel threads' wakeups at rest with the boot-args of November 25–26 (in the daily line since November 29; the census 10 minutes after Wi-Fi joined) | 4,027 a second with the daily line (`idle_set=1` on); 2,079 with `umi_wifi_irq=2 wifi_idle=50 wifi_mon_ms=100 mdm_irq=1` (Wi-Fi and the modem by their interrupts); 1,585 with `glink_irq=1` too (the two DSPs' doorbell interrupt); 1,417 with `bt_irq=1` too (the Bluetooth UART's interrupt). Measured one at a time on top: `gov_idle=100` (the CPU governor 47.8 → 11.1), `gpugov_idle=1` (the GPU governor 19.6 → 1.2), `sound_pause=10` (the sound feeder and the audio DSP's link 150 → 2). Ping, throughput, sound, Bluetooth, the light sensor and GNSS the same. All of them are in the daily line (`devices/redmi-k40/boot.args`) since November 29, after the line was trimmed |
-| Boot from the PC | about 3 minutes, most of it the system image over USB |
+| Boot from the PC | about 3 minutes with the system image over USB; with it installed as a DSU image the loader reads it in 2.3 s (2.3 GB, about 960 MB/s) |
 
 ## Known problems
 
 | Problem | Cause, as far as known |
 |---|---|
-| Nothing persists | The data volume is a RAM disk: settings, photos and apps are gone after a reboot. The release's start script installs its apps again at every boot, and an app's data (a login, say) can be kept on the computer: `保存应用状态.bat` saves it while iOS runs, and the next boot puts it back. |
+| iOS's data does not persist | The system image can live on the phone (a DSU image), but the data volume is still a RAM disk: settings, photos and apps are gone after a reboot. The release's start script installs its apps again at every boot, and an app's data (a login, say) can be kept on the computer: `保存应用状态.bat` saves it while iOS runs, and the next boot puts it back. |
 | A GPU hang | Detected and recovered (`gpu_recover=1`, the daily default): the GPU is reset and the screen carries on. |
 | Power with the screen off | The panel sleeps and the cores and the GPU drop to their lowest speed, but the GPU is not put to sleep and the display engine keeps its clocks. |
 | USB after re-plugging | Fixed: a race in select() panicked the kernel at the unplug; the controller's EP0 stayed dead or answered wrongly after a replug (the controller is now restarted when the computer resets it in vain); the old session's data and a waiting write leaked into the new one; and about half the time the first packet one way or the other was dropped as a repeat, because the data endpoints kept the DATA0/DATA1 sequence of the session before (they are initialized again at every configuration now). Verified with the cable pulled by hand, quick and slow, in test runs and the release: the computer lists the iPhone again about 10 s after it is back, still trusted. |
@@ -98,8 +99,14 @@ The one-click release does all of this from a PC script; development runs do it 
   their first boot; the screen-off draw is still about 375 mA.
 - **Wi-Fi**: WPA2-Enterprise (802.1X, eduroam) is written, through iOS's own eapolclient, and is being tried on a
   real network; the image's network file can now name up to four networks, tried in order.
-- **Persistent install**: on hold. The kernel has UFS code; the hard parts are a writable file system for the data
-  volume and space on the phone's storage, which means repartitioning -- only with the owner's explicit agreement
-  and a full backup.
+- **Persistent install**: the system image is on the phone as an Android DSU image (December 2: installed with
+  `gsi_tool` through a pipe -- SELinux lets gsid read a pipe of the root shell, not a file of `/data/local/tmp` --
+  padded to 4 GiB, with a 48 GiB writable `userdata_gsi` beside it; unencrypted on the storage, as libfiemap writes it
+  beneath the encryption; one extent; no repartitioning). Next: the data volume on `userdata_gsi` (a writable path to
+  the storage and HFS+). Starting without a computer is not possible this way yet: the free boot partition is the other
+  A/B slot's, and on this phone's bootloader a slot switch also swaps every `_a`/`_b` pair's partition type GUIDs
+  and the UFS boot LUN -- the boot firmware moves to slot b, which is not installed here. (A switch of the boot entries'
+  flags alone was tried: the bootloader refused it, and its own switch back then swapped the GUIDs the wrong way round,
+  so that nothing booted until the unit's partition table was written back from a copy.)
 - **Newer iOS**: staying on 16.5 for now. iOS 17 and 18 run on CPUs without pointer authentication in other
   projects, but none has Wi-Fi, Bluetooth and a stable Settings yet on this kind of phone.

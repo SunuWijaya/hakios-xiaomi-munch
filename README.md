@@ -16,7 +16,9 @@ project as a whole and its other phones, is [README.hakios.md](README.hakios.md)
 [devices/redmi-k40/](devices/redmi-k40/).
 
 **Nothing is flashed.** The loader goes into RAM through `fastboot boot`, iOS runs from RAM for one session, and a
-reboot brings the phone back to its own Android with its data untouched. iOS sees the phone as an iPhone X
+reboot brings the phone back to its own Android with its data untouched. The system image can also be kept on the
+phone itself, as an Android DSU image -- a file Android keeps in its own storage, with no repartitioning (see What
+works, Install) -- but starting iOS still takes the computer (a tethered boot). iOS sees the phone as an iPhone X
 (`iPhone10,3`).
 
 ## Screenshots
@@ -154,14 +156,15 @@ Each item has been checked on the phone.
 | Modem and GPS | The external Snapdragon X55 modem is booted by the kernel over PCIe (MHI, Sahara, QRTR, QMI). GPS, BeiDou, GLONASS, Galileo and QZSS fixes go into iOS's location services, for every app; with assistance (network time, XTRA orbits, a Wi-Fi position) the first fix comes in 41–63 s. About shows the IMEI; Settings has its Cellular row. No SIM |
 | Input | Touch screen with multitouch, power and volume buttons, vibration |
 | Sound | Speakers (CS35L41), microphone (Voice Memos records) |
-| Wi-Fi | Joins the network configured at build time, 5 GHz preferred |
+| Wi-Fi | Joins the network configured at build time, 5 GHz preferred; networks can also be chosen and switched in Settings > Wi-Fi (scan, password, switch: SunStarJ's work), and a package can be built with no network in it (`wifi_file=0`) |
 | Bluetooth | Discoverable, scan, pairing, Bluetooth audio to speakers and headphones; Bluetooth LE keyboards and mice (pairing, typing, the pointer, their battery level) |
 | Cameras | Camera.app preview and photos: the main camera (IMX582, autofocus) and the front one (S5K3T2); the ultra-wide (IMX355) or the macro (S5K5E9) as the back camera instead, chosen at boot |
 | Flashlight | From Control Center |
 | Power | Battery level and charging; the cores' and the GPU's speed follow the load; the panel sleeps with the screen off |
 | Sensors | Ambient light, accelerometer, gyroscope, device motion, compass (true north with location) through the sensor DSP |
 | Location | The modem's GPS (above), and Wi-Fi positioning through Apple's location service |
-| USB | The PC sees an iPhone: pairing ("Trust This Computer"), files over AFC |
+| USB | The PC sees an iPhone: pairing ("Trust This Computer", asked again at every boot), files over AFC. USB host (OTG): wired keyboards and mice, through an adapter or a hub, plugged in and out while iOS runs -- typing, the pointer, Caps Lock's light, the volume keys; the phone switches between host and device by itself (`usb=3`) |
+| Install | The system image on the phone's own storage as an Android DSU image: installed from Android (`gsi_tool`, root), unencrypted on the storage, no repartitioning, nothing of Android's moved, removed again with `gsi_tool wipe`; the loader reads it in 2.3 s instead of the 2.3 GB upload. The boot is still tethered: the loader itself goes in from the computer with `fastboot boot`. On the development phone with its tools; the kit's `start.bat` does not use it yet |
 | Apps | Unsigned, decrypted IPAs install from the PC at boot or with the on-phone installer; an app's data (a login, say) can be saved to the PC and is put back when it is installed at the next boot |
 
 Apps written for this port: [System Check](https://github.com/xiongnemo/ios-system-check) (GPU Check, Sensor Check and
@@ -172,10 +175,14 @@ are on each repository's Releases page.
 
 - The system's own programs (the home screen, the compositor) draw with OpenGL ES, not Metal; Apple's Maps and Measure
   are left out of the system image.
-- AssistiveTouch's Home action does nothing yet (its button, menu and Control Center work).
-- **Persistence**: iOS runs from RAM, so settings, photos and installed apps are gone after a reboot (an app's own data
-  can be kept on the PC, above).
-- Cellular with a SIM (calls, SMS, mobile data), NFC, fingerprint, the proximity sensor.
+- **Persistence of iOS's data**: the system image can stay on the phone (above), but the data volume is still a RAM
+  disk, so settings, photos and installed apps are gone after a reboot (an app's own data can be kept on the PC,
+  above). The DSU install already reserves a writable area for a data volume next to the system image; nothing uses
+  it yet.
+- **Starting without a computer** (an untethered boot): not yet. The loader would have to start from the phone's own
+  boot partition, and the one free for it is the other A/B slot's -- but on this phone a switch of slots also moves
+  the boot firmware to the other slot, whose firmware is not installed here.
+- USB drives (OTG storage); cellular with a SIM (calls, SMS, mobile data), NFC, fingerprint, the proximity sensor.
 - Power: with the screen off the panel sleeps and the GPU is powered off, but the display engine stays powered.
 
 How each part works, what was measured and what comes next: [docs/alioth/status.md](docs/alioth/status.md).

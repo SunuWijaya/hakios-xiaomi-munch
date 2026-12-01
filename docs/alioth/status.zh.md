@@ -2,7 +2,7 @@
 
 [English](status.md) · 中文
 
-Redmi K40 / POCO F3（`alioth`，骁龙 870 / SM8250）移植在 2026 年 11 月的状况。这里每一项「能用」都在手机上验证过，
+Redmi K40 / POCO F3（`alioth`，骁龙 870 / SM8250）移植在 2026 年 12 月的状况。这里每一项「能用」都在手机上验证过，
 数字都是在手机上测的。
 11 月新加的开机参数列在 [boot-args.zh.md](boot-args.zh.md) 里：11 月 26 日起代码自己的默认值、振动的默认值、11 月 29 日起写进日常参数（`devices/redmi-k40/boot.args`）的，以及不写就不开的。
 
@@ -10,8 +10,8 @@ Redmi K40 / POCO F3（`alioth`，骁龙 870 / SM8250）移植在 2026 年 11 月
 
 1. 在 Android 下 `adb reboot bootloader`，然后用 `fastboot boot` 启动一个镜像：里面是启动垫片、这台手机的 UEFI 阶段、
    我们的引导程序和手机的设备树。原厂 bootloader 从内存运行它，不写入任何东西。
-2. 引导程序通过 UEFI 的 USB 设备协议提供 fastboot：先把系统镜像收进内存（`fastboot stage`，2.6 GB，25 MB/s 下约 104 秒），
-   再收载荷：内核、根盘和启动参数。
+2. 引导程序通过 USB 提供 fastboot（它自己的 DWC3 驱动，约 40 MB/s）：先把系统镜像收进内存——经 USB 传（`fastboot stage`，
+   2.3 GB 约 56 秒），或者从手机自己的存储读（装成 Android DSU 镜像时，`oem dsu load`，2.3 秒）——再收载荷：内核、根盘和启动参数。
 3. XNU（`xnu-8796.121.2`，加上 HakiOS 补丁和这台手机的驱动）在 7 个核心上启动（`bootcpu=7 cpus=7`）。第 8 个核心留给
    引导程序，开发时它保持 USB 连接：内核日志、截屏、结束运行都靠它。发布版里 USB 控制器交给 iOS。
 4. 根盘里是我们的程序、launchd 任务和手机的固件。系统镜像是从 IPSW 构建的原版 iOS 16.5（20F66，iPhone X）文件系统，
@@ -28,18 +28,18 @@ Redmi K40 / POCO F3（`alioth`，骁龙 870 / SM8250）移植在 2026 年 11 月
 | GPU | 由内核自己启动 Adreno 650：GMU、SMMU 页表、环形缓冲区、来自手机固件的 SQE 微码；370–670 MHz，每 50 ms 按 GPU 的忙碌时间选一档，向 GMU 投票。Mesa 的 freedreno 通过 msm 风格的接口使用它（显存、提交、fence、导入 IOSurface）。每个客户端有自己的 GPU 地址空间：执行某个客户端的命令前先等 GPU 空闲，再把 SMMU 上下文切到它的页表。 | 能用 |
 | 触摸、按键、振动 | FocalTech 触摸控制器，支持多点触摸；PMIC 的电源键和音量键；振动马达 | 能用 |
 | 声音 | 启动音频 DSP 并通过 APR 控制；两颗 CS35L41 功放；WCD938x 编解码器的麦克风走 SoundWire | 能用 |
-| Wi-Fi | PCIe 和 MHI 连接高通 Wi-Fi 芯片，加载其固件，Linux 的 ath11k 跑在兼容层上；能连接 WPA2 网络，优先 5 GHz | 能用 |
+| Wi-Fi | PCIe 和 MHI 连接高通 Wi-Fi 芯片，加载其固件，Linux 的 ath11k 跑在兼容层上；能连接 WPA2 网络，优先 5 GHz；「设置」通过 iOS 自己的 wifid 扫描、连接、切换网络（SunStarJ） | 能用 |
 | 蓝牙 | 921600 波特率的 UART HCI，加载固件和 NVM；上面是 iOS 自己的 bluetoothd | 能用，包括蓝牙音频 |
 | 相机 | Titan 480 的 IFE-lite 通路写进内存，PM8008 供电；四颗传感器（IMX582 主摄、S5K3T2 前置、IMX355 超广角、S5K5E9 微距），颜色调校由 Android 的文件生成 | 能用；每次启动选一颗后置 |
 | 手电筒 | PM8150L 闪光灯模块 | 能用 |
 | 传感器 | 启动传感器 DSP（SLPI），通过 FastRPC 和它的传感器服务提供环境光、加速度计、陀螺仪、磁力计、旋转矢量、方向 | 能用 |
 | 电池 | 电量计：电量和充电状态 | 能用 |
-| USB | 设备模式的 DWC3：开发用串口，或者带苹果 usbmux 的 iPhone（配对、AFC） | 能用，运行中拔插数据线也能恢复 |
+| USB | 设备模式的 DWC3：开发用串口，或者带苹果 usbmux 的 iPhone（配对、AFC；每次开机都会问「要信任此电脑吗？」）；主机模式（OTG）用 libpayload 的 xHCI 协议栈，支持 HID 键盘鼠标、Hub、键盘灯、多媒体键，按口子上插的是什么自动选角色（`usb=2`/`usb=3`） | 能用，运行中拔插数据线也能恢复 |
 | CPU | 7 个核心按负载调频（每 20 ms 一次，触摸时立刻升满）和温控 | 能用 |
 | 基带 | 外置的 SDX55，走 PCIe：通过 PMIC 和 GPIO 上电，经 MHI 的 BHI 送入引导程序（要先打开 MSI，否则它的 PBL 拒绝镜像），然后 Sahara（12 个镜像）、进入 mission mode、QRTR（64 个服务）、应答它向 AP 要配置文件的 TFTP、DMS（读 IMEI，不进任何日志）、上线。一个 launchd 服务代替 CommCenter 回答 CoreTelephony，所以「关于本机」显示 IMEI，设置里有「蜂窝网络」。启动参数 `dt_baseband=1 mdm_step=6 mdm_msi=1 mdm_loc=1 mdm_opmode=0 mdm_listen=86400`；需要这台手机的基带分区和小米 ROM 里的基带配置，kit 打包时还不会复制它们 | 不插 SIM 卡时能用 |
 | GPS | QMI LOC：自己开一个 GNSS 会话（GPS、北斗、GLONASS、Galileo、QZSS），注入时间、XTRA 星历和 Wi-Fi 粗定位；定位结果交给 iOS 的定位服务（CoreLocation 的模拟定位通道），卫星数据通过 `sysctl kern.hakios.gnss` 给 App。第一次定位：没有辅助 716 秒，全部辅助 41–63 秒 | 能用 |
 | NFC、指纹、距离传感器 | — | 还没开始 |
-| USB 主机（OTG：键盘、鼠标） | — | 尚未开始：没有主机控制器驱动和 USB 主机协议栈，按键事件也还进不了 iOS（[issue #1](https://github.com/xiongnemo/hakios-alioth/issues/1)） |
+| USB 存储（OTG） | — | 尚未开始（USB 主机模式本身能用：键盘、鼠标、Hub，[issue #1](https://github.com/xiongnemo/hakios-alioth/issues/1)） |
 
 ## 用户空间
 
@@ -69,13 +69,13 @@ Redmi K40 / POCO F3（`alioth`，骁龙 870 / SM8250）移植在 2026 年 11 月
 | 调频和面板睡眠后的电池电流（插着 USB，只能比差值） | 亮屏静止的主屏幕 239 → 147 mA，Minecraft 443 → 296 mA，熄屏少约 180 mA；游戏帧率和滑动节奏不变 |
 | 静止时我们驱动线程的唤醒（主屏幕，调制解调器的 GNSS 会话开着） | 发布时的设置约每秒 7,900 次；打开 11 月 22–24 日的轮询类开机参数后约 2,000 次（`idle_set=1` 一次全开，11 月 26 日起默认开：`glink_idle`、`glink_follow`、`wifi_idle`、`sound_idle`、`bt_idle`、`mdm_idle`、`wifi_wq_idle`、`haptic_idle`、`sound_feed_wait`、`net_idle`、`mic_idle`、`torch_idle`；`idle_set=1` 一次按量过的值全部打开），每个线程等自己的事件，不再每几毫秒看一次；Wi-Fi 速度、声音、蓝牙和调制解调器的收发不变 |
 | 静止时全部内核线程的唤醒，加上 11 月 25–26 日的开机参数（11 月 29 日起在日常参数里；Wi-Fi 连上 10 分钟后普查） | 每天用的那行参数（开着 `idle_set=1`）每秒 4,027 次；加 `umi_wifi_irq=2 wifi_idle=50 wifi_mon_ms=100 mdm_irq=1`（Wi-Fi 和调制解调器走中断）2,079 次；再加 `glink_irq=1`（两个 DSP 的门铃中断）1,585 次；再加 `bt_irq=1`（蓝牙 UART 的中断）1,417 次。在这之上分别量过：`gov_idle=100`（CPU 调速 47.8 → 11.1）、`gpugov_idle=1`（GPU 调速 19.6 → 1.2）、`sound_pause=10`（声音喂数据的线程和音频 DSP 的链路 150 → 2）。ping、吞吐量、声音、蓝牙、光线传感器、GNSS 都和以前一样。11 月 29 日精简那一行以后，它们都写进了日常参数（`devices/redmi-k40/boot.args`） |
-| 从电脑启动 | 约 3 分钟，大部分时间在通过 USB 传系统镜像 |
+| 从电脑启动 | 经 USB 传系统镜像时约 3 分钟；系统镜像装成 DSU 镜像后，引导程序 2.3 秒读进来（2.3 GB，约 960 MB/s） |
 
 ## 已知问题
 
 | 问题 | 已知的原因 |
 |---|---|
-| 什么都不保存 | 数据卷是内存盘：重启后设置、照片、App 都会消失。正式包的启动脚本每次开机都会重新装好它的 App；App 里的数据（比如登录状态）可以存在电脑上：iOS 开着时双击「保存应用状态.bat」，下次开机自动放回去。 |
+| iOS 的数据不保存 | 系统镜像可以放在手机上（DSU 镜像），但数据卷还是内存盘：重启后设置、照片、App 都会消失。正式包的启动脚本每次开机都会重新装好它的 App；App 里的数据（比如登录状态）可以存在电脑上：iOS 开着时双击「保存应用状态.bat」，下次开机自动放回去。 |
 | GPU 卡死 | 能检测并恢复（`gpu_recover=1`，日常默认）：GPU 复位，画面继续。 |
 | 熄屏时的功耗 | 面板睡眠，处理器和 GPU 降到最低频率，但 GPU 还没有断电，显示引擎的时钟也还开着。 |
 | 重新插拔 USB 后 | 已修复：拔线瞬间 select() 的竞争会让内核崩溃；重新插上后控制器的 EP0 不应答或应答出错（现在电脑反复复位无果时会从头重启控制器）；旧会话的数据和等待中的写入会漏进新会话；另外大约一半的情况下，两个方向之一的第一个包会被当成重复包丢掉，因为数据端点沿用了上一个会话的 DATA0/DATA1 翻转位（现在每次选配置都会重新初始化端点）。已在测试版和正式版里手动快拔、慢拔验证：插回约 10 秒后电脑重新列出 iPhone，配对仍然有效。 |
@@ -94,7 +94,12 @@ Redmi K40 / POCO F3（`alioth`，骁龙 870 / SM8250）移植在 2026 年 11 月
   熄屏时仍约 375 mA。
 - **Wi-Fi**：WPA2 企业网（802.1X、eduroam）已经写好，走 iOS 自己的 eapolclient，正在真实网络上试；镜像里的网络文件现在
   可以写最多四个网络，按顺序尝试。
-- **持久安装**：暂缓。内核里已经有 UFS 代码；难点是数据卷需要可写的文件系统，以及手机存储上的空间，这意味着要重新
-  分区——只有在机主明确同意并完整备份后才会做。
+- **持久安装**：系统镜像已经装成 Android 的 DSU 镜像放在手机上（12 月 2 日：用 `gsi_tool` 通过管道安装——SELinux 允许
+  gsid 读 root shell 的管道，不允许读 `/data/local/tmp` 里的文件——补齐到 4 GiB，旁边有一块 48 GiB 可写的 `userdata_gsi`；
+  libfiemap 从加密层下面写进去，所以在存储上不加密；只有一段连续区域；不用重新分区）。下一步：把数据卷放到 `userdata_gsi`
+  上（需要写存储的路径和 HFS+）。这样还做不到不用电脑启动：空着能用的 boot 分区是另一个 A/B 槽位的，而这台手机的
+  bootloader 切换槽位时，会把每一对 `_a`/`_b` 分区的类型 GUID 和 UFS 启动 LUN 一起换掉，启动固件也就换到了
+  b 槽，而 b 槽的固件在这台手机上没有装。（试过只改 boot 两项的槽位标志：bootloader 不认，它自己再切回来时又把 GUID
+  反着换了一遍，结果什么都起不来，直到用之前备份的分区表写回去才恢复。）
 - **更新的 iOS**：暂时留在 16.5。别的项目里 iOS 17 和 18 能在没有指针认证的 CPU 上跑，但在这类手机上还没有一个同时有
   Wi-Fi、蓝牙和稳定的设置。
