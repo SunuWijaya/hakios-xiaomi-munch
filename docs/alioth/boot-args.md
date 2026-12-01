@@ -107,15 +107,31 @@ there), Increase Contrast on, Color White. Settings stay changeable, until the n
 
 ## USB host mode (OTG)
 
-Wired keyboards and mice through a USB-C adapter or a hub: work in progress (2026-12-01), in steps, each a level of
-`otg=N`. Step 1 looks and writes nothing. Steps 2 and 3 are written and compile, but have not run on the phone yet
-(2026-12-01).
+Wired keyboards and mice through a USB-C adapter or a hub, in steps, each a level of `otg=N`: step 1 looks and writes
+nothing, step 2 lets the port give power, step 3 is host mode. Step 3 works on the phone since 2026-12-01 (run
+212132): a keyboard and a mouse each on a plain adapter, then both through a hub (one with a second hub inside),
+plugged and unplugged. For now it needs memory of the loader's for its DMA, so a test boot adds:
+
+```
+usb=2 otg=3 fb_slots_more=1 fb_slots_pa=0x00000000b7ff0000 otg_pool_pa=0xb8c70000
+```
+
+The display then has one more scan-out slot instead of two, and the host stack has the second one.
+`0xb7ff0000` is where this loader puts its slots; its log says so ("display: 2 more scan-out slots at ...").
+
+Known limits, being worked on:
+- An unplugged keyboard or mouse stays known to iOS, so there is no software keyboard until the run ends.
+- No keyboard lights.
+- The boot protocol only, so no media keys.
+- No link to the PC for the whole run, because the loader lends the controller.
 
 | boot-arg | values | what it does | measured |
 |---|---|---|---|
-| `otg=3` | 3, with `usb=2` (default: off; 4 and up act as 3) | otg=2, and the USB controller as a host. The loader lends the controller (`usb=2`), and `hakios.usb.c` then leaves it alone: no serial port of the kernel's that run. The DWC3 is switched to host mode (GCTL, the wrapper's VBUS override off) and runs libpayload's xHCI, hub and enumeration code (coreboot, BSD-3: `hakios.lp.*.c`, polled every 2 ms by a thread). Keyboards and mice in the boot protocol (`hakios.usbhid.c`) reach iOS the way a Bluetooth one does: the same records, the same keyboard and pointer services in backboardd. The log counts reports and keys, never which keys. At the run's end: the xHCI halted, the controller back in device mode as found, then the loader starts its link again | not run yet |
+| `otg=3` | 3, with `usb=2` (default: off; 4 and up act as 3) | otg=2, and the USB controller as a host. The loader lends the controller (`usb=2`), and `hakios.usb.c` then leaves it alone: no serial port of the kernel's that run. Once the port has been free (the computer's cable out) the DWC3 is switched to host mode the way Linux and UniXNU do it: the device side stopped, a core soft reset held 100 ms (DWC_usb31 1.10a needs it), the UTMI clock as the PIPE clock (the port runs at USB 2.0 only), the port capability host, the PHYs kept out of suspend, the wrapper's VBUS override off. Then it runs libpayload's xHCI, hub and enumeration code (coreboot, BSD-3: `hakios.lp.*.c`, polled every 2 ms by a thread). Keyboards and mice in the boot protocol (`hakios.usbhid.c`) reach iOS the way a Bluetooth one does: the same records, the same keyboard and pointer services in backboardd. The log counts reports and keys, never which keys. At the run's end: the xHCI halted, a core soft reset, the controller as found, then the loader starts its link again | 12-01 (run 212132): a keyboard (1a81:2038) and a mouse (046d:c08b), full speed, each on a plain adapter, then both through a hub with a second hub inside, plugged and unplugged; typing in Notes, the pointer, clicks and scrolling. 127357 polls, 5755 reports; at the end the controller, the Type-C mode and the boost limit as found, the loader's link back, Android charging. Runs 205547 / 210556: the kernel found no DMA memory below 4 GB (from 2 MB down to 128 KB), hence `otg_pool_pa` |
+| `otg_pool_pa=PA` | with `otg=3` | 2 MB that the loader holds below 3 GB, for what the controller reads and writes (libpayload's rings carry 32-bit addresses; the kernel's memory starts at 3 GB, and the system image fills it above 3.125 GB). For now the second display slot (above); without it, the kernel tries its own | |
+| `otg_step_ms=N` | with `otg=3`, up to 5000 | N ms after each line of the switch to host mode and of xHCI init, so that a log taken over Wi-Fi has a line before the next step runs (for a run that may end in a reset) | |
 | `otg_debug=1`, `otg_poll_us=N` | with `otg=3` | libpayload says what it does; the polling interval (500 to 20000 µs, default 2000) | |
-| `otg=2` | 2 (default: off) | otg=1, and the port may give power. Once the port is free (detached, no VBUS from outside) the boost's limit drops to 1000 mA and the Type-C port becomes dual role, trying to be the sink (MODE_CFG 0x1544 bits 4:0 = 0x10). Then the PMIC itself gives 5 V only where it is the source and sees a device's Rd, and takes it away when the device goes. Never written: source only, the boost by software (CMD_OTG). An OTG fault or a VBUS error makes it sink only again. At the run's end both registers are put back as found | not run yet |
+| `otg=2` | 2 (default: off) | otg=1, and the port may give power. Once the port is free (detached, no VBUS from outside) the boost's limit drops to 1000 mA and the Type-C port becomes dual role, trying to be the sink (MODE_CFG 0x1544 bits 4:0 = 0x10). Then the PMIC itself gives 5 V only where it is the source and sees a device's Rd, and takes it away when the device goes. Never written: source only, the boost by software (CMD_OTG). An OTG fault or a VBUS error makes it sink only again. At the run's end both registers are put back as found | 12-01 (run 202539): an adapter (Rd) and a hub (Rd + Ra) got 5 V, which went again within 250 ms of each unplug; with the PC cable back this phone was the sink and the boost stayed off. A mouse on the adapter stays dark: with no host talking to it, a USB device suspends (otg=3 lights it). Put back as found at the end (0x02, 0x03) |
 | `otg=1` | 1 (default: off) | a read-only look at what host mode needs: which system may write the PMIC's DCDC (the OTG boost), USB input, Type-C and PD PHY channels, the controller's xHCI capability registers, then the Type-C port, the boost, the USB input and the controller whenever they change (every 250 ms), said again at the run's end | 12-01 (run 114714): all four channels are ours (system 0). The port is set to sink only (Type-C mode 0x02), so an adapter, a keyboard, a mouse or a hub on it is not seen at all (CC open, VBUS 0 V). The boost is off, its limit 2000 mA, switched by the Type-C hardware (OTG_CFG 0x22). xHCI 1.10: 64 slots, 3 interrupters, port 1 USB 2.0, port 2 USB 3.1, 2 scratchpads, 64-byte contexts. Android charged afterwards as before |
 | `otg_xhci=0` | 0 (default: read) | with `otg=1`: the xHCI registers are left unread | |
 
@@ -164,7 +180,8 @@ taken from the Mi 10's, had used 0x40 and the Mi 10's 0x0c, and its taps rang on
 | `haptic_tap_floor=P` | percent, 0–100 (100) | the softest taps at P % of the cap; 0 = five eighths, the old way | the keyboard's taps (iOS plays them softly) at the cap instead of 5/8 of it |
 | `haptic_cap=G` | 1–0x80 (0x80) | the gain's cap; 0x40 = the old cap | 0x80 = the K40's Android's own gain; never above it |
 | `haptic_bst_vo=N` | 0x0c–0x11 (0x11) | the boost's output setting; 0x0c = the Mi 10's, the old one | 0x11 = what the K40's Android leaves in the chip |
-| `haptic_warm=1` | 0/1 (1) | one waveform at gain 0x08, felt by nobody, before iOS gets the motor | without it a first tap at a high gain straight out of the chip's first activation made it report a boost short circuit (twice, 11-29) and the motor was off for the run; with it, 0 faults in 7 runs at up to 0x80 |
+| `haptic_warm=1` | 0/1 (1) | one waveform at gain 0x08, felt by nobody, before iOS gets the motor | without it a first tap at a high gain straight out of the chip's first activation made it report a boost short circuit (twice, 11-29) and the motor was off for the run; with it, 0 faults in 7 runs at up to 0x80. 12-01: the run's first tap still tripped it in 7 of the day's 8 runs, which led to `haptic_recover` |
+| `haptic_recover=0` | 0/1 (1) | after a boost short circuit the chip is set up again (out of reset, configured, its waveforms loaded, the warm-up) with the cap a step lower (0x80 → 0x60 → 0x40), at most 3 times a run; 0 = the old way, the motor off for the rest of the run. Any other fault, or an I2C error, still gives the motor up | 12-01 (run 205550): the first tap tripped it, the chip was set up again at 0x60, and the later taps played |
 
 ## In the daily line since 2026-11-29
 
