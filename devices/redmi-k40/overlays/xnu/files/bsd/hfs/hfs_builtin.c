@@ -11,7 +11,6 @@
 #include <sys/errno.h>
 #include <stdbool.h>
 #include <mach/kern_return.h>
-#include <pexpert/pexpert.h>
 #include "hfs.h"
 #include "hfs_iokit.h"
 
@@ -64,25 +63,5 @@ hfs_backup_key(__unused aks_cred_t access, __unused const aks_wrapped_key_t wrap
     __unused aks_wrapped_key_t wrapped_key_out)
 {
 	return ENOTSUP;
-}
-
-/*
- * (2026-12-02) Boot-arg hfs_cp_none=1: a protection class set on a file of a volume without content protection
- * (F_SETPROTECTIONCLASS, or setattrlist's ATTR_CMN_DATA_PROTECT_FLAGS: NSFileProtectionKey) is taken and not kept --
- * the answer 0 instead of ENOTSUP. That is how /private/var answered as a memory filesystem (ramfs ignores the class),
- * which iOS's daemons have run on all along; on the HFS Plus data volume (var_hfs=) they would see ENOTSUP, as macOS
- * gives on a volume without protection. Off by default: only if something of iOS is seen to trip on the refusal.
- * Creating a file with a class (open_dprotected_np) never was refused there (hfs_makenode ignores it).
- */
-int
-hfs_cp_none_ok(void)
-{
-	static int known = -1;
-	int v = 0;
-
-	if (known < 0) {
-		known = PE_parse_boot_argn("hfs_cp_none", &v, sizeof(v)) && v == 1;
-	}
-	return known;
 }
 #endif /* CONFIG_PROTECT */
