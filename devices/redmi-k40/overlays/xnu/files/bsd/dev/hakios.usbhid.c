@@ -95,7 +95,7 @@ keyboard_report(struct hid *h, const u8 *r)
 static void
 mouse_report(struct hid *h, const u8 *r)
 {
-	int dx = (s8)r[1], dy = (s8)r[2], wheel = h->size > 3 ? (s8)r[3] : 0;
+	int dx = (s8)r[1], dy = (s8)r[2], wheel = (s8)r[3];        /* (0 where a mouse sends three bytes) */
 
 	hakios_touch_post(HAKIOS_BUTTON_DOWN, POINTER_RECORD(r[0] & 0x1f), (uint32_t)(32768 + dx), (uint32_t)(32768 + dy));
 	count_moves++;
@@ -214,9 +214,14 @@ usb_hid_init(usbdev_t *dev)
 	if (kind == KEYBOARD) {
 		(void)class_request(dev, HID_SET_IDLE, 0, intf->bInterfaceNumber);      /* (a report on changes only) */
 	}
-	h->size = h->in->maxpacketsize < 8 ? h->in->maxpacketsize : 8;
-	if (h->size < 3) {
-		h->size = kind == KEYBOARD ? 8 : 3;
+	/*
+	 * A transfer of the endpoint's whole packet: a device that ignores SET_PROTOCOL and sends a longer report than the
+	 * boot one would otherwise overrun a shorter one (babble). Only its first bytes are read; libpayload zeroes what
+	 * did not come.
+	 */
+	h->size = h->in->maxpacketsize > 64 ? 64 : h->in->maxpacketsize;
+	if (h->size < 8) {
+		h->size = 8;
 	}
 	h->queue = dev->controller->create_intr_queue(h->in, h->size, QUEUE_REPORTS, h->in->interval);
 	if (h->queue == NULL) {
