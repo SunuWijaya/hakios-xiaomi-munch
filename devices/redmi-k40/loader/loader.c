@@ -5424,6 +5424,7 @@ fb_help(void)
 }
 
 #include "dsu.c"                /* (2026-12-01) "oem dsu": the system image from Android's DSU, read only */
+/* (slot.c -- a flags-only slot switch -- is NOT included: on this phone it is no slot switch; see efi_main) */
 
 /*
  * One command from the host. While a kernel runs on another core (running_live) only what does
@@ -6152,7 +6153,29 @@ efi_main(efi_handle image, efi_system_table *st)
 	 * (an installed device's boot partition: common/flash/install.sh) has no kernel: that is the menu's.
 	 */
 	if (have_payload && pi.kernel != NULL) {
+#if defined(LOADER_ALIOTH)
+		/*
+		 * (2026-12-02) One-shot: the system image from Android's DSU (dsu.c) -- the kernel, its root disk and its
+		 * arguments came in this payload. VERIFIED from "fastboot boot" (12-02 03:43). NOT slot.c's slot_back(): flag
+		 * bits alone are not a slot switch on this phone -- its ABL keeps the slot in every _a/_b pair's type GUIDs and
+		 * the UFS boot LUN as well (SetActiveSlot -> SwitchPtnSlots); a flags-only switch to b (iOS Boot 0.2) was
+		 * refused, and ABL's own set_active back then swapped the GUIDs the wrong way round -- nothing booted until the
+		 * unit's original GPT was written back (fastboot flash partition:4). slot.c stays out of the build.
+		 */
+		if (pi.resident == NULL && pi.resident_rd == 0) {
+			(void)dsu_for_one_shot();
+		}
+		/*
+		 * The screen is the kernel's from here, and the log stays in the log: as usb_command_loop() has it. (12-02 03:5x:
+		 * without this, every line the kernel said was drawn by the firmware's slow text console as the run ended --
+		 * the owner saw minutes of log scroll by before the reset.)
+		 */
+		screen_quiet = 1;
+#endif
 		run_kernel(0, 0);
+#if defined(LOADER_ALIOTH)
+		SAY("run: over: the phone restarts (slot a: Android)\n");
+#endif
 		reboot();
 	}
 	/* No kernel: an installed device booting on its own -- the menu, the bundle from darwin, Android */
