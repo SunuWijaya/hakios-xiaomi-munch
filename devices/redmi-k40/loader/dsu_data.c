@@ -7,8 +7,9 @@
  * -- what the loader writes is what it reads back -- and its extents are in the same lp_metadata as system_gsi's.
  * Out of them this makes darwin: a block device of 4 KB blocks, an efi_block_io like darwinfile.c's, that the block
  * service gives the kernel as the partition "darwin" (BLOCK_PART_VIRTUAL). Everything after that is as it was made
- * for darwin: the kernel's /dev/rufs_darwin takes writes with ufs_write=1 only, from BLOCK_WRITE_FIRST on, under the
- * var_busy claim, and userland/src/var_store.c keeps /private/var there (8 GiB in, two slots of 2 GiB).
+ * for darwin: the kernel's /dev/rufs_darwin takes writes with ufs_write=1 only, from DD_WRITE_FIRST on (below), under
+ * the var_busy claim, and userland/src/var_store.c keeps /private/var there (8 GiB in, two slots of 2 GiB) -- or
+ * /dev/ufs_darwin_data holds it as HFS Plus (var_hfs=).
  *
  * What keeps a write from landing in Android's data -- as darwinfile.c has it, the map from the DSU's metadata:
  *   - the extents are taken only from an lp_metadata whose copies agree (dsu_find), each inside userdata
@@ -57,6 +58,13 @@ partition_named(const char *name)
 #define DD_BLOCK        4096ULL
 #define DD_MIN_BLOCKS   ((12ULL << 30) / DD_BLOCK)      /* var_store: 8 GiB in, two slots of 2 GiB */
 #define DD_MARK         "HKDSUDAT"
+/*
+ * (2026-12-02) Where writes may begin: no iOS volume and no cryptexes are in this darwin (the system image is
+ * system_gsi), so not at BLOCK_WRITE_FIRST but past the first megabyte, whose block 0 is the marker -- the kernel's
+ * data volume (/dev/ufs_darwin_data, HFS Plus with var_hfs=) is then nearly all of userdata_gsi. var_store's slots,
+ * 8 GiB in, are inside it: the kernel lets only one of the two write in a run.
+ */
+#define DD_WRITE_FIRST  256ULL
 
 static efi_block_io *dd_host;                   /* userdata, the area's host */
 static efi_block_io dd_bio;
@@ -226,6 +234,6 @@ dsu_data_bio(int may_claim)
 	}
 	dd_state = 1;
 	SAY("darwin: on the DSU's userdata_gsi, %d MB in %d extent(s)%s\n", dd_blocks * DD_BLOCK >> 20,
-	    (uint64_t)dsu_data_extents, may_claim ? ", writable from block 2042368 on" : ", read only this run");
+	    (uint64_t)dsu_data_extents, may_claim ? ", writable from block 256 on" : ", read only this run");
 	return &dd_bio;
 }

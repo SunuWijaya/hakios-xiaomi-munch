@@ -1778,6 +1778,16 @@ ufs_survey(void)
 #define BLOCK_PART_VIRTUAL 2u                          /* darwin as a file of userdata (darwinfile.c): on no unit of its own */
 #define BLOCK_OP_READ      0u
 #define BLOCK_OP_WRITE     1u
+/*
+ * (2026-12-02, as the munch port has it) The data volume's writes (HFS Plus on the kernel's /dev/ufs_darwin_data):
+ * written and nothing more -- no flush, no read back -- because its journal asks for the flush itself
+ * (BLOCK_OP_FLUSH) where the order matters, and a flush and a read back after every 4 KB of metadata would make iOS
+ * crawl. Offered with BLOCK_CAN_FAST in write_caps; the same bounds as BLOCK_OP_WRITE. /dev/rufs_darwin's writes
+ * (var_store) stay BLOCK_OP_WRITE, flushed and read back.
+ */
+#define BLOCK_OP_WRITE_FAST 2u
+#define BLOCK_OP_FLUSH     3u                          /* the write partition's cache to the flash; one block in bounds */
+#define BLOCK_CAN_FAST     1u
 
 /*
  * The one partition a write may reach, and from which of its blocks. darwin is the port's own
@@ -1828,14 +1838,14 @@ struct loader_block {
 	 * which is a read, and a loader that does not know them leaves these zero, which is no write.
 	 */
 	uint32_t write_part_plus_one;
-	uint32_t write_reserved;
+	uint32_t write_caps;                   /* BLOCK_CAN_FAST; zero from a loader before it, which a kernel reads as none */
 	uint64_t write_first;
 	/* written by the kernel: what it wants, then request is advanced */
 	struct {
 		volatile uint32_t request;
 		uint32_t part;
 		uint64_t lba, count;           /* in the partition's own blocks */
-		uint32_t op;                   /* BLOCK_OP_READ, BLOCK_OP_WRITE */
+		uint32_t op;                   /* BLOCK_OP_READ, _WRITE, _WRITE_FAST, _FLUSH */
 		uint32_t reserved;
 	} ask __attribute__((aligned(128)));
 	/* written by the loader: answered becomes request when the data is in the buffer */
@@ -1880,6 +1890,8 @@ static efi_block_io *block_bios[BLOCK_MAX_PARTS];
 static int block_enabled;
 static int block_write_requested;       /* ufs_write=1 on the command line */
 static int block_write_part = -1;       /* the only partition a write may reach; -1: none, writes refused */
+/* and from which of its blocks: BLOCK_WRITE_FIRST, or for the DSU's darwin DD_WRITE_FIRST (nothing of the build in it) */
+static uint64_t block_write_first = BLOCK_WRITE_FIRST;
 static uint64_t block_writes, block_writes_refused, block_write_bytes;
 
 /* the bytes of a device path before its end node */
@@ -2299,8 +2311,9 @@ block_start(void)
 			bp->flags = BLOCK_PART_VIRTUAL;
 			if (block_write_requested) {
 				block_write_part = (int)block_shared.parts;
+				block_write_first = DD_WRITE_FIRST;
 				print("ufs: darwin (the DSU's userdata_gsi): its blocks from %d on may be written this run\n",
-				    BLOCK_WRITE_FIRST);
+				    block_write_first);
 			}
 			block_bios[block_shared.parts++] = &dd_bio;
 		}
@@ -2345,7 +2358,8 @@ block_start(void)
 	block_writes = block_writes_refused = block_write_bytes = 0;
 	if (block_write_part >= 0) {
 		block_shared.write_part_plus_one = (uint32_t)block_write_part + 1;
-		block_shared.write_first = BLOCK_WRITE_FIRST;
+		block_shared.write_first = block_write_first;
+		block_shared.write_caps = BLOCK_CAN_FAST;
 	}
 	block_shared.magic = BLOCK_MAGIC;
 	block_shared.version = BLOCK_VERSION;
@@ -2471,8 +2485,8 @@ block_poll(void)
 			}
 			s = 0x800000000000000FULL;      /* EFI_ACCESS_DENIED */
 			bytes = 0;
-		} else if (op == BLOCK_OP_WRITE) {
-			if (block_write_part < 0 || part != (uint32_t)block_write_part || lba < BLOCK_WRITE_FIRST) {
+		} else if (op == BLOCK_OP_WRITE || op == BLOCK_OP_WRITE_FAST || op == BLOCK_OP_FLUSH) {
+			if (block_write_part < 0 || part != (uint32_t)block_write_part || lba < block_write_first) {
 				/* not darwin, or not past what the build writes from the computer: never */
 				if (block_writes_refused++ < 8) {
 					print("ufs: a write of %d blocks from %d of %s: REFUSED\n", count, lba,
@@ -2480,6 +2494,17 @@ block_poll(void)
 				}
 				s = 0x800000000000000FULL;      /* EFI_ACCESS_DENIED */
 				bytes = 0;
+			} else if (op == BLOCK_OP_FLUSH) {
+				s = bio->flush_blocks != NULL ? bio->flush_blocks(bio) : 0;
+				bytes = 0;
+			} else if (op == BLOCK_OP_WRITE_FAST) {
+				flush_dcache((uint64_t)(uintptr_t)block_buffer,
+				    (uint64_t)(uintptr_t)block_buffer + bytes);
+				s = bio->write_blocks(bio, bio->media->media_id, lba, bytes, block_buffer);
+				if (!EFI_ERROR(s)) {
+					block_writes++;
+					block_write_bytes += bytes;
+				}
 			} else {
 				/*
 				 * The kernel filled the buffer and cleaned its lines of it; drop whatever this
@@ -2491,14 +2516,19 @@ block_poll(void)
 
 				flush_dcache((uint64_t)(uintptr_t)block_buffer,
 				    (uint64_t)(uintptr_t)block_buffer + bytes);
-				want = ufs_crc32(block_buffer, bytes);
+				/*
+				 * (2026-12-02) the CRC with the cores' CRC32 instructions (crc32_fast, the same CRC-32 as
+				 * ufs_crc32): the bit loop over 4 MB, twice a request, on this core was most of a write's time
+				 * -- var_store's 656 MB went into darwin at about 4 MB/s
+				 */
+				want = ~crc32_fast(0xffffffffu, block_buffer, bytes);
 				s = bio->write_blocks(bio, bio->media->media_id, lba, bytes, block_buffer);
 				if (!EFI_ERROR(s)) {
 					bio->flush_blocks(bio);
 					s = bio->read_blocks(bio, bio->media->media_id, lba, bytes, block_buffer);
 					flush_dcache((uint64_t)(uintptr_t)block_buffer,
 					    (uint64_t)(uintptr_t)block_buffer + bytes);
-					if (!EFI_ERROR(s) && ufs_crc32(block_buffer, bytes) != want) {
+					if (!EFI_ERROR(s) && ~crc32_fast(0xffffffffu, block_buffer, bytes) != want) {
 						print("ufs: %d blocks from %d of darwin read back DIFFERENT\n",
 						    count, lba);
 						s = 0x800000000000000AULL;      /* EFI_VOLUME_CORRUPTED */
@@ -3715,6 +3745,7 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 	 * loader asked for (the loader stays resident across runs) */
 	block_write_requested = 0;
 	block_write_part = -1;
+	block_write_first = BLOCK_WRITE_FIRST;
 	for (const char *c = pi.cmdline; *c; c++) {
 		if (starts_with(c, "bootcpu=") && (c == pi.cmdline || c[-1] == ' ') && c[8] >= '0' && c[8] <= '7') {
 			kernel_mpidr = (uint64_t)(c[8] - '0') << PLAT->core_shift;
