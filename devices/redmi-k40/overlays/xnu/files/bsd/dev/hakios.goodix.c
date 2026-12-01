@@ -1077,8 +1077,13 @@ goodix_poll(void)
 #define FOCALTECH_ID_L_ALSO         0x52            /* this phone: Android's driver logs "Device ID:0x5652" */
 #define FOCALTECH_TOUCH_DATA        0x01		/* the touch report lives at this address */
 #define FOCALTECH_MAX_TOUCHES       10
-#define FOCALTECH_TOUCH_REPORT_LEN  (2 + 6 * FOCALTECH_MAX_TOUCHES)
-#define FOCALTECH_MAX_TRANSFER      (7 + FOCALTECH_TOUCH_REPORT_LEN + 2)
+#define FOCALTECH_TOUCH_REPORT_LEN  (2 + 6 * FOCALTECH_MAX_TOUCHES)   /* 62: this phone's part */
+/*
+ * (issue #3, found by jiesenx on the phone with the replacement screen, 12-02) the same ID 0x5652, but ITS report is
+ * 63 bytes -- the ten touches, then one more byte -- and the CRC covers all 63: read as 62, every CRC is wrong.
+ */
+#define FOCALTECH_TOUCH_REPORT_MOST (3 + 6 * FOCALTECH_MAX_TOUCHES)   /* 63 */
+#define FOCALTECH_MAX_TRANSFER      (7 + FOCALTECH_TOUCH_REPORT_MOST + 2)
 
 static uint8_t focaltech_tx[FOCALTECH_MAX_TRANSFER], focaltech_rx[FOCALTECH_MAX_TRANSFER];
 
@@ -1504,16 +1509,19 @@ focaltech_report(const uint8_t *report)
 }
 
 /*
- * (issue #3) When every touch report read so far has failed: shorter reports tried once (5, 4, 3, 2 and 1 touches'
- * worth: a replacement part may keep fewer than this phone's ten), and the part's firmware version (0xa6) and vendor
- * (0xa8) said. The longest length that reads is used from then on, the rest of the report as "no touch" (0xff).
+ * (issue #3) When every touch report read so far has failed: other lengths tried once -- first 63 bytes (ten touches
+ * and one byte more: the replacement part of issue #3), then shorter ones (5, 4, 3, 2 and 1 touches' worth: a part may
+ * keep fewer than this phone's ten) -- and the part's firmware version (0xa6) and vendor (0xa8) said. The first
+ * length that reads is used from then on, the rest of the report as "no touch" (0xff). Boot-arg touch_report_len=N
+ * (8..63): N bytes from the start, nothing tried.
  */
 static uint32_t focaltech_report_len = FOCALTECH_TOUCH_REPORT_LEN;
 
 static void
 focaltech_try_lengths(uint8_t *report)
 {
-	static const uint32_t touches[] = { 5, 4, 3, 2, 1 };
+	static const uint32_t lengths[] = { FOCALTECH_TOUCH_REPORT_MOST, 2 + 6 * 5, 2 + 6 * 4, 2 + 6 * 3, 2 + 6 * 2,
+		2 + 6 * 1 };
 	char why[160];
 	uint8_t value = 0;
 
@@ -1523,11 +1531,12 @@ focaltech_try_lengths(uint8_t *report)
 	if (focaltech_read(0xa8, &value, 1)) {
 		printf("focaltech: vendor ID %#04x\n", value);
 	}
-	for (size_t i = 0; i < sizeof(touches) / sizeof(touches[0]); i++) {
-		uint32_t len = 2 + 6 * touches[i];
+	for (size_t i = 0; i < sizeof(lengths) / sizeof(lengths[0]); i++) {
+		uint32_t len = lengths[i];
 		bool ok = focaltech_read(FOCALTECH_TOUCH_DATA, report, len);
 
-		printf("focaltech: a touch report of %u bytes (%u touches): %s\n", len, touches[i],
+		printf("focaltech: a touch report of %u bytes (%u touches%s): %s\n", len, (len - 2) / 6,
+		    len == FOCALTECH_TOUCH_REPORT_MOST ? " and one byte more" : "",
 		    ok ? "READ" : focaltech_why_text(why, sizeof(why)));
 		if (ok) {
 			focaltech_report_len = len;
@@ -1536,17 +1545,27 @@ focaltech_try_lengths(uint8_t *report)
 			return;
 		}
 	}
-	printf("focaltech: no shorter touch report reads either\n");
+	printf("focaltech: no other touch report length reads either\n");
 }
 
 static void
 focaltech_poll(void)
 {
-	static uint8_t report[FOCALTECH_TOUCH_REPORT_LEN];
+	static uint8_t report[FOCALTECH_TOUCH_REPORT_MOST];
 	static unsigned bad;
-	static bool tried;
+	static bool tried, asked;
 	char why[160];
 
+	if (!asked) {
+		uint32_t len = 0;
+
+		asked = true;
+		if (PE_parse_boot_argn("touch_report_len", &len, sizeof(len)) && len >= 8 && len <= sizeof(report)) {
+			focaltech_report_len = len;
+			tried = true;
+			printf("focaltech: %u-byte touch reports (touch_report_len)\n", len);
+		}
+	}
 	seen.polls++;
 	if (!focaltech_read(FOCALTECH_TOUCH_DATA, report, focaltech_report_len)) {
 		seen.bad++;

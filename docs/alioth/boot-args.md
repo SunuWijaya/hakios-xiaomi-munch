@@ -53,6 +53,12 @@ own event, or for N ms at most, and wakes at once when work arrives.
 | `wifi_answers=1` | 1 (default 1 since 2026-11-26; 0: as before) | Apple80211: wifid's SET_PROPERTY (383) is accepted with no effect, and its COUNTRY_CODE (51) is stored and returned by the matching get. The radio's regulatory setting is untouched | wifid's "Failed to set locale" 13 → 0 in a 4-minute run |
 | `wifi_file=0` | 0 (default 1: the network built into the package, `fw/network`, is joined at every boot) | no network is joined at boot: the radio waits for Settings > Wi-Fi, where networks are scanned, joined with their password and switched (SunStarJ's 35fae74, merged 2026-12-02). The kit writes it with `WIFI_SETUP=settings`, or when the network's name is left empty while assembling | its author's test (12-01): reported working on a K40, with the control paths under a sanitizer on a PC; the seven on-phone cases in [wifi-settings.md](wifi-settings.md) not yet checked one by one. Here (run 011102, with the default `wifi_file=1` and the merged code): the file's network joined 1.5 s after the radio's start, shown checked in Settings beside the scanned networks, and joined again by itself 0.33 s after Wi-Fi was turned off and on there. `wifi_file=0` itself not run here yet |
 
+## Touch
+
+| boot-arg | values | what it does | measured |
+|---|---|---|---|
+| `touch_report_len=N` | bytes, 8–63 (default: 62, and other lengths tried by themselves when every read fails) | the FocalTech touch report is read as N bytes from the start. Without it: when the first 16 reads all fail, the kernel logs the firmware version and vendor, then tries 63 bytes (ten touches and one byte more, which the CRC covers: issue #3's replacement screen, found by jiesenx), then 32, 26, 20, 14 and 8 (fewer touches), and keeps the first length that reads. The `focaltech:` lines of the kernel log say which | this phone's part: 62 bytes, the fallback never runs. Issue #3's part: 63 bytes, touch works (jiesenx, with their own build reading 63) |
+
 ## Sound
 
 | boot-arg | values | what it does | measured |
