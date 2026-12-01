@@ -439,6 +439,7 @@ regs_write(uint8_t reg, const uint8_t *values, unsigned count)
  */
 static uint32_t umi_bst_vo = 0x0c;
 static uint32_t umi_cap = UMI_HAPTIC_MAX_GAIN;
+static bool faulted;                    /* (given up on because the chip reported a fault: serve() may set it up again) */
 
 static void
 give_up(const char *why)
@@ -500,6 +501,7 @@ healthy(const char *when)
 		say("haptic: %s: the chip reports %#04x:%s%s%s%s%s\n", when, flags, flags & 0x80 ? " BOOST SHORT CIRCUIT" : "",
 		    flags & 0x40 ? " BOOST OVER-VOLTAGE" : "", flags & 0x20 ? " UNDER-VOLTAGE" : "", flags & 0x04 ? " OVER-CURRENT" : "",
 		    flags & 0x02 ? " OVER-TEMPERATURE" : "");
+		faulted = (flags & SYSINT_FAULTS) == 0x80;      /* (a boost short circuit alone: see recover()) */
 		give_up("a fault");
 		return false;
 	}
@@ -1308,6 +1310,51 @@ gain_for(uint32_t peak)
 	return (uint8_t)(peak >= third ? top : low + (top - low) * peak / third);
 }
 
+/*
+ * After a boost short circuit (12-01: the run's FIRST tap tripped it in 7 of the day's 8 runs, warm-up and all, at the
+ * 11-29 cap 0x80 with BST_VO 0x11; every later tap of 11-29's runs at 0x3e..0x80 played): the chip out of reset and
+ * set up again, the cap a step lower (0x80 -> 0x60 -> 0x40), at most HAPTIC_RECOVERIES times a run -- until 12-01 one
+ * such report left the whole run without haptics. Any other fault, or an I2C error, still gives the motor up.
+ * Boot-arg haptic_recover=0: the old way (given up at once).
+ */
+#define HAPTIC_RECOVERIES       3
+static unsigned recoveries;
+static uint32_t haptic_recover = 1;
+
+static bool
+recover(void)
+{
+	uint32_t was_cap = umi_cap;
+	bool ready;
+
+	if (!faulted || !umi_chip || !haptic_recover || recoveries >= HAPTIC_RECOVERIES || leaving) {
+		return false;
+	}
+	recoveries++;
+	faulted = false;
+	broken = false;
+	if (umi_cap > 0x40) {
+		umi_cap = umi_cap > 0x60 ? 0x60 : 0x40;
+	}
+	say("haptic: after the boost short circuit: the chip set up again (%u of %u), the gain's cap %#x -> %#x\n", recoveries,
+	    HAPTIC_RECOVERIES, was_cap, umi_cap);
+	wait_ms(100);                   /* (in reset since the fault; the boost discharged) */
+	reset_pin(true);
+	wait_ms(8);
+	ready = umi_soft_reset() && configure() && load_waveforms();
+	if (ready && haptic_warm) {
+		warm_up();
+	}
+	if (!ready || broken) {
+		if (!broken) {
+			give_up("setting the chip up again failed");
+		}
+		return false;
+	}
+	say("haptic: the motor plays again\n");
+	return true;
+}
+
 static void
 serve(void)
 {
@@ -1325,7 +1372,15 @@ serve(void)
 	if (haptic_idle_ms != 0) {
 		say("haptic: with nothing playing it waits for iOS's next waveform, %u ms at most (haptic_idle)\n", haptic_idle_ms);
 	}
-	while (!broken) {
+	for (;;) {
+		if (broken) {
+			if (!recover()) {
+				break;
+			}
+			state = IDLE;
+			tap_onset = onset_us;   /* (what iOS played meanwhile is not played late) */
+			continue;
+		}
 		uint64_t now = now_us();
 		bool active = heard_us != 0 && now - heard_us < ACTIVE_US;
 		uint32_t peak = heard_peak;
@@ -1420,7 +1475,7 @@ serve(void)
 		if (state != IDLE && state != REST && now - last_look > 50000) {
 			last_look = now;
 			if (!healthy("while playing")) {
-				break;
+				continue;       /* (broken: set up again, or given up, at the loop's top) */
 			}
 		}
 		if (haptic_idle_ms != 0 && state == IDLE && !leaving) {
@@ -1538,6 +1593,7 @@ hakios_haptic_init(void)
 		say("haptic: haptic_tap_wave=%u: taps play Android's waveform %u\n", wave, wave);
 	}
 	(void)PE_parse_boot_argn("haptic_warm", &haptic_warm, sizeof(haptic_warm));
+	(void)PE_parse_boot_argn("haptic_recover", &haptic_recover, sizeof(haptic_recover));   /* (recover(): 0 = the old way) */
 	uint32_t v = 0;
 	if (PE_parse_boot_argn("haptic_bst_vo", &v, sizeof(v)) && v >= 0x0c && v <= 0x11) {
 		umi_bst_vo = v;
