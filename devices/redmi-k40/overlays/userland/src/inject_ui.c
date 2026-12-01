@@ -57,6 +57,7 @@ extern const void *_dyld_get_shared_cache_range(size_t *length);
 
 static uintptr_t slide;
 static id (*orig_context_with_eagl)(id, SEL, id, id);
+static int say_file = -2;               /* (MediaRemoteUI: /var/tmp/hakios-mrui.txt as well; -2: not decided yet) */
 
 static void
 say(const char *format, ...)
@@ -76,6 +77,14 @@ say(const char *format, ...)
 		console = open("/dev/console", O_WRONLY);
 	}
 	(void)write(console >= 0 ? console : 2, line, (size_t)k);
+	/* (2026-12-01) MediaRemoteUI's console lines reach no log (run 131241): its lines are kept in a file as well */
+	if (say_file == -2) {
+		say_file = getprogname() != NULL && strcmp(getprogname(), "MediaRemoteUI") == 0 ?
+		    open("/var/tmp/hakios-mrui.txt", O_WRONLY | O_APPEND | O_CREAT, 0644) : -1;
+	}
+	if (say_file >= 0) {
+		(void)write(say_file, line, (size_t)k);
+	}
 }
 
 /* Whether an EAGLContext gives CoreImage the table of functions it calls OpenGL ES through. */
@@ -1794,10 +1803,21 @@ metal_for_allowed(void)
 	const char *a;
 	int fd;
 
-	if (!third_party() || _NSGetExecutablePath(path, &path_size) != 0 || strstr(path, ".appex/") != NULL) {
+	/*
+	 * (2026-12-01) mrui_metal=1: MediaRemoteUI as well, the one program of the system's ever given the device. Since
+	 * iOS 16.1 the lock screen's Now Playing is its scene, and for a song with a cover image it makes the cover's
+	 * backdrop, CoverSheetBackgroundView: MediaCoreUI's Backdrop.CompositeRenderer in an MTKView on
+	 * MetalContext.shared, which it force-unwraps -- nil without a device, so MediaRemoteUI trapped (brk #1 at
+	 * 0x100006c8c of 20F66's binary, -[_TtC13MediaRemoteUI24CoverSheetBackgroundView initWithFrame:]) every time
+	 * it was started, and the platter stayed an empty panel (runs 114714, 123043, 125236). Off by default.
+	 */
+	bool mrui = getprogname() != NULL && strcmp(getprogname(), "MediaRemoteUI") == 0;
+
+	(void)sysctlbyname("kern.bootargs", args, &args_size, NULL, 0);
+	mrui = mrui && strstr(args, "mrui_metal=1") != NULL;
+	if ((!third_party() && !mrui) || _NSGetExecutablePath(path, &path_size) != 0 || strstr(path, ".appex/") != NULL) {
 		return;
 	}
-	(void)sysctlbyname("kern.bootargs", args, &args_size, NULL, 0);
 	if ((a = strstr(args, "metal_apps=")) != NULL) {
 		size_t k = 0;
 
@@ -1829,7 +1849,7 @@ metal_for_allowed(void)
 			flutter = access(framework, F_OK) == 0;
 		}
 	}
-	if (apps[0] == '\0' && file[0] == '\0' && !flutter) {
+	if (apps[0] == '\0' && file[0] == '\0' && !flutter && !mrui) {
 		return;                 /* (no list: nothing allowed, nothing loaded, nothing said) */
 	}
 
@@ -1857,11 +1877,15 @@ metal_for_allowed(void)
 	char refused[260];
 
 	snprintf(refused, sizeof(refused), "-%s", bundle_id);
-	if (everyone && (metal_listed(refused, apps, ',') || metal_listed(refused, file, '\n'))) {
+	if (mrui) {
+		say("metal: %s (mrui_metal=1): allowed, for the lock screen's cover backdrop\n", bundle_id);
+	} else if (everyone && (metal_listed(refused, apps, ',') || metal_listed(refused, file, '\n'))) {
 		say("metal: %s is left out of metal_apps=* (\"-%s\"); not allowed\n", bundle_id, bundle_id);
 		return;
 	}
-	if (everyone) {
+	if (mrui) {
+		/* (said above) */
+	} else if (everyone) {
 		say("metal: %s, an application of the owner's (metal_apps=*): allowed\n", bundle_id);
 	} else if (!metal_listed(bundle_id, apps, ',') && !metal_listed(bundle_id, file, '\n')) {
 		if (!flutter) {
@@ -1955,6 +1979,155 @@ images_said(const void *cache, size_t length)
 	_dyld_register_func_for_add_image(image_said);      /* (at once for those loaded, then for each new one) */
 }
 
+/*
+ * (2026-12-01) mrui_nobackdrop=1, off by default: the other way out of MediaRemoteUI's trap (see mrui_metal= in
+ * metal_for_allowed()) -- no cover backdrop at all. CoverSheetBackgroundViewController's view is a plain, empty
+ * UIView instead of CoverSheetBackgroundView (whose initialiser force-unwraps the Metal context that is not there),
+ * and the controller's view callbacks are UIViewController's own: its Swift ones cast the view to the backdrop's
+ * class with as! (a fatal error for any other). Only its ObjC entry points are replaced, none of its Swift code is
+ * called; the lock screen's Now Playing platter is another scene's and stays as it is. Not when MediaRemoteUI has a
+ * Metal device (mrui_metal=1): then the backdrop is drawn.
+ */
+static void
+mrui_backdrop_load_view(id self, SEL _cmd)
+{
+	static unsigned said;
+
+	if (said++ < 3) {
+		say("mrui_nobackdrop=1: -[%s loadView]: an empty view\n", object_getClassName(self));
+	}
+	(void)_cmd;
+	id view = ((id (*)(id, SEL))objc_msgSend)((id)objc_getClass("UIView"), sel_registerName("new"));
+
+	((void (*)(id, SEL, id))objc_msgSend)(self, sel_registerName("setView:"), view);
+	((void (*)(id, SEL))objc_msgSend)(view, sel_registerName("release"));
+}
+
+/*
+ * ... and its artworkView, which LockScreenCoordinator asks it for (observes it, gives it the artwork): Swift's getter
+ * reads it out of the view cast with as! (a second trap, run 135246: 0x100008b38). Here one of MediaControls' own
+ * MRUArtworkView, never on screen, kept with the controller; the coordinator gets its callbacks as before.
+ */
+struct mrui_rect {
+	double x, y, width, height;
+};
+static char mrui_artwork_key;
+
+static id
+mrui_backdrop_artwork_view(id self, SEL _cmd)
+{
+	(void)_cmd;
+	id view = objc_getAssociatedObject(self, &mrui_artwork_key);
+	Class artwork = objc_getClass("MRUArtworkView");
+
+	if (view == nil && artwork != Nil) {
+		struct mrui_rect zero = { 0, 0, 0, 0 };
+
+		view = ((id (*)(id, SEL, struct mrui_rect))objc_msgSend)(((id (*)(id, SEL))objc_msgSend)((id)artwork,
+		    sel_registerName("alloc")), sel_registerName("initWithFrame:"), zero);
+		if (view != nil) {
+			objc_setAssociatedObject(self, &mrui_artwork_key, view, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+			((void (*)(id, SEL))objc_msgSend)(view, sel_registerName("release"));
+		}
+		say("mrui_nobackdrop=1: -artworkView: %s\n", view != nil ? "an MRUArtworkView off screen" : "none could be made");
+	}
+	return view;
+}
+
+/*
+ * ... and the rest of its ArtworkContainer methods (the class's MediaRemoteUI category), which read the view cast with
+ * as! as well (a third trap, run 141234: -setArtworkVisible:, 0x100008c10): nothing to do without a backdrop.
+ */
+static long
+mrui_backdrop_zero(id self, SEL _cmd)
+{
+	(void)self;
+	(void)_cmd;
+	return 0;
+}
+
+static void
+mrui_backdrop_ignore(id self, SEL _cmd, uintptr_t argument)
+{
+	(void)self;
+	(void)_cmd;
+	(void)argument;
+}
+
+static void
+mrui_no_backdrop(void)
+{
+	char args[1024] = "";
+	size_t size = sizeof(args) - 1;
+	Class vc = objc_getClass("_TtC13MediaRemoteUI34CoverSheetBackgroundViewController");
+	Class base = objc_getClass("UIViewController");
+	static const char *const callbacks[] = { "viewDidLoad", "viewWillAppear:", "viewDidDisappear:",
+	    "traitCollectionDidChange:" };
+	unsigned replaced = 0;
+
+	if (getprogname() == NULL || strcmp(getprogname(), "MediaRemoteUI") != 0 ||
+	    sysctlbyname("kern.bootargs", args, &size, NULL, 0) != 0) {
+		return;
+	}
+	say("mrui: libhakios.ui in MediaRemoteUI; mrui_nobackdrop=1 %s, mrui_metal=1 %s; the backdrop's controller %s\n",
+	    strstr(args, "mrui_nobackdrop=1") ? "given" : "not given", strstr(args, "mrui_metal=1") ? "given" : "not given",
+	    vc != Nil ? "found" : "NOT found");
+	if (strstr(args, "mrui_nobackdrop=1") == NULL || strstr(args, "mrui_metal=1") != NULL) {
+		return;
+	}
+	if (vc == Nil || base == Nil) {
+		say("mrui_nobackdrop=1: no CoverSheetBackgroundViewController here: nothing changed\n");
+		return;
+	}
+	Method load = class_getInstanceMethod(vc, sel_registerName("loadView"));
+
+	if (load == NULL || strcmp(method_getTypeEncoding(load), "v16@0:8") != 0) {
+		say("mrui_nobackdrop=1: its -loadView is not as expected: nothing changed\n");
+		return;
+	}
+	Method artwork = class_getInstanceMethod(vc, sel_registerName("artworkView"));
+
+	if (artwork == NULL || strcmp(method_getTypeEncoding(artwork), "@16@0:8") != 0) {
+		say("mrui_nobackdrop=1: its -artworkView is %s: nothing changed\n", artwork == NULL ? "missing" : "not as expected");
+		return;
+	}
+	for (size_t i = 0; i < sizeof(callbacks) / sizeof(callbacks[0]); i++) {
+		SEL s = sel_registerName(callbacks[i]);
+		Method own = class_getInstanceMethod(vc, s);
+		IMP inherited = class_getMethodImplementation(base, s);
+
+		/* (only a method of the class itself is replaced, by UIViewController's: never UIViewController's own) */
+		if (own != NULL && inherited != NULL && method_getImplementation(own) != inherited &&
+		    class_getInstanceMethod(base, s) != own) {
+			method_setImplementation(own, inherited);
+			replaced++;
+		}
+	}
+	/* (each only with the type it was found to have: a getter of a number or an object, a setter of one argument) */
+	static const char *const container[] = { "layout", "setArtworkVisible:", "invalidateAllTimelinesForReason:" };
+	unsigned others = 0;
+
+	for (size_t i = 0; i < sizeof(container) / sizeof(container[0]); i++) {
+		Method m = class_getInstanceMethod(vc, sel_registerName(container[i]));
+		const char *type = m != NULL ? method_getTypeEncoding(m) : "";
+
+		if (m != NULL && strcmp(type + 1, "16@0:8") == 0 && strchr("qQiIlL@B", type[0]) != NULL) {
+			method_setImplementation(m, (IMP)mrui_backdrop_zero);
+			others++;
+		} else if (m != NULL && type[0] == 'v' && (strcmp(type, "v20@0:8B16") == 0 || strcmp(type, "v24@0:8@16") == 0 ||
+		    strcmp(type, "v24@0:8q16") == 0)) {
+			method_setImplementation(m, (IMP)mrui_backdrop_ignore);
+			others++;
+		} else {
+			say("mrui_nobackdrop=1: -%s is %s: left as it is\n", container[i], m == NULL ? "missing" : type);
+		}
+	}
+	method_setImplementation(artwork, (IMP)mrui_backdrop_artwork_view);
+	method_setImplementation(load, (IMP)mrui_backdrop_load_view);
+	say("mrui_nobackdrop=1: the cover backdrop is an empty view (-loadView, -artworkView, %u more of its artwork "
+	    "container's and %u view callbacks replaced)\n", others, replaced);
+}
+
 __attribute__((constructor))
 static void
 hakios_ui_init(void)
@@ -1968,6 +2141,7 @@ hakios_ui_init(void)
 	images_said(cache, length);
 	model_decide();
 	metal_for_allowed();
+	mrui_no_backdrop();
 	app_opengl_es();
 	cls = objc_getClass("CIContext");
 	method = cls ? class_getClassMethod(cls, sel_registerName("internalContextWithEAGLContext:options:")) : NULL;

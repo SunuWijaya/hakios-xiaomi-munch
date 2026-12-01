@@ -157,6 +157,7 @@ SILEO_BIN="chmod cp mkdir mv rm"
 # ours -- Settings, where a tweak's own pane belongs. Add a program's name to have tweaks in it.)
 INJECT=${INJECT-"/redwood/lib/libhakios.dylib backboardd containermanagerd containermanagerd_system
 /redwood/lib/libhakios.sb.dylib SpringBoard
+/redwood/lib/libhakios.np.dylib SpringBoard
 /redwood/lib/libhakios.media.dylib mediaserverd
 /redwood/lib/libhakios.app.dylib Sileo
 /redwood/lib/libhakios.tweaks.dylib Preferences
@@ -333,6 +334,11 @@ if [ -d $IOS/rootfs/usr/lib ]; then
 		# the daemon at every first search (src/inject_search.m; boot-arg search_model, off by default; no ARC there)
 		$DYN -dynamiclib -framework Foundation -install_name /redwood/lib/libhakios.search.dylib \
 			-o obj/libhakios.search.dylib src/inject_search.m
+		# ... and inside SpringBoard again: what the lock screen's Now Playing platter holds, which this port draws
+		# empty (src/inject_np.m; boot-arg np_probe, off by default)
+		$DYN -dynamiclib -fobjc-arc -framework Foundation -framework UIKit -framework QuartzCore \
+			-framework CoreGraphics -install_name /redwood/lib/libhakios.np.dylib \
+			-o obj/libhakios.np.dylib src/inject_np.m
 		$DYN -O2 -dynamiclib -install_name /redwood/lib/libhakios.media.dylib -framework CoreFoundation -framework CoreMedia \
 			-framework CoreVideo -framework IOSurface -lobjc \
 			-o obj/libhakios.media.dylib src/inject_media.c src/camera_device.c src/camera_isp.c
@@ -464,6 +470,7 @@ if [ -d $IOS/rootfs/usr/lib ]; then
 	[ -f obj/libhakios.at.dylib ] && cp obj/libhakios.at.dylib root/lib/
 	[ -f obj/libhakios.pb.dylib ] && cp obj/libhakios.pb.dylib root/lib/
 	[ -f obj/libhakios.search.dylib ] && cp obj/libhakios.search.dylib root/lib/
+	[ -f obj/libhakios.np.dylib ] && cp obj/libhakios.np.dylib root/lib/
 	[ -f obj/libhakios.tweaks.dylib ] && cp obj/libhakios.tweaks.dylib root/lib/
 	if [ -f obj/HakiosAudio ]; then
 		mkdir -p root/lib/HakiosAudio.driver
