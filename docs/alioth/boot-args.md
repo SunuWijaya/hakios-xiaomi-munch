@@ -107,11 +107,23 @@ there), Increase Contrast on, Color White. Settings stay changeable, until the n
 
 ## USB host mode (OTG)
 
-Wired keyboards and mice through a USB-C adapter or a hub, in steps, each a level of `otg=N`: step 1 looks and writes
-nothing, step 2 lets the port give power, step 3 is host mode. Step 3 works on the phone since 2026-12-01 (run
-212132): a keyboard and a mouse each on a plain adapter, then both through a hub (one with a second hub inside),
-plugged and unplugged. A test boot adds `usb=2 otg=3`. The loader then lends the controller and gives the host stack
-2 MB below 4 GB for its DMA (`otg_pool_pa=`, its log: "usb host: 2 MB for its DMA at ..."; run 220510).
+Wired keyboards, mice and hubs through a USB-C adapter: **`usb=2` or `usb=3` is all it takes** (since 2026-12-01,
+run 223309). The port then acts on what is plugged into it:
+- A keyboard, a mouse, an adapter or a hub: this phone gives it 5 V (up to 1 A) and becomes its USB host.
+- A computer: this phone is the computer's device again, the kernel's serial port with `usb=2` or an iPhone with
+  `usb=3`.
+- A charger, or nothing: the device side, idle.
+
+A change is taken after two looks in a row, half a second. `usb_host=0` turns the host half off (the device side only,
+as before 12-01). The loader lends the controller and gives the host stack 2 MB below 4 GB for its DMA (`otg_pool_pa=`,
+its log: "usb host: 2 MB for its DMA at ..."; run 220510).
+
+Run 223309 (12-01) did this: a keyboard on a plain adapter; the adapter out and the PC cable back, so the PC saw the
+serial port again; then a hub with a keyboard and a mouse, plugged and unplugged inside it; the hub out and the PC
+back. The volume keys moved iOS's volume.
+
+The `otg=N` levels are the steps it was built in, and stay for tests: step 1 looks and writes nothing, step 2 lets the
+port give power, step 3 (`usb=2 otg=3`) is host mode only, once the PC cable has been pulled, until the run ends.
 
 Since run 215440 (12-01):
 - The keyboard and mouse services in iOS go with the last device of their kind, so after an unplug the software
@@ -121,12 +133,19 @@ Since run 215440 (12-01):
   `/dev/hakios-touch` (`HAKIOS_OUTPUT`) and on to every keyboard as SET_REPORT.
 - Num Lock's light stays on, since iOS has no Num Lock and the keypad always types digits.
 
-Known limits, being worked on:
-- The boot protocol only, so no media keys.
-- No link to the PC for the whole run, because the loader lends the controller.
+- Media keys: a keyboard that sends them as keys of the Keyboard page (Volume Up/Down, Mute) works through the boot
+  report. One with a separate HID interface for them (the Consumer page: volume, play/pause, next/previous) has
+  that interface read in report protocol too.
+
+Known limits:
+- While a keyboard or a mouse is on the port the PC cannot be: one port. The loader's own features (screenshots)
+  stay off for a run that lends it the controller.
+- USB storage (thumb drives) is not supported.
 
 | boot-arg | values | what it does | measured |
 |---|---|---|---|
+| `usb=2`, `usb=3` with host mode | with the controller lent (the loader does it for `usb=2..9`), unless `usb_host=0` | the port's role by what is on it (`hakios.otg.c` role_step, every 250 ms, two looks in a row): this phone the source with a device's Rd (or Rd + Ra: a hub) -> host (the device side stopped, then the host side as `otg=3` has it); anything else -> the device side again (libpayload's `usb_exit()`: every device detached, iOS's services removed; the controller back as found; `hakios.usb.c` from scratch). The port is made dual role as with `otg=2`. Its every change is not said (`otg_verbose=1` says it) | 12-01 (run 223309): host, device, host (a hub with a keyboard and a mouse), device; the PC's serial port back each time; at the end the device side stopped, the Type-C mode and the boost limit as found, the loader's link back. `usb=3` with host mode: not tried on the phone yet |
+| `usb_host=0` | 0 (default: 1) | with `usb=2` / `usb=3`: never a host | |
 | `otg=3` | 3, with `usb=2` (default: off; 4 and up act as 3) | otg=2, and the USB controller as a host. The loader lends the controller (`usb=2`), and `hakios.usb.c` then leaves it alone: no serial port of the kernel's that run. Once the port has been free (the computer's cable out) the DWC3 is switched to host mode the way Linux and UniXNU do it: the device side stopped, a core soft reset held 100 ms (DWC_usb31 1.10a needs it), the UTMI clock as the PIPE clock (the port runs at USB 2.0 only), the port capability host, the PHYs kept out of suspend, the wrapper's VBUS override off. Then it runs libpayload's xHCI, hub and enumeration code (coreboot, BSD-3: `hakios.lp.*.c`, polled every 2 ms by a thread). Keyboards and mice in the boot protocol (`hakios.usbhid.c`) reach iOS the way a Bluetooth one does: the same records, the same keyboard and pointer services in backboardd. The log counts reports and keys, never which keys. At the run's end: the xHCI halted, a core soft reset, the controller as found, then the loader starts its link again | 12-01 (run 212132): a keyboard (1a81:2038) and a mouse (046d:c08b), full speed, each on a plain adapter, then both through a hub with a second hub inside, plugged and unplugged; typing in Notes, the pointer, clicks and scrolling. 127357 polls, 5755 reports; at the end the controller, the Type-C mode and the boost limit as found, the loader's link back, Android charging. Runs 205547 / 210556: the kernel found no DMA memory below 4 GB (from 2 MB down to 128 KB), hence `otg_pool_pa` |
 | `otg_pool_pa=PA` | the loader's (with `otg=3` and up, or `usb=2` / `usb=3`) | 2 MB that the loader holds below 3 GB, for what the controller reads and writes (libpayload's rings carry 32-bit addresses; the kernel's memory starts at 3 GB, and the system image fills it above 3.125 GB). The loader takes it from the firmware's memory once a session, like the display's scan-out slots, and only while 48 MB stay free. Without it, the kernel tries its own | 12-01 (run 220510): 2 MB at 0x93fd0000, the display still with both of its extra slots; a keyboard and a mouse through a hub |
 | `otg_step_ms=N` | with `otg=3`, up to 5000 | N ms after each line of the switch to host mode and of xHCI init, so that a log taken over Wi-Fi has a line before the next step runs (for a run that may end in a reset) | |
