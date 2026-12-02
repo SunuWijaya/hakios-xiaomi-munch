@@ -859,7 +859,8 @@ make_data_volume(const char *raw)
 	int status = 0;
 	pid_t pid;
 
-	strcpy(tool, in_image("/System/Library/Filesystems/hfs.fs/newfs_hfs"));
+	/* iOS's own, in the root (the system image, or the iOS volume with root_apfs=) -- not in this program's image */
+	strcpy(tool, "/System/Library/Filesystems/hfs.fs/newfs_hfs");
 	printf("  %s has no HFS Plus volume: var_hfs_new=1, making one (%s)\n", raw, tool);
 	gettimeofday(&t0, NULL);
 	pid = fork();
