@@ -360,6 +360,31 @@ static NSMutableSet<NSString *> *new_containers;
 // the bundle identifier install_ipa_once() last registered (what a pushed IPA was, for the record below)
 static NSString *last_installed_id;
 
+// The application's bundle container (MCMAppContainer, what installd installs into), or nil: then the bundle stays in a
+// directory of ours as before. Kept across installs of the same application, as on an iPhone.
+static NSString *
+bundle_container(NSString *bundle_id)
+{
+	Class mcm = nil;
+	NSError *error = nil;
+	BOOL existed = NO;
+
+	if (dlopen("/System/Library/PrivateFrameworks/MobileContainerManager.framework/MobileContainerManager", RTLD_NOW)) {
+		mcm = NSClassFromString(@"MCMAppContainer");
+	}
+	if (mcm == nil) {
+		return nil;
+	}
+	MCMContainer *c = [mcm containerWithIdentifier:bundle_id createIfNecessary:YES existed:&existed error:&error];
+
+	if (c.url == nil) {
+		say("ipainstall: containermanagerd made no bundle container: %s\n", error.description.UTF8String);
+		return nil;
+	}
+	say("ipainstall: bundle container %s (containermanagerd, %s)\n", c.url.path.UTF8String, existed ? "kept" : "new");
+	return c.url.path;
+}
+
 // The application's home: containermanagerd's own when it makes one, else a directory laid out as it would
 static NSString *
 data_container(NSString *bundle_id)
@@ -648,7 +673,12 @@ install_ipa_once(NSString *ipa)
 		}
 		return ok;
 	}
-	NSString *dir = [@BUNDLES stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+	/*
+	 * Unpacked outside Bundle/Application (12-02, run 124713): containermanagerd removes from there what is not one of
+	 * its containers -- a directory of ours in the middle of an install too, as soon as it made the first bundle
+	 * container of the session. /private/var/tmp is the same volume, so moving the bundle on is a rename.
+	 */
+	NSString *dir = [@"/private/var/tmp/hakios-unpack" stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
 
 	[fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL];
 	NSString *app = unpack(ipa, dir);
@@ -660,14 +690,55 @@ install_ipa_once(NSString *ipa)
 	NSString *bundle_id = [NSDictionary dictionaryWithContentsOfFile:
 	    [app stringByAppendingPathComponent:@"Info.plist"]][@"CFBundleIdentifier"];
 	NSString *old = bundle_id ? our_bundle_dir(bundle_id) : nil;
+	NSString *home = bundle_id ? bundle_container(bundle_id) : nil;
 
+	/*
+	 * (2026-12-02) Into containermanagerd's bundle container for it, the one iOS's own installs use: a directory
+	 * made here with mkdir is not one of its containers, and on the kept data volume (var_hfs=) every such bundle
+	 * was gone at the next boot -- the data containers, which are containermanagerd's, stayed (runs 123254, 123841).
+	 * The earlier .app in that container goes first; the unpacked one is moved in (the same volume: a rename).
+	 */
+	if (home != nil) {
+		NSError *error = nil;
+		NSString *dest = [home stringByAppendingPathComponent:app.lastPathComponent];
+
+		for (NSString *n in [fm contentsOfDirectoryAtPath:home error:NULL]) {
+			if ([n.pathExtension isEqualToString:@"app"]) {
+				[fm removeItemAtPath:[home stringByAppendingPathComponent:n] error:NULL];
+			}
+		}
+		if ([fm moveItemAtPath:app toPath:dest error:&error]) {
+			[fm removeItemAtPath:dir error:NULL];
+			app = dest;
+			dir = home;
+		} else {
+			say("ipainstall: into the bundle container %s: %s\n", home.UTF8String, error.localizedDescription.UTF8String);
+			home = nil;
+		}
+	}
+	if (home == nil) {
+		/* the way before containers: a directory of ours in Bundle/Application (kept only by a memory filesystem) */
+		NSString *plain = [@BUNDLES stringByAppendingPathComponent:dir.lastPathComponent];
+		NSError *error = nil;
+
+		[fm createDirectoryAtPath:@BUNDLES withIntermediateDirectories:YES attributes:nil error:NULL];
+		if ([fm moveItemAtPath:dir toPath:plain error:&error]) {
+			app = [plain stringByAppendingPathComponent:app.lastPathComponent];
+			dir = plain;
+		} else {
+			say("ipainstall: to %s: %s\n", plain.UTF8String, error.localizedDescription.UTF8String);
+			[fm removeItemAtPath:dir error:NULL];
+			return NO;
+		}
+	}
 	sign_bundle(app);
 	if (!register_app(app)) {
-		[fm removeItemAtPath:dir error:NULL];
+		/* (in containermanagerd's container only the bundle goes; the container is its to keep or not) */
+		[fm removeItemAtPath:(home != nil ? app : dir) error:NULL];
 		return NO;
 	}
 	last_installed_id = bundle_id;
-	if (old != nil && ![old isEqualToString:dir]) {
+	if (old != nil && ![old isEqualToString:dir] && [fm fileExistsAtPath:old]) {
 		[fm removeItemAtPath:old error:NULL];
 		say("ipainstall: the earlier copy removed\n");
 	}
@@ -1358,8 +1429,11 @@ push_install(NSString *name, NSString *tmp)
 	    [NSMutableDictionary dictionary];
 	NSDictionary *was = pushed[name];
 
-	if (sha != nil && [was[@"sha256"] isEqualToString:sha] && was[@"id"] != nil &&
-	    [LSApplicationProxy applicationProxyForIdentifier:was[@"id"]].bundleURL != nil) {
+	NSString *at = was[@"id"] != nil ? [LSApplicationProxy applicationProxyForIdentifier:was[@"id"]].bundleURL.path : nil;
+
+	/* (the bundle itself on the volume, too: LaunchServices may remember one that is gone) */
+	if (sha != nil && [was[@"sha256"] isEqualToString:sha] && at != nil &&
+	    [NSFileManager.defaultManager fileExistsAtPath:[at stringByAppendingPathComponent:@"Info.plist"]]) {
 		say("ipainstall: %s: the same IPA as installed (%s), and /private/var is kept: not installed again\n",
 		    name.UTF8String, [was[@"id"] UTF8String]);
 		return YES;
