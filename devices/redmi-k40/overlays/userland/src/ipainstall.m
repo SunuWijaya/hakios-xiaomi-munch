@@ -659,6 +659,207 @@ sign_bundle(NSString *app)
 	    -start.timeIntervalSinceNow, how, failed ? [NSString stringWithFormat:@", %u not", failed].UTF8String : "");
 }
 
+// ---------------------------------------------------------------- what an IPA is, before it is installed (2026-12-02)
+//
+// The owner: "install like TrollStore: say the permissions, the libraries' versions or the architecture -- an arm32
+// IPA would be the end of it". inspect_app() looks at every Mach-O of an unpacked bundle (adhoc_inspect): what it is
+// built for, whether its code is still encrypted, whether its signature matches it, what it loads, and whether that is
+// on this phone (the dyld shared cache, the file system, the bundle's own Frameworks); the main program's entitlements
+// and the version of iOS it asks for. It refuses what cannot run at all (no arm64 slice in the main program: armv7
+// only, say; code still FairPlay-encrypted) and warns of the rest. Signing is all or nothing: every signature matches
+// its binary -- kept as it is (a .tipa's, a developer's) -- or the bundle is signed again ad hoc, all of it.
+
+extern bool _dyld_shared_cache_contains_path(const char *path) __attribute__((weak_import));
+#ifndef L
+#define L(s) (s)                /* (the report's words: the installer app shows them as they are) */
+#endif
+
+static BOOL
+library_here(NSString *lib, NSString *app)
+{
+	if ([lib hasPrefix:@"@"]) {
+		/* @rpath/@executable_path/@loader_path: the bundle's own (its Frameworks, its PlugIns' too), by the path's tail */
+		NSArray *parts = lib.pathComponents;
+		NSString *tail = parts.count >= 3 ? [NSString pathWithComponents:[parts subarrayWithRange:
+		    NSMakeRange(parts.count - 2, 2)]] : lib.lastPathComponent;
+
+		for (NSString *rel in [NSFileManager.defaultManager enumeratorAtPath:app]) {
+			if ([rel hasSuffix:tail]) {
+				return YES;
+			}
+		}
+		return NO;
+	}
+	if (_dyld_shared_cache_contains_path != NULL && _dyld_shared_cache_contains_path(lib.fileSystemRepresentation)) {
+		return YES;
+	}
+	return access(lib.fileSystemRepresentation, F_OK) == 0;
+}
+
+static NSDictionary *
+inspect_app(NSString *app)
+{
+	NSFileManager *fm = NSFileManager.defaultManager;
+	NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:[app stringByAppendingPathComponent:@"Info.plist"]];
+	NSString *exe = info[@"CFBundleExecutable"], *main = exe ? [app stringByAppendingPathComponent:exe] : nil;
+	NSMutableArray *refuse = [NSMutableArray array], *warn = [NSMutableArray array], *missing = [NSMutableArray array];
+	NSMutableSet *libs_seen = [NSMutableSet set];
+	struct adhoc_report *r = malloc(sizeof(*r));
+	unsigned binaries = 0, unsigned_n = 0, mismatched = 0, encrypted = 0, foreign = 0;
+	NSString *archs = @"", *minos = @"";
+	NSArray *ent_keys = @[];
+	NSString *installed = nil;
+	int runs = 0;
+
+	if (r == NULL || main == nil) {
+		free(r);
+		return nil;
+	}
+	for (NSString *rel in [fm enumeratorAtPath:app]) {
+		NSString *path = [app stringByAppendingPathComponent:rel];
+		NSDictionary *attrs = [fm attributesOfItemAtPath:path error:NULL];
+		BOOL is_main = [path isEqualToString:main];
+
+		if (![attrs[NSFileType] isEqualToString:NSFileTypeRegular] || [attrs[NSFileSize] unsignedLongLongValue] < 4096 ||
+		    !adhoc_is_macho(path.fileSystemRepresentation) || adhoc_inspect(path.fileSystemRepresentation, r) != 0) {
+			continue;
+		}
+		binaries++;
+		if (is_main) {
+			archs = @(r->archs), minos = @(r->minos), runs = r->runs;
+		}
+		if (r->runs != 1) {
+			if (!is_main) {
+				foreign++;
+				[warn addObject:[NSString stringWithFormat:@"%@: built for %s only", rel, r->archs]];
+			}
+			continue;
+		}
+		if (r->encrypted) {
+			encrypted++;
+		}
+		if (r->signature == 0) {
+			unsigned_n++;
+		} else if (r->signature != 1) {
+			mismatched++;
+		}
+		for (int i = 0; i < r->nlibs; i++) {
+			NSString *lib = @(r->libs[i]);
+
+			if ([libs_seen containsObject:lib]) {
+				continue;
+			}
+			[libs_seen addObject:lib];
+			if (!library_here(lib, app)) {
+				[missing addObject:r->libs_weak[i] ? [lib stringByAppendingString:@" (weak)"] : lib];
+			}
+		}
+	}
+	free(r);
+	if (runs == 0) {
+		[refuse addObject:[NSString stringWithFormat:L(@"Built for %@ only: this phone runs 64-bit (arm64) code"),
+		    archs.length ? archs : @"?"]];
+	} else if (runs == 2) {
+		[warn addObject:L(@"arm64e only: this phone has no pointer authentication, it may not start")];
+	}
+	if (encrypted > 0) {
+		[refuse addObject:[NSString stringWithFormat:L(@"%u binaries are still encrypted (App Store): decrypt the IPA first"),
+		    encrypted]];
+	}
+	NSString *ask = info[@"MinimumOSVersion"] ?: minos;
+
+	if (ask.length && [ask compare:@"16.5" options:NSNumericSearch] == NSOrderedDescending) {
+		[warn addObject:[NSString stringWithFormat:L(@"Asks for iOS %@ (this is 16.5): it may not run"), ask]];
+	}
+	for (NSString *lib in missing) {
+		if (![lib hasSuffix:@" (weak)"]) {
+			[warn addObject:[NSString stringWithFormat:L(@"Not on this phone: %@"), lib]];
+		}
+	}
+	{
+		size_t len = 0;
+		char *xml = adhoc_entitlements(main.fileSystemRepresentation, &len);
+
+		if (xml != NULL) {
+			NSDictionary *e = [NSPropertyListSerialization propertyListWithData:[NSData dataWithBytesNoCopy:xml length:len
+			    freeWhenDone:YES] options:0 format:NULL error:NULL];
+
+			if ([e isKindOfClass:NSDictionary.class]) {
+				ent_keys = [e.allKeys sortedArrayUsingSelector:@selector(compare:)];
+			}
+		}
+	}
+	if (info[@"CFBundleIdentifier"] != nil) {
+		LSApplicationProxy *p = [LSApplicationProxy applicationProxyForIdentifier:info[@"CFBundleIdentifier"]];
+
+		if (p.bundleURL != nil) {
+			installed = [NSDictionary dictionaryWithContentsOfFile:[p.bundleURL.path
+			    stringByAppendingPathComponent:@"Info.plist"]][@"CFBundleShortVersionString"] ?: @"?";
+		}
+	}
+	(void)foreign;
+	return @{
+		@"Name": info[@"CFBundleDisplayName"] ?: info[@"CFBundleName"] ?: exe,
+		@"BundleID": info[@"CFBundleIdentifier"] ?: @"?",
+		@"Version": info[@"CFBundleShortVersionString"] ?: info[@"CFBundleVersion"] ?: @"?",
+		@"MinimumOS": ask.length ? ask : @"?",
+		@"Archs": archs.length ? archs : @"?",
+		@"Binaries": @(binaries),
+		@"NeedsSigning": @(unsigned_n + mismatched > 0),
+		@"Signing": unsigned_n + mismatched == 0 ? [NSString stringWithFormat:L(@"All %u signatures match: kept"), binaries] :
+		    [NSString stringWithFormat:L(@"Signed again ad hoc (%u unsigned, %u not matching their binary)"), unsigned_n, mismatched],
+		@"Entitlements": ent_keys,
+		@"MissingLibraries": missing,
+		@"Refuse": refuse,
+		@"Warnings": warn,
+		@"Installed": installed ?: @"",
+	};
+}
+
+/* the report of an IPA (a file or a URL, which is fetched and kept for the install: Report's File) */
+static NSDictionary *
+inspect_ipa(NSString *ipa)
+{
+	NSFileManager *fm = NSFileManager.defaultManager;
+	NSString *file = ipa, *dir = [@"/private/var/tmp/hakios-unpack" stringByAppendingPathComponent:
+	    [@"inspect-" stringByAppendingString:NSUUID.UUID.UUIDString]];
+	NSDictionary *report = nil;
+	NSString *app;
+
+	if ([ipa hasPrefix:@"https://"] || [ipa hasPrefix:@"http://"]) {
+		file = download(ipa);
+		if (file == nil) {
+			return nil;
+		}
+	}
+	[fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL];
+	if ((app = unpack(file, dir)) != nil) {
+		NSMutableDictionary *m = [inspect_app(app) mutableCopy];
+
+		m[@"File"] = file;
+		report = m;
+		say("ipainstall: %s %s: %s; built for %s; %u binaries; %s%s\n", [m[@"BundleID"] UTF8String],
+		    [m[@"Version"] UTF8String], [m[@"Refuse"] count] ? "WILL NOT RUN" : "can be installed", [m[@"Archs"] UTF8String],
+		    [m[@"Binaries"] unsignedIntValue], [m[@"Signing"] UTF8String],
+		    [m[@"Warnings"] count] ? [NSString stringWithFormat:@"; %lu warning(s)", (unsigned long)[m[@"Warnings"] count]].UTF8String : "");
+	}
+	[fm removeItemAtPath:dir error:NULL];
+	if (report == nil && file != ipa) {
+		[fm removeItemAtPath:file error:NULL];   /* (fetched, and not an app: nothing will install it) */
+	}
+	return report;
+}
+
+/* a file download() made: only those are removed for a request (the spool is the mobile user's) */
+static BOOL
+is_download(NSString *path)
+{
+	return [path.stringByDeletingLastPathComponent isEqualToString:@"/private/var/tmp"] &&
+	    [path.lastPathComponent hasPrefix:@"ipainstall-"] && [path.pathExtension isEqualToString:@"ipa"];
+}
+
+static BOOL install_force;      /* the request said Force: install what the report refuses (it was shown) */
+
 static BOOL
 install_ipa_once(NSString *ipa)
 {
@@ -689,6 +890,22 @@ install_ipa_once(NSString *ipa)
 	}
 	NSString *bundle_id = [NSDictionary dictionaryWithContentsOfFile:
 	    [app stringByAppendingPathComponent:@"Info.plist"]][@"CFBundleIdentifier"];
+	NSDictionary *report = inspect_app(app);
+
+	/* (12-02) what cannot run is not installed (unless the request said Force after its report was shown) */
+	if (report != nil && [report[@"Refuse"] count] > 0) {
+		for (NSString *why in report[@"Refuse"]) {
+			say("ipainstall: %s: %s\n", bundle_id.UTF8String ?: "?", why.UTF8String);
+		}
+		if (!install_force) {
+			say("ipainstall: not installed\n");
+			[fm removeItemAtPath:dir error:NULL];
+			return NO;
+		}
+	}
+	for (NSString *why in report[@"Warnings"]) {
+		say("ipainstall: warning: %s\n", why.UTF8String);
+	}
 	NSString *old = bundle_id ? our_bundle_dir(bundle_id) : nil;
 	NSString *home = bundle_id ? bundle_container(bundle_id) : nil;
 
@@ -731,7 +948,12 @@ install_ipa_once(NSString *ipa)
 			return NO;
 		}
 	}
-	sign_bundle(app);
+	/* (12-02) signed again only if one of its signatures is missing or does not match (ipa_sign=all: always, as before) */
+	if (report == nil || [report[@"NeedsSigning"] boolValue] || [boot_arg("ipa_sign") isEqualToString:@"all"]) {
+		sign_bundle(app);
+	} else {
+		say("ipainstall: %s\n", [report[@"Signing"] UTF8String]);
+	}
 	if (!register_app(app)) {
 		/* (in containermanagerd's container only the bundle goes; the container is its to keep or not) */
 		[fm removeItemAtPath:(home != nil ? app : dir) error:NULL];
@@ -1609,8 +1831,23 @@ serve(NSString *spool)
 						last = NSDate.date;
 					}
 				};
+				NSDictionary *report = nil;
+
 				if ([action isEqualToString:@"install"] && [req[@"Source"] length] > 0) {
+					install_force = [req[@"Force"] boolValue];
 					ok = install_ipa(req[@"Source"]);
+					install_force = NO;
+					/* (a file the inspect fetched from a URL, kept for this install: gone now) */
+					if ([req[@"Downloaded"] boolValue] && is_download(req[@"Source"])) {
+						[fm removeItemAtPath:req[@"Source"] error:NULL];
+					}
+				} else if ([action isEqualToString:@"discard"] && is_download(req[@"Source"])) {
+					/* (an inspected download the user did not install) */
+					ok = [fm removeItemAtPath:req[@"Source"] error:NULL];
+				} else if ([action isEqualToString:@"inspect"] && [req[@"Source"] length] > 0) {
+					/* (12-02) what the installer app shows before it installs: architectures, signatures, entitlements */
+					report = inspect_ipa(req[@"Source"]);
+					ok = report != nil;
 				} else if ([action isEqualToString:@"uninstall"] && [req[@"BundleID"] length] > 0) {
 					ok = uninstall(req[@"BundleID"]);
 				} else if (![action isEqualToString:@"list"]) {
@@ -1620,7 +1857,11 @@ serve(NSString *spool)
 				}
 				request_progress = nil;
 				write_plist(installed(), list);
-				write_plist(@{ @"Done": @YES, @"OK": @(ok), @"Log": request_log }, result);
+				/* (a discard has nobody waiting for its answer: none, to pile up in the spool) */
+				if (![action isEqualToString:@"discard"]) {
+					write_plist(report != nil ? @{ @"Done": @YES, @"OK": @(ok), @"Log": request_log, @"Report": report } :
+					    @{ @"Done": @YES, @"OK": @(ok), @"Log": request_log }, result);
+				}
 				request_log = nil;
 				pthread_mutex_unlock(&work_lock);
 			}

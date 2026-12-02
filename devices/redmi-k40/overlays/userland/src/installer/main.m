@@ -17,6 +17,7 @@
 @property (copy) NSString *pending;            // the request being served
 @property (copy) NSString *pending_file;       // a copy of ours to remove when it is done
 @property (copy) NSString *pending_what;
+@property (copy) NSString *pending_action;     // (12-02) "inspect": its report is shown before anything is installed
 @property (strong) NSDate *pending_since;
 @property (strong) NSTimer *timer;
 - (void)installFile:(NSURL *)url;
@@ -28,7 +29,7 @@
 {
 	[super viewDidLoad];
 	self.title = L(@"IPA Installer");
-	self.status = L(@"Apps installed here disappear when the phone restarts (this iOS keeps its data in memory).");
+	self.status = L(@"Before an app is installed, what it is built for, its signature and its permissions are shown.");
 	[self reloadApps];
 	self.timer = [NSTimer scheduledTimerWithTimeInterval:0.5 target:self selector:@selector(poll) userInfo:nil
 	    repeats:YES];
@@ -49,26 +50,42 @@
 
 // ---------------------------------------------------------------- requests to the service
 
+// a request into the queue, its ID or nil (written aside and renamed in, so the service never reads half of it)
+- (NSString *)post:(NSDictionary *)request
+{
+	NSString *rid = NSUUID.UUID.UUIDString;
+	NSString *queue = [SPOOL stringByAppendingPathComponent:@"queue"];
+	NSString *tmp = [queue stringByAppendingPathComponent:[@"." stringByAppendingString:rid]];
+	NSString *path = [queue stringByAppendingPathComponent:[rid stringByAppendingPathExtension:@"plist"]];
+
+	if (![request writeToFile:tmp atomically:NO] || rename(tmp.fileSystemRepresentation, path.fileSystemRepresentation) != 0) {
+		int e = errno;
+
+		unlink(tmp.fileSystemRepresentation);
+		errno = e;
+		return nil;
+	}
+	return rid;
+}
+
 - (void)submit:(NSDictionary *)request what:(NSString *)what file:(NSString *)file
 {
 	if (self.pending != nil) {
 		[self tell:L(@"Please wait") message:L(@"The previous one is still being installed.")];
 		return;
 	}
-	NSString *rid = NSUUID.UUID.UUIDString;
-	NSString *queue = [SPOOL stringByAppendingPathComponent:@"queue"];
-	NSString *tmp = [queue stringByAppendingPathComponent:[@"." stringByAppendingString:rid]];
-	NSString *path = [queue stringByAppendingPathComponent:[rid stringByAppendingPathExtension:@"plist"]];
+	NSString *rid = [self post:request];
 
-	// (written aside and renamed in, so the service never reads half of it)
-	if (![request writeToFile:tmp atomically:NO] || rename(tmp.fileSystemRepresentation, path.fileSystemRepresentation) != 0) {
+	if (rid == nil) {
 		[self tell:L(@"Installer service unavailable")
-		    message:[NSString stringWithFormat:L(@"Cannot write %@ (%@)"), queue, @(strerror(errno))]];
+		    message:[NSString stringWithFormat:L(@"Cannot write %@ (%@)"), [SPOOL stringByAppendingPathComponent:@"queue"],
+		    @(strerror(errno))]];
 		return;
 	}
 	self.pending = rid;
 	self.pending_file = file;
 	self.pending_what = what;
+	self.pending_action = request[@"Action"];
 	self.pending_since = NSDate.date;
 	self.status = [NSString stringWithFormat:L(@"%@: waiting for the installer service…"), what];
 	[self.tableView reloadData];
@@ -97,16 +114,91 @@
 	self.status = [NSString stringWithFormat:L(@"%@:\n%@"), self.pending_what, log.length ? log : @"…"];
 	if ([result[@"Done"] boolValue]) {
 		BOOL ok = [result[@"OK"] boolValue];
+		NSString *file = self.pending_file, *what = self.pending_what;
 
-		if (self.pending_file != nil) {
-			[NSFileManager.defaultManager removeItemAtPath:self.pending_file error:NULL];
-		}
+		[NSFileManager.defaultManager removeItemAtPath:path error:NULL];   /* (read: the spool keeps no answers) */
 		self.pending = nil;
 		self.pending_file = nil;
+		if ([self.pending_action isEqualToString:@"inspect"] && ok && result[@"Report"] != nil) {
+			/* (the file stays for the install the report may lead to) */
+			[self showReport:result[@"Report"] what:what file:file];
+			[self.tableView reloadData];
+			return;
+		}
+		if (file != nil) {
+			[NSFileManager.defaultManager removeItemAtPath:file error:NULL];
+		}
 		[self reloadApps];
-		[self tell:ok ? L(@"Done") : L(@"Failed") message:ok ? self.pending_what : log];
+		[self tell:ok ? L(@"Done") : L(@"Failed") message:ok ? what : log];
 	}
 	[self.tableView reloadData];
+}
+
+// (12-02) what the IPA is, as the service found it, and the choice: install or not -- as TrollStore asks
+- (void)showReport:(NSDictionary *)r what:(NSString *)what file:(NSString *)file
+{
+	NSMutableString *m = [NSMutableString string];
+	NSArray *refuse = r[@"Refuse"], *warn = r[@"Warnings"], *ents = r[@"Entitlements"];
+	NSString *installed = r[@"Installed"];
+	static NSString *const notable[] = { @"platform-application", @"com.apple.private.security.no-sandbox",
+		@"com.apple.private.security.container-required", @"get-task-allow", @"task_for_pid-allow",
+		@"com.apple.private.persona-mgmt", @"com.apple.private.security.storage-exempt.heritable" };
+
+	[m appendFormat:@"%@ %@\n%@\n\n", L(@"Version"), r[@"Version"], r[@"BundleID"]];
+	if (installed.length) {
+		[m appendFormat:L(@"Installed now: %@ (it is replaced)\n\n"), installed];
+	}
+	[m appendFormat:L(@"Built for: %@\nAsks for iOS %@ (this phone: 16.5)\n%@ binaries\nSignature: %@\n"), r[@"Archs"],
+	    r[@"MinimumOS"], r[@"Binaries"], r[@"Signing"]];
+	if (ents.count) {
+		NSMutableArray *shown = [NSMutableArray array];
+
+		for (NSString *e in ents) {
+			BOOL big = [e hasPrefix:@"com.apple.private."];
+
+			for (unsigned i = 0; !big && i < sizeof(notable) / sizeof(notable[0]); i++) {
+				big = [e isEqualToString:notable[i]];
+			}
+			[shown addObject:big ? [@"⚠︎ " stringByAppendingString:e] : e];
+		}
+		[m appendFormat:L(@"\nPermissions (%lu):\n%@\n"), (unsigned long)ents.count, [shown componentsJoinedByString:@"\n"]];
+	} else {
+		[m appendString:L(@"\nPermissions: none\n")];
+	}
+	if (warn.count) {
+		[m appendFormat:L(@"\nWarnings:\n%@\n"), [warn componentsJoinedByString:@"\n"]];
+	}
+	if (refuse.count) {
+		[m appendFormat:L(@"\nIT WILL NOT RUN:\n%@\n"), [refuse componentsJoinedByString:@"\n"]];
+	}
+	UIAlertController *alert = [UIAlertController alertControllerWithTitle:
+	    [NSString stringWithFormat:L(@"Install “%@”?"), r[@"Name"]] message:m preferredStyle:UIAlertControllerStyleAlert];
+	NSString *source = r[@"File"] ?: file;
+	BOOL downloaded = file == nil && r[@"File"] != nil;   /* (a URL's file, fetched by the inspect) */
+	void (^install)(BOOL) = ^(BOOL force) {
+		[self submit:@{ @"Action": @"install", @"Source": source, @"Force": @(force), @"Downloaded": @(downloaded) }
+		    what:what file:file];
+	};
+
+	[alert addAction:[UIAlertAction actionWithTitle:L(@"Cancel") style:UIAlertActionStyleCancel
+	    handler:^(UIAlertAction *a) {
+		if (file != nil) {
+			[NSFileManager.defaultManager removeItemAtPath:file error:NULL];
+		} else if (downloaded) {
+			[self post:@{ @"Action": @"discard", @"Source": source }];   /* (the service's copy of the URL's IPA) */
+		}
+		self.status = [NSString stringWithFormat:L(@"%@: not installed"), what];
+		[self.tableView reloadData];
+	}]];
+	if (refuse.count) {
+		[alert addAction:[UIAlertAction actionWithTitle:L(@"Install anyway") style:UIAlertActionStyleDestructive
+		    handler:^(UIAlertAction *a) { install(YES); }]];
+	} else {
+		[alert addAction:[UIAlertAction actionWithTitle:L(@"Install") style:UIAlertActionStyleDefault
+		    handler:^(UIAlertAction *a) { install(NO); }]];
+	}
+	self.status = [NSString stringWithFormat:L(@"%@: looked at"), what];
+	[self presentViewController:alert animated:YES completion:nil];
 }
 
 - (void)tell:(NSString *)title message:(NSString *)message
@@ -134,7 +226,7 @@
 		field.clearButtonMode = UITextFieldViewModeWhileEditing;
 	}];
 	[alert addAction:[UIAlertAction actionWithTitle:L(@"Cancel") style:UIAlertActionStyleCancel handler:nil]];
-	[alert addAction:[UIAlertAction actionWithTitle:L(@"Install") style:UIAlertActionStyleDefault
+	[alert addAction:[UIAlertAction actionWithTitle:L(@"Continue") style:UIAlertActionStyleDefault
 	    handler:^(UIAlertAction *action) {
 		NSString *url = [alert.textFields.firstObject.text
 		    stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
@@ -143,7 +235,7 @@
 			[self tell:L(@"Not a URL") message:L(@"It has to start with https:// or http://.")];
 			return;
 		}
-		[self submit:@{ @"Action": @"install", @"Source": url } what:url.lastPathComponent.stringByRemovingPercentEncoding
+		[self submit:@{ @"Action": @"inspect", @"Source": url } what:url.lastPathComponent.stringByRemovingPercentEncoding
 		    file:nil];
 	}]];
 	[self presentViewController:alert animated:YES completion:nil];
@@ -152,8 +244,15 @@
 - (void)pickFile
 {
 	UTType *ipa = [UTType typeWithIdentifier:@"com.apple.itunes.ipa"] ?: [UTType typeWithFilenameExtension:@"ipa"];
+	/* (12-02) TrollStore's .tipa as well: the same zip with Payload/ in it */
+	UTType *tipa = [UTType typeWithIdentifier:@"com.opa334.trollstore.tipa"] ?: [UTType typeWithFilenameExtension:@"tipa"];
+	NSMutableArray *types = [NSMutableArray arrayWithObject:ipa ?: UTTypeData];
+
+	if (tipa != nil) {
+		[types addObject:tipa];
+	}
 	UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
-	    initForOpeningContentTypes:@[ ipa ?: UTTypeData ] asCopy:YES];
+	    initForOpeningContentTypes:types asCopy:YES];
 
 	picker.delegate = self;
 	[self presentViewController:picker animated:YES completion:nil];
@@ -174,7 +273,7 @@
 	// (the service runs as root and reads it where it is; it must be a plain file that stays until it is done)
 	if (url.isFileURL && path != nil) {
 		chmod(path.fileSystemRepresentation, 0644);
-		[self submit:@{ @"Action": @"install", @"Source": path } what:path.lastPathComponent file:path];
+		[self submit:@{ @"Action": @"inspect", @"Source": path } what:path.lastPathComponent file:path];
 	}
 }
 
@@ -216,8 +315,8 @@
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section
 {
 	if (section == 0) {
-		return L(@"You can also open an .ipa in Safari or Files, tap Share and choose IPA Installer. "
-		    "No signature is needed; the IPA must not be encrypted.");
+		return L(@"You can also open an .ipa or .tipa in Safari or Files, tap Share and choose IPA Installer. "
+		    "No signature is needed (unsigned or changed binaries are signed again); the IPA must not be encrypted.");
 	}
 	return section == 1 && self.apps.count ? L(@"Swipe left to uninstall.") : nil;
 }

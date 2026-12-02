@@ -932,6 +932,172 @@ adhoc_entitlements(const char *path, size_t *len)
 	return out;
 }
 
+/* ---------------------------------------------------------------- what an installer shows (2026-12-02) */
+
+static const char *
+arch_name(uint32_t type, uint32_t sub)
+{
+	sub &= 0x00ffffff;
+	if (type == CPU_TYPE_ARM64) {
+		return sub == 2 ? "arm64e" : "arm64";
+	}
+	if (type == 0x0200000cu) {
+		return "arm64_32";
+	}
+	if (type == 12) {
+		return sub == 9 ? "armv7" : sub == 11 ? "armv7s" : sub == 12 ? "armv7k" : sub == 6 ? "armv6" : "arm (32-bit)";
+	}
+	if (type == 0x01000007u) {
+		return "x86_64";
+	}
+	if (type == 7) {
+		return "i386";
+	}
+	return "unknown";
+}
+
+static void
+arch_add(struct adhoc_report *r, uint32_t type, uint32_t sub)
+{
+	const char *n = arch_name(type, sub);
+
+	if (r->archs[0] != 0) {
+		strlcat(r->archs, ", ", sizeof(r->archs));
+	}
+	strlcat(r->archs, n, sizeof(r->archs));
+	if (type == CPU_TYPE_ARM64 && (sub & 0x00ffffff) != 2) {
+		r->runs = 1;
+	} else if (type == CPU_TYPE_ARM64 && r->runs == 0) {
+		r->runs = 2;
+	}
+}
+
+static void
+version_text(uint32_t v, char *out, size_t n)
+{
+	if ((v & 0xff) != 0) {
+		snprintf(out, n, "%u.%u.%u", v >> 16, (v >> 8) & 0xff, v & 0xff);
+	} else {
+		snprintf(out, n, "%u.%u", v >> 16, (v >> 8) & 0xff);
+	}
+}
+
+/* 1: the signature's SHA-256 code directory matches every page; 2: it does not; 3: no SHA-256 one, or damaged */
+static int
+signature_matches(const struct macho *m)
+{
+	uint64_t off = rd32(m->d + m->cs + 8), size = rd32(m->d + m->cs + 12);
+	const unsigned char *sb, *cd = NULL;
+	uint32_t count;
+
+	if (off + size > m->len || size < 12 || be32(m->d + off) != CSMAGIC_EMBEDDED_SIGNATURE) {
+		return 3;
+	}
+	sb = m->d + off;
+	count = be32(sb + 8);
+	for (uint32_t i = 0; i < count && 12 + (i + 1) * 8 <= size; i++) {
+		uint32_t type = be32(sb + 12 + i * 8), boff = be32(sb + 16 + i * 8);
+
+		if ((type == 0 || (type >= 0x1000 && type < 0x1005)) && boff + 40 <= size &&
+		    be32(sb + boff) == CSMAGIC_CODEDIRECTORY && sb[boff + 37] == 2 /* SHA-256 */ && sb[boff + 36] == 32) {
+			cd = sb + boff;
+			break;
+		}
+	}
+	if (cd == NULL) {
+		return 3;
+	}
+	{
+		uint32_t version = be32(cd + 8), cdlen = be32(cd + 4), hash_off = be32(cd + 16), slots = be32(cd + 28);
+		uint64_t limit = be32(cd + 32);
+		unsigned shift = cd[39];
+		uint64_t page = shift ? (1ull << shift) : limit;
+
+		if (version >= 0x20300 && cdlen >= 64 && be64(cd + 56) != 0) {
+			limit = be64(cd + 56);
+		}
+		if (limit > m->len || page == 0 || (uint64_t)hash_off + (uint64_t)slots * 32 > cdlen ||
+		    (cd - m->d) + (uint64_t)cdlen > m->len) {
+			return 3;
+		}
+		for (uint32_t i = 0; i < slots; i++) {
+			uint64_t start = (uint64_t)i * page, end = start + page;
+			unsigned char h[32];
+
+			if (start >= limit) {
+				break;
+			}
+			if (end > limit) {
+				end = limit;
+			}
+			sha256(m->d + start, (size_t)(end - start), h);
+			if (memcmp(h, cd + hash_off + (uint64_t)i * 32, 32) != 0) {
+				return 2;
+			}
+		}
+	}
+	return 1;
+}
+
+int
+adhoc_inspect(const char *path, struct adhoc_report *r)
+{
+	unsigned char *raw;
+	size_t raw_len;
+	struct macho m;
+	char err[128];
+	size_t at = 32;
+
+	memset(r, 0, sizeof(*r));
+	if (read_file(path, &raw, &raw_len, NULL) != 0) {
+		return -1;
+	}
+	/* every architecture there is */
+	if (be32(raw) == FAT_MAGIC || be32(raw) == FAT_MAGIC_64) {
+		uint32_t n = be32(raw + 4);
+		size_t entry = be32(raw) == FAT_MAGIC_64 ? 32 : 20;
+
+		for (uint32_t i = 0; i < n && i < 32 && 8 + (i + 1) * entry <= raw_len; i++) {
+			arch_add(r, be32(raw + 8 + i * entry), be32(raw + 12 + i * entry));
+		}
+	} else if (rd32(raw) == MH_MAGIC_64 || rd32(raw) == 0xfeedfaceu) {
+		arch_add(r, rd32(raw + 4), rd32(raw + 8));
+	}
+	free(raw);
+	if (r->runs != 1) {
+		return 0;               /* (no plain arm64 slice to look into: the caller says why it will not run) */
+	}
+	if (load(path, &m, NULL, err, sizeof(err)) != 0) {
+		return 0;
+	}
+	r->encrypted = m.cryptid != 0;
+	r->signature = m.cs == 0 ? 0 : signature_matches(&m);
+	for (uint32_t i = 0; i < m.ncmds && at + 8 <= 32 + (size_t)m.sizeofcmds; i++) {
+		uint32_t cmd = rd32(m.d + at), size = rd32(m.d + at + 4);
+
+		if (size < 8 || at + size > 32 + (size_t)m.sizeofcmds) {
+			break;
+		}
+		if ((cmd == 0xc || cmd == 0x80000018u || cmd == 0x8000001fu || cmd == 0x80000023u) && size >= 24 &&
+		    r->nlibs < (int)(sizeof(r->libs) / sizeof(r->libs[0]))) {
+			uint32_t name = rd32(m.d + at + 8);
+
+			if (name < size) {
+				snprintf(r->libs[r->nlibs], sizeof(r->libs[0]), "%.*s", (int)(size - name), (const char *)m.d + at + name);
+				r->libs_weak[r->nlibs] = cmd == 0x80000018u;
+				r->nlibs++;
+			}
+		} else if (cmd == 0x32 && size >= 24 && r->minos[0] == 0) {           /* LC_BUILD_VERSION */
+			version_text(rd32(m.d + at + 12), r->minos, sizeof(r->minos));
+		} else if (cmd == 0x25 && size >= 16 && r->minos[0] == 0) {           /* LC_VERSION_MIN_IPHONEOS */
+			version_text(rd32(m.d + at + 8), r->minos, sizeof(r->minos));
+		}
+		at += size;
+	}
+	free(m.d);
+	return 0;
+}
+
 int
 adhoc_sign(const char *path, const char *identifier, const char *entitlements, size_t ents_len, char *err, size_t errlen)
 {
