@@ -163,7 +163,7 @@ Each item has been checked on the phone.
 | Power | Battery level and charging; the cores' and the GPU's speed follow the load; the panel sleeps with the screen off |
 | Sensors | Ambient light, accelerometer, gyroscope, device motion, compass (true north with location) through the sensor DSP |
 | Location | The modem's GPS (above), and Wi-Fi positioning through Apple's location service |
-| USB | The PC sees an iPhone: pairing ("Trust This Computer", asked again at every boot), files over AFC. USB host (OTG): wired keyboards and mice, through an adapter or a hub, plugged in and out while iOS runs -- typing, the pointer, Caps Lock's light, the volume keys; the phone switches between host and device by itself (`usb=3`) |
+| USB | The PC sees an iPhone: pairing ("Trust This Computer", asked again at every boot), files over AFC. USB host (OTG): wired keyboards and mice, through an adapter or a hub, plugged in and out while iOS runs -- typing, the pointer, Caps Lock's light, the volume keys; the phone switches between host and device by itself (`usb=3`). USB disks (`usbmsc=1`, read only): FAT32, NTFS, exFAT, HFS+ and APFS partitions mounted when plugged in -- a 128 GB SSD behind a hub, its FAT32 and NTFS read on 2026-12-03; the Files app does not show them yet (below) |
 | Install | The system image on the phone's own storage as an Android DSU image: installed from Android (`gsi_tool`, root), unencrypted on the storage, no repartitioning, nothing of Android's moved, removed again with `gsi_tool wipe`; the loader reads it in 2.3 s instead of the 2.3 GB upload. The boot is still tethered: the loader itself goes in from the computer with `fastboot boot`. On the development phone with its tools; the kit's `start.bat` does not use it yet |
 | Apps | Unsigned, decrypted IPAs install from the PC at boot or with the on-phone installer; an app's data (a login, say) can be saved to the PC and is put back when it is installed at the next boot |
 | Terminal | NewTerm with bash and the Procursus packages in `/var/jb`: `apt update`, `apt install`, the usual command-line tools. With the HFS+ data volume below the prefix and what apt installs stay between boots. In images built with `JB_ROOT=1` (first run 2026-12-03) |
@@ -185,7 +185,7 @@ are on each repository's Releases page.
 - **Starting without a computer** (an untethered boot): not yet. The loader would have to start from the phone's own
   boot partition, and the one free for it is the other A/B slot's -- but on this phone a switch of slots also moves
   the boot firmware to the other slot, whose firmware is not installed here.
-- USB drives (OTG storage); cellular with a SIM (calls, SMS, mobile data), NFC, fingerprint, the proximity sensor.
+- USB disks in the Files app: they are mounted into "On My iPhone", which does not open on this port yet (reached from the terminal meanwhile); writing to them (`usbmsc_write=1`) not tried. Cellular with a SIM (calls, SMS, mobile data), NFC, fingerprint, the proximity sensor.
 - Power: with the screen off the panel sleeps and the GPU is powered off, but the display engine stays powered.
 
 How each part works, what was measured and what comes next: [docs/alioth/status.md](docs/alioth/status.md).
