@@ -1420,15 +1420,15 @@ mesa_available(void)
 		}
 		/* (11-27) metal_ptr_slots=1: a pointer kept in a local -- Photos' grid renderer, VFX, QuartzCore's
 		 * fixed_frag_lph_* -- translated instead of refused (air_to_nir.c store_pointer_slot, HAKIOS_AIR_PTR_SLOTS);
-		 * off by default */
-		if (strstr(args, "metal_ptr_slots=1") != NULL && getenv("HAKIOS_AIR_PTR_SLOTS") == NULL) {
+		 * (12-02) on unless =0: the daily line's, now the default */
+		if (strstr(args, "metal_ptr_slots=0") == NULL && getenv("HAKIOS_AIR_PTR_SLOTS") == NULL) {
 			setenv("HAKIOS_AIR_PTR_SLOTS", "1", 0);
 			rw_print("metal_ptr_slots=1: pointers kept in locals translated\n");
 		}
 		/* (11-27) metal_out_once=1: a shader that stores an output on two paths (a return inside a branch) gets
 		 * its outputs as temporaries copied out once at the end (air_finalize.c outputs_stored_twice,
-		 * HAKIOS_AIR_OUT_ONCE) -- ir3 otherwise keeps the last store it compiles; off by default */
-		if (strstr(args, "metal_out_once=1") != NULL && getenv("HAKIOS_AIR_OUT_ONCE") == NULL) {
+		 * HAKIOS_AIR_OUT_ONCE) -- ir3 otherwise keeps the last store it compiles; (12-02) on unless =0, as above */
+		if (strstr(args, "metal_out_once=0") == NULL && getenv("HAKIOS_AIR_OUT_ONCE") == NULL) {
 			setenv("HAKIOS_AIR_OUT_ONCE", "1", 0);
 			rw_print("metal_out_once=1: outputs stored on two paths copied out once\n");
 		}

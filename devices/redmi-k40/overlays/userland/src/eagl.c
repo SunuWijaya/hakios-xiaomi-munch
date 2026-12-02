@@ -7142,7 +7142,8 @@ install(void)
 	}
 	/* the kernel's boot-args are where a run is told things */
 	if (sysctlbyname("kern.bootargs", arguments, &size, NULL, 0) == 0) {
-		drawn_seed = strstr(arguments, "gl_drawn_seed=1") != NULL;      /* (11-19: seed_drawn()) */
+		/* (11-19: seed_drawn(); 12-02: on unless =0, the daily line's) */
+		drawn_seed = strstr(arguments, "gl_drawn_seed=0") == NULL;
 		probe_on = !app_role && strstr(arguments, "glprobe=1") != NULL; /* (11-20: probe_poll()) */
 		if (probe_on) {
 			say("hakios-gl: glprobe=1: %s/go is looked for every 30 frames\n", PROBE_DIR);

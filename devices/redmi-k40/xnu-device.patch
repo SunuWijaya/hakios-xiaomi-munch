@@ -374,10 +374,10 @@ index 9ba4ffb..a3b162e 100644
 -	error = sysctl_io_string(req, buf, BOOT_LINE_LENGTH, 0, NULL);
 -	return error;
 +	/*
-+	 * (redmi-k40) all of a line longer than boot_args' BOOT_LINE_LENGTH, from the device tree (pexpert/arm/
-+	 * pe_bootargs.c): straight from PE_boot_args(), which is never written after the boot -- read only (size 0)
++	 * (redmi-k40) the whole line as given, past BOOT_LINE_LENGTH too, without the K40's defaults (pe_bootargs.c)
 +	 */
-+	return sysctl_io_string(req, PE_boot_args(), 0, 0, NULL);
++	extern char *PE_boot_args_given(void);
++	return sysctl_io_string(req, PE_boot_args_given(), 0, 0, NULL);
  }
  
  SYSCTL_PROC(_kern, OID_AUTO, bootargs,

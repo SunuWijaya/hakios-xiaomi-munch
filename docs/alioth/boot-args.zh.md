@@ -9,6 +9,21 @@
 整条命令行不能超过 1022 个字符，这里面也算加载器自己的那一段，正式包里还要算 Wi-Fi 地址和装 App 的口令。
 每个参数开机时都会打印自己的一行，看日志就知道哪些生效了。
 
+**2026-12-02 起，日常那一行就是默认值**（主人：「默认值你就按照我们现在最完整的一次开机定吧」）。`devices/redmi-k40/boot.args`
+里只剩引导程序自己要读的：`bootcpu=7 cpus=7 adsp=1 adsp_umi=1 sound=4 gpu=1 fb_threads=4 fb_filter=0 cpufreq=1 wifi=1
+umi_bt=1 cam=5 torch=3 usb=3`；日常行里其余的都成了代码自己的默认值：
+- 内核在 `pexpert/arm/pe_bootargs.c` 里的表（`touchscreen=1 umi_keys=1 umi_haptic=5 mic=4 cpugov=1 gpugov=1 panel_sleep=1
+  exec_env=CA_FRAME_RATE_POLICY=2,CA_ACCEL_BACKING=0 slpi=1 refresh_idle=1 gpu_sleep=1 gpu_recover=1 bl_auto_pct=40 gpu_irq=1
+  umi_wifi_irq=2 wifi_idle=50 wifi_mon_ms=100 mdm_irq=1 glink_irq=1 bt_irq=1 gpugov_idle=1 gov_idle=100 sound_pause=10
+  wifi_rssi_event=1`），命令行里完全没有这个键时才补上；
+- TUNABLE 的声明（`fb_vsync=2 gpu_push_write=0 gpu_push_gpuonly=1 gpu_wrap=1 fb_swap_async=1`）；
+- 用户态自己的（`fr_min=120 appgl_lazy=1 metal_apps=* gl_drawn_seed=1 metal_ptr_slots=1 metal_out_once=1`；init 的
+  `var_hfs=ufs_darwin_data`，要有 `ufs=2 ufs_write=1` 和 DSU 才生效，没有就是内存盘）。
+
+命令行里写了的键照样优先，所以写 `KEY=0`（或旧值）就能改回去；`kern.bootargs` 给出的是原样的命令行。这一行从 616 个字符
+缩到 115（一次测试的整行：加载器那段之前 299）。12-02 run 152035 验证过：起来的驱动和长命令行时一样，HFS 靠默认值挂上。
+下面各节里写着「默认关」的这些键，从那天起都当作「开」来读。
+
 数字都是在这台手机上量的（`sysctl kern.hakios.kthreads` 给出每个内核线程每秒醒几次）。空闲时的数字是主屏幕静止、
 调制解调器的 GNSS 会话开着的时候量的。
 

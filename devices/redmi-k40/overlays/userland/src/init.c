@@ -883,6 +883,12 @@ mount_data_volume(void)
 {
 	const char *name = boot_arg("var_hfs"), *fresh;
 	static char dev[64], raw[64];
+	/*
+	 * (12-02, the owner: the defaults are the most complete boot's) no var_hfs= at all: ufs_darwin_data, which is there
+	 * only with ufs=2 ufs_write=1 and the DSU's darwin -- without them the memory filesystem, said in one line;
+	 * var_hfs= (empty): the memory filesystem
+	 */
+	int defaulted = name == NULL;
 	/* struct hfs_mount_args (bsd/hfs/hfs_mount.h) */
 	struct {
 		const char *fspec;
@@ -894,7 +900,10 @@ mount_data_volume(void)
 	} args;
 	int there;
 
-	if (name == NULL || strlen(name) + 7 > sizeof(dev) || strchr(name, '/') != NULL) {
+	if (defaulted) {
+		name = "ufs_darwin_data";
+	}
+	if (name[0] == 0 || strlen(name) + 7 > sizeof(dev) || strchr(name, '/') != NULL) {
 		return 0;
 	}
 	strcpy(dev, "/dev/");
@@ -904,7 +913,11 @@ mount_data_volume(void)
 	fresh = boot_arg("var_hfs_new");
 	there = has_hfs(raw);
 	if (there < 0) {
-		printf("  %s: %s (ufs=2 ufs_write=1 on the command line?); a memory filesystem instead\n", raw, strerror(errno));
+		if (defaulted) {
+			printf("  no %s (the data volume needs ufs=2 ufs_write=1 and the DSU): a memory filesystem\n", raw);
+		} else {
+			printf("  %s: %s (ufs=2 ufs_write=1 on the command line?); a memory filesystem instead\n", raw, strerror(errno));
+		}
 		return 0;
 	}
 	if (!there) {

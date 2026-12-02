@@ -244,12 +244,12 @@ static TUNABLE(uint32_t, gInvalScan, "gpu_inval_scan", 0);
  * the GPU writes -- a drawable, CoreAnimation's frames -- whose lines this processor never dirtied.
  * gpu_push_write=0: naming a surface for writing is no reason by itself. gpu_push_ms=N: the again-interval.
  */
-static TUNABLE(uint32_t, gPushWrite, "gpu_push_write", 1);
+static TUNABLE(uint32_t, gPushWrite, "gpu_push_write", 0);         /* (12-02: the daily line's value, now the default) */
 static TUNABLE(uint32_t, gPushAgainMs, "gpu_push_ms", GPU_PUSH_AGAIN_MS);
 /* (11-19) the interval rule left out for surfaces said GPU-only (MiniIOSurface.h gpu_only; submit() says why) */
-static TUNABLE(uint32_t, gPushGPUOnly, "gpu_push_gpuonly", 0);
+static TUNABLE(uint32_t, gPushGPUOnly, "gpu_push_gpuonly", 1);     /* (12-02: the daily line's value, now the default) */
 /* (11-19) a surface around a program's memory made a GPU buffer when its rows and start allow (surfaceBuffer()) */
-static TUNABLE(uint32_t, gWrapImport, "gpu_wrap", 0);
+static TUNABLE(uint32_t, gWrapImport, "gpu_wrap", 1);              /* (12-02: the daily line's value, now the default) */
 /*
  * (11-19) ... and its own interval: census c6 (gpu_wrap=1) moved the compositor's cost from copying and hashing those
  * surfaces to pushing them -- 3-5 GB in 5 s in home flicks, Control Center and the app switcher on the 4 ms rule. They

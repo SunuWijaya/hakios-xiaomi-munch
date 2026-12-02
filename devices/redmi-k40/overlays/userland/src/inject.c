@@ -2040,7 +2040,8 @@ input_thread(__unused void *arg)
 
 		if (sysctlbyname("kern.bootargs", arguments, &size, NULL, 0) == 0) {
 			touch_latency = strstr(arguments, "touch_lat=1") != NULL;
-			light_wanted = strstr(arguments, "slpi=1") != NULL;
+			/* (12-02) slpi: on unless =0, as the kernel's default now is (pexpert/arm/pe_bootargs.c) */
+			light_wanted = !boot_word(arguments, "slpi=0");
 			/* (bt_hid and pointer_ctx: on unless =0, built in since 2026-11-30 -- the phone's owner: the boot
 			   line is nearly full) */
 			bt_hid = !boot_word(arguments, "bt_hid=0");
@@ -2272,11 +2273,11 @@ hakios_init(void)
 		}
 		opengl_es();
 		window_server_fixes();
-		if (strstr(arguments, "slpi=1") != NULL || strstr(arguments, "cblog=1") != NULL) {
+		if (!boot_word(arguments, "slpi=0") || strstr(arguments, "cblog=1") != NULL) {
 			cb_log_on(strstr(arguments, "cblog=1") != NULL);
 		}
 		light_sensor_fixes();
-		if (strstr(arguments, "slpi=1") != NULL) {
+		if (!boot_word(arguments, "slpi=0")) {
 			orientation_fixes();
 		}
 		/*

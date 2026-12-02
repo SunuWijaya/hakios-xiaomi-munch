@@ -396,7 +396,7 @@ app_opengl_es(void)
 	app_ci_off = strstr(arguments, "appci=0") != NULL;
 	if (main_links_opengles()) {
 		app_gl_load("its program links OpenGLES");
-	} else if (strstr(arguments, "appgl_lazy=1") != NULL) {
+	} else if (strstr(arguments, "appgl_lazy=0") == NULL) {         /* (12-02: on unless =0, the daily line's) */
 		gl_lazy_wanted = true;
 		gl_lazy_hooks();        /* (OpenGLES may be in already; else the image callback, compass_hooks(), comes back) */
 	}
@@ -1627,6 +1627,7 @@ fr_hooks(void)
 		if (sysctlbyname("kern.bootargs", args, &len, NULL, 0) == 0) {
 			fr_log = strstr(args, "fr_log=1") != NULL;
 			fr_all = strstr(args, "fr_min_all=1") != NULL;
+			fr_min = 120;           /* (12-02: the daily line's, now the default; fr_min=0: none) */
 			if ((at = strstr(args, "fr_min=")) != NULL) {
 				fr_min = (unsigned)strtoul(at + 7, NULL, 10);
 				fr_min = fr_min > 240 ? 240 : fr_min;
@@ -1825,6 +1826,8 @@ metal_for_allowed(void)
 			apps[k++] = *a;
 		}
 		apps[k] = '\0';
+	} else {
+		strcpy(apps, "*");      /* (12-02: the daily line's metal_apps=*, now the default; metal_apps= (empty): none) */
 	}
 	if ((fd = open(METAL_APPS_FILE, O_RDONLY)) >= 0) {
 		ssize_t got = read(fd, file, sizeof(file) - 1);

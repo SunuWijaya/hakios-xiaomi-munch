@@ -162,7 +162,7 @@ static TUNABLE(uint32_t, gFBScale, "fbscale", 0);
 /* Boot-arg fbtrace=N: log the first N calls of every selector (default 3). */
 static TUNABLE(uint32_t, gFBTrace, "fbtrace", 3);
 /* Boot-arg fb_vsync=2: the vsync notification as {count, time, interval} (iOSPlus10), else {time, time, count}. */
-static TUNABLE(uint32_t, gVSyncLayout, "fb_vsync", 1);
+static TUNABLE(uint32_t, gVSyncLayout, "fb_vsync", 2);         /* (12-02: the daily line's value, now the default) */
 
 /*
  * A recording of the screen, for a machine one cannot look at while it runs (the phone is
@@ -1002,7 +1002,7 @@ static uint32_t gStatSwapWaitBusy, gStatSwapWaitAsked;
  * fb_swap_async=2: the guard is given up as soon as fb_swap_early=3's test says the surface on the panel is read no
  * more (sent whole), not at the TE (show()). (fb_swap_wait=1 on top, census c20: still two surfaces, 11% late.)
  */
-static TUNABLE(uint32_t, gSwapAsync, "fb_swap_async", 0);
+static TUNABLE(uint32_t, gSwapAsync, "fb_swap_async", 1);      /* (12-02: the daily line's value, now the default) */
 
 static void
 swapDone(uint32_t id)

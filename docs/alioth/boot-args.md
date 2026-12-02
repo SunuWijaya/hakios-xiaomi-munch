@@ -10,6 +10,21 @@ one, append it to that file before the payload is built. The whole command line 
 part and, in a release, the Wi-Fi address and the app token. Each boot-arg prints a line of its own at boot, so a log
 shows which ones were in effect.
 
+**Since 2026-12-02 the daily line is the default** (the owner: "the defaults are our most complete boot's"). Of
+`devices/redmi-k40/boot.args` only what the loader itself reads is left -- `bootcpu=7 cpus=7 adsp=1 adsp_umi=1 sound=4
+gpu=1 fb_threads=4 fb_filter=0 cpufreq=1 wifi=1 umi_bt=1 cam=5 torch=3 usb=3` -- and everything else of the daily line
+is the code's own default: the kernel's table in `pexpert/arm/pe_bootargs.c` (`touchscreen=1 umi_keys=1 umi_haptic=5
+mic=4 cpugov=1 gpugov=1 panel_sleep=1 exec_env=CA_FRAME_RATE_POLICY=2,CA_ACCEL_BACKING=0 slpi=1 refresh_idle=1
+gpu_sleep=1 gpu_recover=1 bl_auto_pct=40 gpu_irq=1 umi_wifi_irq=2 wifi_idle=50 wifi_mon_ms=100 mdm_irq=1 glink_irq=1
+bt_irq=1 gpugov_idle=1 gov_idle=100 sound_pause=10 wifi_rssi_event=1`, each added for the kernel when the line does not
+have that key at all), the TUNABLEs' declarations (`fb_vsync=2 gpu_push_write=0 gpu_push_gpuonly=1 gpu_wrap=1
+fb_swap_async=1`), and userland's own (`fr_min=120 appgl_lazy=1 metal_apps=* gl_drawn_seed=1 metal_ptr_slots=1
+metal_out_once=1`; init: `var_hfs=ufs_darwin_data`, which needs `ufs=2 ufs_write=1` and the DSU, else the RAM disk).
+A key on the line still wins, so `KEY=0` (or the old value) turns one back; `kern.bootargs` says the line as given. The
+line went from 616 characters to 115 (a test run's whole line: 299 before the loader's part). Checked 12-02, run 152035:
+the same drivers came up as with the long line, HFS from its default. Wherever a section below says "off by default"
+for one of these keys, read "on" since then.
+
 The numbers come from this phone (`sysctl kern.hakios.kthreads` gives wakes per second for each kernel thread).
 Idle numbers are from the home screen at rest, with the modem's GNSS session on.
 
