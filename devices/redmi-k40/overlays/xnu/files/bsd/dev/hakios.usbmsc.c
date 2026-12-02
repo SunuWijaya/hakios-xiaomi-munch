@@ -70,6 +70,8 @@ typedef struct {
 	uint64_t numblocks;
 	uint64_t polled_at;
 	bool disk;              /* the disk below is this device's */
+	bool dead;              /* (12-03) it did not answer a reset: left alone until it is unplugged */
+	u8 sense_key, asc;      /* the last REQUEST SENSE's: 0x3a = no medium (an empty card reader) */
 	char product[48];
 } msc_inst_t;
 #define MSC_INST(dev) ((msc_inst_t *)(dev)->data)
@@ -91,11 +93,16 @@ reset_transport(usbdev_t *dev)
 	dr.req_type = class_type;
 	dr.req_recp = iface_recp;
 	dr.bRequest = 0xff;                     /* Bulk-Only Mass Storage Reset */
-	/* if any of these fails the device is lost: detached (and its entry freed -- the caller must stop at once) */
+	/*
+	 * if any of these fails the device is lost to us. (12-03) Not detached any more: detached, a hub that still has it on
+	 * its port gives it again, it fails again -- run 002653, an adapter's empty card reader (05e3:0749) six times in four
+	 * minutes, and each time the host thread with it, so the SSD behind the same hub came 3.7 minutes late. Now it is
+	 * left alone, dead, until it is unplugged (libpayload's destroy then); a disk it was goes (its nodes, usbmount's mount).
+	 */
 	if (dev->controller->control(dev, OUT, sizeof(dr), &dr, 0, 0) < 0 || clear_stall(MSC_INST(dev)->bulk_in) ||
 	    clear_stall(MSC_INST(dev)->bulk_out)) {
-		lp_say("usbmsc: device %d does not answer a reset: detached\n", dev->address);
-		usb_detach_device(dev->controller, dev->address);
+		lp_say("usbmsc: device %d does not answer a reset: left alone until it is unplugged\n", dev->address);
+		MSC_INST(dev)->dead = true;     /* (its disk, if it was one, goes at the next poll: not inside a request) */
 		return MSC_DETACHED;
 	}
 	return MSC_FAIL;
@@ -134,6 +141,9 @@ execute(usbdev_t *dev, bool data_in, const u8 *cb, int cblen, u8 *buf, int bufle
 	u8 cbw[31], csw[13];
 	int r;
 
+	if (MSC_INST(dev)->dead) {
+		return MSC_DETACHED;                    /* (no more traffic to a device that stopped answering) */
+	}
 	memset(cbw, 0, sizeof(cbw));
 	OSWriteLittleInt32(cbw, 0, 0x43425355);
 	OSWriteLittleInt32(cbw, 4, ++msc_tag);
@@ -179,9 +189,15 @@ static int
 request_sense(usbdev_t *dev, u8 *sense)
 {
 	u8 cb[6] = { 0x03, 0, 0, 0, 18, 0 };
+	int r;
 
 	memset(sense, 0, 18);
-	return execute(dev, true, cb, sizeof(cb), sense, 18, true);
+	r = execute(dev, true, cb, sizeof(cb), sense, 18, true);
+	if (r == MSC_OK && !MSC_INST(dev)->dead) {
+		MSC_INST(dev)->sense_key = sense[2] & 0xf;
+		MSC_INST(dev)->asc = sense[12];
+	}
+	return r;
 }
 
 static int
@@ -226,9 +242,13 @@ read_capacity(usbdev_t *dev)
 	return MSC_OK;
 }
 
-/* ready (and spun up, and measured), not ready (no medium), or detached */
+/*
+ * ready (and spun up, and measured), not ready (no medium), or detached. WAIT (at attach): up to 5 s for a disk that
+ * is becoming ready -- but not for "medium not present" (ASC 0x3a, an empty card reader), which is the answer at once;
+ * the poll (each second) asks once and does not wait: the host thread serves every device on the port (12-03).
+ */
 static int
-check_ready(usbdev_t *dev)
+check_ready(usbdev_t *dev, bool wait)
 {
 	msc_inst_t *m = MSC_INST(dev);
 	uint64_t start = mach_absolute_time(), limit;
@@ -236,7 +256,8 @@ check_ready(usbdev_t *dev)
 
 	nanoseconds_to_absolutetime(5ull * NSEC_PER_SEC, &limit);
 	m->ready = false;
-	while ((r = test_unit_ready(dev)) == MSC_FAIL && mach_absolute_time() - start < limit) {
+	m->asc = 0;
+	while ((r = test_unit_ready(dev)) == MSC_FAIL && wait && m->asc != 0x3a && mach_absolute_time() - start < limit) {
 		mdelay(100);
 	}
 	if (r == MSC_DETACHED) {
@@ -618,6 +639,16 @@ usb_msc_poll(usbdev_t *dev)
 	int r;
 
 	nanoseconds_to_absolutetime(MSC_POLL_NS, &interval);
+	if (m == NULL) {
+		return;
+	}
+	if (m->dead) {
+		/* it stopped answering: its disk goes (usbmount unmounts), then nothing more until it is unplugged */
+		if (m->disk && !slot.busy) {
+			disk_detach(dev);
+		}
+		return;
+	}
 	if (m->disk && slot.busy) {
 		return;                         /* (a request in flight: it says enough) */
 	}
@@ -632,7 +663,7 @@ usb_msc_poll(usbdev_t *dev)
 		}
 		return;
 	}
-	r = check_ready(dev);
+	r = check_ready(dev, false);
 	if (r == MSC_DETACHED) {
 		return;
 	}
@@ -712,9 +743,12 @@ usb_msc_init(usbdev_t *dev)
 	m->lun = 0;
 	lp_say("usbmsc: device %d (%s): SCSI over Bulk-Only, %u LUN(s), %s speed\n", dev->address, m->product, m->num_luns,
 	    dev->speed == SUPER_SPEED || dev->speed == SUPER_SPEED_PLUS ? "super" : dev->speed == HIGH_SPEED ? "high" : "full");
-	if (check_ready(dev) == MSC_OK) {
-		m->polled_at = mach_absolute_time();
+	m->polled_at = mach_absolute_time();
+	if (check_ready(dev, true) == MSC_OK) {
 		disk_attach(dev);
+	} else if (m->asc == 0x3a) {
+		lp_say("usbmsc: device %d LUN %u: no medium (an empty card reader?): looked at again each second\n",
+		    dev->address, m->lun);
 	}
 }
 

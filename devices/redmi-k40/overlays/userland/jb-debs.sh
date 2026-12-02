@@ -4,6 +4,9 @@
 # upgrade from their repository included). Each application installed is registered where it is (uicache), and
 # LaunchServices takes it: on the kept volume the prefix is real files, not links into the image.
 PATH=/var/jb/usr/bin:/var/jb/usr/sbin:/var/jb/bin:/var/jb/sbin:/usr/bin:/bin
+# (12-03) the locale fallback for login shells, every boot (this image's, over what the kept prefix has)
+mkdir -p /var/jb/etc/profile.d
+cp /redwood/etc/jb-locale.sh /var/jb/etc/profile.d/hakios-locale.sh && chmod 644 /var/jb/etc/profile.d/hakios-locale.sh
 for deb in /redwood/jb-debs/*.deb; do
 	[ -f "$deb" ] || continue
 	pkg=$(dpkg-deb -f "$deb" Package)

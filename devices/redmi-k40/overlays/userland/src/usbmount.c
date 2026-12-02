@@ -43,16 +43,33 @@ static char mounted[MAX_PARTS][1024];
 static void
 say(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 
+/* (12-03) the console's lines reach no log here: they go to this file too, for `netsh.py "cat ..."` */
+#define LOG_FILE        "/private/var/tmp/usbmount.log"
+
 static void
 say(const char *fmt, ...)
 {
 	va_list ap;
+	FILE *f;
 
 	va_start(ap, fmt);
 	printf("usbmount: ");
 	vprintf(fmt, ap);
 	va_end(ap);
 	fflush(stdout);
+	if ((f = fopen(LOG_FILE, "a")) != NULL) {
+		time_t now = time(NULL);
+		struct tm tm;
+		char stamp[32];
+
+		localtime_r(&now, &tm);
+		strftime(stamp, sizeof(stamp), "%H:%M:%S", &tm);
+		fprintf(f, "%s usbmount: ", stamp);
+		va_start(ap, fmt);
+		vfprintf(f, fmt, ap);
+		va_end(ap);
+		fclose(f);
+	}
 }
 
 static int

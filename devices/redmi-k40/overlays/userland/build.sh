@@ -607,7 +607,7 @@ if [ -d $IOS/rootfs/usr/lib ]; then
 		rm -rf "$JB_STAGE"
 		mkdir -p root/jb-debs
 		cp "$JB_TREE"/extra/*.deb root/jb-debs/ 2>/dev/null || true
-		cp rc.jb jb-debs.sh root/etc/
+		cp rc.jb jb-debs.sh jb-locale.sh root/etc/
 		chmod 755 root/etc/jb-debs.sh
 		cp com.hakios.jb.plist root/LaunchDaemons/
 		echo "  JB_ROOT=1: the prefix in this image packed ($(du -sh root/jb.tar.xz | cut -f1)), $(ls root/jb-debs | wc -l) package(s) to install"
