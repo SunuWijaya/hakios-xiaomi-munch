@@ -422,7 +422,7 @@ index 9ba4ffb..a3b162e 100644
 diff --git a/bsd/vfs/vfs_conf.c b/bsd/vfs/vfs_conf.c
 --- a/bsd/vfs/vfs_conf.c
 +++ b/bsd/vfs/vfs_conf.c
-@@ -107,6 +107,14 @@
+@@ -107,6 +107,11 @@
  extern  struct vfsops ramfs_vfsops;
  #endif /* RAMFS */
  
@@ -430,23 +430,19 @@ diff --git a/bsd/vfs/vfs_conf.c b/bsd/vfs/vfs_conf.c
 +extern  struct vfsops hfs_vfsops;
 +#endif /* HFS */
 +
-+#if MSDOSFS
-+extern  struct vfsops msdosfs_vfsops;
-+#endif /* MSDOSFS */
 +
  #if APFS
  extern  struct vfsops apfs_vfsops;
  extern  int apfs_mountroot(mount_t, vnode_t, vfs_context_t);
-@@ -121,6 +129,8 @@
+@@ -121,6 +126,7 @@
  	FT_BINDFS = 23,
  	FT_MOCKFS  = 0x6D6F636B,
  	FT_RAMFS   = 0x72616D66,
 +	FT_HFS     = 0x11,
-+	FT_MSDOS   = 0x6D73646F,
  	FT_APFS    = 0x61706673
  };
  
-@@ -224,6 +234,53 @@
+@@ -224,6 +230,30 @@
  	},
  #endif /* RAMFS */
  
@@ -474,33 +470,10 @@ diff --git a/bsd/vfs/vfs_conf.c b/bsd/vfs/vfs_conf.c
 +	},
 +#endif /* HFS */
 +
-+#if MSDOSFS
-+	/*
-+	 * FAT12/16/32, built in rather than a kext (bsd/msdosfs, Apple's msdosfs-788.100.31): a USB disk's volume,
-+	 * which usbmount puts in the Files app (read-write only with usbmsc_write=1). The flags are those the kext's
-+	 * vfs_fsadd() gave it: local mount arguments (the device first), 64-bit ready, extended readdir.
-+	 */
-+	{
-+		.vfc_vfsops = &msdosfs_vfsops,
-+		.vfc_name = "msdos",
-+		.vfc_typenum = FT_MSDOS,
-+		.vfc_refcount = 0,
-+		.vfc_flags = MNT_LOCAL,
-+		.vfc_mountroot = NULL,
-+		.vfc_next = NULL,
-+		.vfc_reserved1 = 0,
-+		.vfc_reserved2 = 0,
-+		.vfc_vfsflags = VFC_VFSLOCALARGS | VFC_VFSREADDIR_EXTENDED | VFC_VFS64BITREADY,
-+		.vfc_descptr = NULL,
-+		.vfc_descsize = 0,
-+		.vfc_sysctl = NULL
-+	},
-+#endif /* MSDOSFS */
-+
  #if APFS
  	/*
  	 * Apple File System, read only: the root and every image of this port's (the RAM
-@@ -361,6 +418,15 @@
+@@ -361,6 +391,11 @@
  #if RAMFS
  extern const struct vnodeopv_desc ramfs_vnodeop_opv_desc;
  #endif /* RAMFS */
@@ -509,14 +482,10 @@ diff --git a/bsd/vfs/vfs_conf.c b/bsd/vfs/vfs_conf.c
 +extern const struct vnodeopv_desc hfs_specop_opv_desc;
 +extern const struct vnodeopv_desc hfs_fifoop_opv_desc;
 +#endif /* HFS */
-+#if MSDOSFS
-+extern const struct vnodeopv_desc msdosfs_vnodeop_opv_desc;
-+extern const struct vnodeopv_desc msdosfs_fat_vnodeop_opv_desc;
-+#endif /* MSDOSFS */
  
  #if APFS
  extern const struct vnodeopv_desc apfs_vnodeop_opv_desc;
-@@ -398,6 +464,15 @@
+@@ -398,6 +433,11 @@
  #if RAMFS
  	&ramfs_vnodeop_opv_desc,
  #endif /* RAMFS */
@@ -525,10 +494,6 @@ diff --git a/bsd/vfs/vfs_conf.c b/bsd/vfs/vfs_conf.c
 +	&hfs_specop_opv_desc,
 +	&hfs_fifoop_opv_desc,
 +#endif /* HFS */
-+#if MSDOSFS
-+	&msdosfs_vnodeop_opv_desc,
-+	&msdosfs_fat_vnodeop_opv_desc,
-+#endif /* MSDOSFS */
  #if APFS
  	&apfs_vnodeop_opv_desc,
  #endif /* APFS */
