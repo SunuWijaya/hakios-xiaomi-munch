@@ -14,8 +14,28 @@ cp /redwood/etc/jb-termux.sh /var/jb/etc/profile.d/hakios-termux.sh && chmod 644
 if cp /redwood/etc/jb-shell.sh /var/jb/usr/bin/hakios-shell && chmod 755 /var/jb/usr/bin/hakios-shell; then
 	grep -qx /var/jb/usr/bin/hakios-shell /var/jb/etc/shells 2>/dev/null || echo /var/jb/usr/bin/hakios-shell >> /var/jb/etc/shells
 	sed -i -E '/^mobile:/s#:[^:]*$#:/var/jb/usr/bin/hakios-shell#' /var/jb/etc/master.passwd &&
-		/var/jb/usr/sbin/pwd_mkdb -p /var/jb/etc/master.passwd && echo "jb-debs.sh: mobile's shell: hakios-shell (bash)"
+		echo "jb-debs.sh: mobile's shell: hakios-shell (bash)"
 fi
+# (12-03) ONE password. The system's user database is in the read-only system image -- root and mobile "alpine", as on
+# any iOS -- and sudo, su and login check it; the prefix's own copy came from Procursus (root locked, mobile another
+# hash), so a password worked in one place and not in the other. The prefix's root and mobile take the system's
+# hashes at every boot. (A password changed with passwd therefore holds only until the next boot: the system's
+# database cannot change without the image.)
+SYS_DB=/etc/master.passwd
+PFX_DB=/var/jb/etc/master.passwd
+# (no awk in this prefix: grep, cut, sed; a crypt hash is [./0-9A-Za-z$], nothing sed's replacement or "|" means)
+root_h=$(grep '^root:' "$SYS_DB" 2>/dev/null | head -1 | cut -d: -f2)
+mobile_h=$(grep '^mobile:' "$SYS_DB" 2>/dev/null | head -1 | cut -d: -f2)
+if [ -n "$root_h" ] && [ -n "$mobile_h" ] && [ -f "$PFX_DB" ]; then
+	if sed -e "s|^root:[^:]*:|root:$root_h:|" -e "s|^mobile:[^:]*:|mobile:$mobile_h:|" "$PFX_DB" > "$PFX_DB.hakios" &&
+	    [ -s "$PFX_DB.hakios" ]; then
+		cat "$PFX_DB.hakios" > "$PFX_DB"
+		echo "jb-debs.sh: the prefix's root and mobile passwords are the system's"
+	fi
+	rm -f "$PFX_DB.hakios"
+fi
+# (the prefix's databases made again from its master.passwd: the shell above and the passwords)
+/var/jb/usr/sbin/pwd_mkdb -p "$PFX_DB" || echo "jb-debs.sh: pwd_mkdb failed"
 for deb in /redwood/jb-debs/*.deb; do
 	[ -f "$deb" ] || continue
 	pkg=$(dpkg-deb -f "$deb" Package)
