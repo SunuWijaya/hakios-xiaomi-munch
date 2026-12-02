@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.hakios.usbmount</string>
+	<!-- with usbmsc=1 among the kernel's arguments: a USB disk's HFS+ and APFS partitions mounted in the Files app's
+	     "On My iPhone" while it is plugged in (src/usbmount.c, the kernel's hakios.usbmsc.c); without, it ends at once -->
+	<key>ProgramArguments</key>
+	<array>
+		<string>/redwood/bin/usbmount</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<dict>
+		<key>SuccessfulExit</key>
+		<false/>
+	</dict>
+	<key>StandardOutPath</key>
+	<string>/dev/console</string>
+	<key>StandardErrorPath</key>
+	<string>/dev/console</string>
+</dict>
+</plist>

@@ -258,6 +258,8 @@ if [ -d $IOS/rootfs/usr/lib ]; then
 		$DYN -o obj/usbsh src/usbsh.c
 		# the phone's side of Apple's usbmux over usb=3's iPhone-shaped port (bsd/dev/hakios.usb.c)
 		$DYN -framework CoreFoundation -lMobileGestalt -o obj/usbmux src/usbmux.c
+		# (12-02) a USB disk's partitions in the Files app, with usbmsc=1 (bsd/dev/hakios.usbmsc.c)
+		$DYN -o obj/usbmount src/usbmount.c
 		$DYN -framework CoreFoundation -framework CoreGraphics -framework ImageIO -o obj/snap_test src/snap_test.c
 		$DYN -framework CoreFoundation -framework CoreGraphics -framework CoreText -o obj/font_test src/font_test.c
 		$DYN -fobjc-arc -framework Foundation -framework SystemConfiguration -o obj/net_test src/net_test.m
@@ -423,6 +425,7 @@ if [ -d $IOS/rootfs/usr/lib ]; then
 	[ -f obj/vol_ls ] && cp obj/vol_ls root/bin/
 	[ -f obj/usbsh ] && cp obj/usbsh root/bin/
 	[ -f obj/usbmux ] && cp obj/usbmux root/bin/
+	[ -f obj/usbmount ] && cp obj/usbmount root/bin/
 	[ -f obj/snap_test ] && cp obj/snap_test root/bin/
 	[ -f obj/font_test ] && cp obj/font_test root/bin/
 	[ -f obj/metal_test ] && cp obj/metal_test root/bin/
@@ -580,6 +583,7 @@ if [ -d $IOS/rootfs/usr/lib ]; then
 	cp com.hakios.demo.plist com.hakios.wifi.plist root/LaunchDaemons/
 	[ -f com.hakios.usbsh.plist ] && cp com.hakios.usbsh.plist root/LaunchDaemons/
 	[ -f com.hakios.usbmux.plist ] && cp com.hakios.usbmux.plist root/LaunchDaemons/
+	[ -f root/bin/usbmount ] && cp com.hakios.usbmount.plist root/LaunchDaemons/
 	[ -f root/bin/ipainstall ] && cp com.hakios.apps.plist root/LaunchDaemons/
 	[ -f root/bin/loc_enable ] && cp com.hakios.location.plist root/LaunchDaemons/
 	[ -f root/bin/gnss_feed ] && cp com.hakios.gnss.plist root/LaunchDaemons/
