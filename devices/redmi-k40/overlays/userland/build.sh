@@ -166,7 +166,8 @@ INJECT=${INJECT-"/redwood/lib/libhakios.dylib backboardd containermanagerd conta
 /redwood/lib/libhakios.at.dylib assistivetouchd
 /redwood/lib/libhakios.pb.dylib PosterBoard
 /redwood/lib/libhakios.search.dylib searchd
-/redwood/lib/libhakios.lsd.dylib lsd"}
+/redwood/lib/libhakios.lsd.dylib lsd
+/redwood/lib/libhakios.mad.dylib apsd"}
 [ "${BLUETOOTH-0}" != 1 ] || INJECT="$INJECT
 /redwood/lib/libhakios.bluetooth.dylib bluetoothd
 /redwood/lib/libhakios.bthid.dylib BTLEServer bluetoothd"
@@ -344,6 +345,10 @@ if [ -d $IOS/rootfs/usr/lib ]; then
 		# mobileactivationd's activation record (src/inject_lsd.m; lsd_hrn=0: as before)
 		$DYN -dynamiclib -framework Foundation -install_name /redwood/lib/libhakios.lsd.dylib \
 			-o obj/libhakios.lsd.dylib src/inject_lsd.m
+		# ... and inside apsd: MobileActivation's device identity at once (none), not a wait for mobileactivationd that
+		# kept apsd -- and fileproviderd's providers, "On My iPhone" -- from ever starting (src/inject_mad.m; mad_fast=0)
+		$DYN -dynamiclib -framework Foundation -install_name /redwood/lib/libhakios.mad.dylib \
+			-o obj/libhakios.mad.dylib src/inject_mad.m
 		# ... and inside SpringBoard again: what the lock screen's Now Playing platter holds, which this port draws
 		# empty (src/inject_np.m; boot-arg np_probe, off by default)
 		$DYN -dynamiclib -fobjc-arc -framework Foundation -framework UIKit -framework QuartzCore \
@@ -483,6 +488,7 @@ if [ -d $IOS/rootfs/usr/lib ]; then
 	[ -f obj/libhakios.pb.dylib ] && cp obj/libhakios.pb.dylib root/lib/
 	[ -f obj/libhakios.search.dylib ] && cp obj/libhakios.search.dylib root/lib/
 	[ -f obj/libhakios.lsd.dylib ] && cp obj/libhakios.lsd.dylib root/lib/
+	[ -f obj/libhakios.mad.dylib ] && cp obj/libhakios.mad.dylib root/lib/
 	[ -f obj/libhakios.np.dylib ] && cp obj/libhakios.np.dylib root/lib/
 	[ -f obj/libhakios.tweaks.dylib ] && cp obj/libhakios.tweaks.dylib root/lib/
 	if [ -f obj/HakiosAudio ]; then
