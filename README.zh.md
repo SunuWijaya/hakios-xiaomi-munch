@@ -158,6 +158,11 @@ GLONASS、Galileo、QZSS）和各自的信号强度、它的定位结果，以�
 | USB | 电脑把手机识别为 iPhone：配对（「信任此电脑」，每次启动都会再问）、通过 AFC 传文件。USB 主机模式（OTG）：通过转接器或 Hub 接有线键盘和鼠标，iOS 运行中可以插拔：能打字、有指针、大写锁定灯、音量键；手机自己在主机和设备之间切换（`usb=3`） |
 | 安装 | 系统镜像放在手机自己的存储里，做成 Android 的 DSU 镜像：在 Android 里安装（`gsi_tool`，需要 root），在存储上不加密，不用重新分区，Android 的东西一样都不动，`gsi_tool wipe` 就能删掉；引导程序 2.3 秒读进来，不用再从电脑传 2.3 GB。启动仍然是 tethered 的：引导程序本身还是要从电脑 `fastboot boot` 进去。目前在开发用的手机上用开发工具完成，kit 的 `start.bat` 还没用上 |
 | App | 未签名、已解密的 IPA 可以在启动时由电脑安装，或用手机上的安装器安装；App 的数据（比如登录状态）可以存到电脑上，下次启动装好它以后放回去 |
+| 数据存在手机上 | 装了 DSU 以后，iOS 的数据卷（`/private/var`）可以不用内存盘，而是手机自己存储上的 HFS+ 卷：约 48 GiB（「设置」里显示 52 GB），带日志，写进去就留着：照片、App 和它们的数据重启以后都在，不用另外保存。默认关闭（`var_hfs=`，见[开机参数](docs/alioth/boot-args.zh.md)）；2026-12-02 第一次跑通，kit 还没用上 |
+
+<p align="center">
+  <img src="docs/alioth/screenshots/system/about-data-volume.png" width="420" alt="设置 → 关于本机：容量 52 GB，可用 50.37 GB，照片 1 —— 重启以后的 HFS+ 数据卷">
+</p>
 
 为这个移植写的 App：[System Check](https://github.com/xiongnemo/ios-system-check)（原来的 GPU Check、Sensor Check、
 Motion Test 合成一个，加上 Metal 和 GPS 页）和 [Map](https://github.com/xiongnemo/ios-map)（OpenStreetMap 地图）。
@@ -166,7 +171,7 @@ IPA 在各个仓库的 Releases 页面。
 ## 还不能用的
 
 - 系统自己的程序（桌面、合成）画图用的是 OpenGL ES，不是 Metal；苹果地图和测距仪不在系统镜像里。
-- **iOS 的数据直接存在手机存储上运行**：数据卷还是内存盘。装了 DSU 以后可以在两次开机之间保存下来：运行正常结束时打包写进 DSU 的可写区，下次开机放回去（`var_store`，见[开机参数](docs/alioth/boot-args.zh.md)；一张截图逐字节完好地回来了）。但 iOS 能用的空间仍然是内存盘的大小，650 MB 存一次约 3 分钟，崩溃会丢掉上次保存以后的改动。kit 里还没有。下一步是直接放在存储上的数据卷（HFS+，用满 48 GiB）。
+- **iOS 的数据默认存在存储上**：HFS+ 数据卷（「能用的」里的「数据存在手机上」）需要先装 DSU，现在还要手动打开（`var_hfs=`）；不开的话数据卷是内存盘，每次开机都是空的。kit 里还没有。
 - **不用电脑启动**（untethered）：还不行。引导程序得从手机自己的 boot 分区启动，空着能用的只有另一个 A/B 槽位的，
   但这台手机切换槽位时启动固件也会一起换到另一个槽位，而那个槽位的固件在这台手机上没有装。
 - U 盘（OTG 存储）；蜂窝网络（插 SIM 卡的通话、短信、移动数据）、NFC、指纹、距离传感器。

@@ -166,6 +166,11 @@ Each item has been checked on the phone.
 | USB | The PC sees an iPhone: pairing ("Trust This Computer", asked again at every boot), files over AFC. USB host (OTG): wired keyboards and mice, through an adapter or a hub, plugged in and out while iOS runs -- typing, the pointer, Caps Lock's light, the volume keys; the phone switches between host and device by itself (`usb=3`) |
 | Install | The system image on the phone's own storage as an Android DSU image: installed from Android (`gsi_tool`, root), unencrypted on the storage, no repartitioning, nothing of Android's moved, removed again with `gsi_tool wipe`; the loader reads it in 2.3 s instead of the 2.3 GB upload. The boot is still tethered: the loader itself goes in from the computer with `fastboot boot`. On the development phone with its tools; the kit's `start.bat` does not use it yet |
 | Apps | Unsigned, decrypted IPAs install from the PC at boot or with the on-phone installer; an app's data (a login, say) can be saved to the PC and is put back when it is installed at the next boot |
+| Data on the phone | With the DSU install, iOS's data volume (`/private/var`) can be an HFS+ volume on the phone's own storage instead of a RAM disk: about 48 GiB (Settings shows 52 GB), journaled, kept as it is written -- photos, apps and their data are there after a restart, with no save step. Off by default (`var_hfs=`, [boot-args](docs/alioth/boot-args.md#persistence-ios-s-data-on-android-s-dsu)); the first runs were on 2026-12-02, the kit does not use it yet |
+
+<p align="center">
+  <img src="docs/alioth/screenshots/system/about-data-volume.png" width="420" alt="Settings, About: Capacity 52 GB, Available 50.37 GB, Photos 1 -- the HFS+ data volume after a restart">
+</p>
 
 Apps written for this port: [System Check](https://github.com/xiongnemo/ios-system-check) (GPU Check, Sensor Check and
 Motion Test in one, with Metal and GPS tabs) and [Map](https://github.com/xiongnemo/ios-map) (OpenStreetMap). Their IPAs
@@ -175,7 +180,7 @@ are on each repository's Releases page.
 
 - The system's own programs (the home screen, the compositor) draw with OpenGL ES, not Metal; Apple's Maps and Measure
   are left out of the system image.
-- **iOS's data on the phone's own storage as it runs**: the data volume is still a RAM disk. With the DSU install it can be kept between boots -- packed into the DSU's writable area when a run ends in order and put back at the next boot (`var_store`, [boot-args](docs/alioth/boot-args.md#persistence-ios-s-data-on-android-s-dsu); a screenshot came back byte for byte) -- but iOS's space is still the RAM disk's, a save takes about 3 minutes for 650 MB, and a crash loses what changed since the last save. Not yet in the kit. A volume on the storage itself (HFS+, the whole 48 GiB) is next.
+- **iOS's data on the storage by default**: the HFS+ data volume (What works, "Data on the phone") needs the DSU install and is still switched on by hand (`var_hfs=`); without it the data volume is a RAM disk, empty at every boot. Not yet in the kit.
 - **Starting without a computer** (an untethered boot): not yet. The loader would have to start from the phone's own
   boot partition, and the one free for it is the other A/B slot's -- but on this phone a switch of slots also moves
   the boot firmware to the other slot, whose firmware is not installed here.
