@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.hakios.jb</string>
+	<!-- (2026-12-02, JB_ROOT=1 images) the package manager's prefix once per boot, after SpringBoard: its
+	     preparation (prep.sh: dpkg's firmware package, the prefix's applications registered, the user database), then
+	     the packages this image brings (/redwood/jb-debs: NewTerm) installed into it if they are not yet (rc.jb) -->
+	<key>ProgramArguments</key>
+	<array>
+		<string>/redwood/sbin/init</string>
+		<string>/redwood/etc/rc.jb</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>AbandonProcessGroup</key>
+	<true/>
+	<key>StandardOutPath</key>
+	<string>/dev/console</string>
+	<key>StandardErrorPath</key>
+	<string>/dev/console</string>
+</dict>
+</plist>

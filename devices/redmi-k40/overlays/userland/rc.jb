@@ -1,0 +1,5 @@
+# Commands run by the launchd job com.hakios.jb (com.hakios.jb.plist), in JB_ROOT=1 images: the package manager's
+# prefix at /var/jb (init: put on the kept data volume once, whole), once per boot after SpringBoard is up.
+/redwood/bin/sound_test springboard
+/var/jb/bin/sh /var/jb/prep.sh
+/var/jb/bin/sh /redwood/etc/jb-debs.sh

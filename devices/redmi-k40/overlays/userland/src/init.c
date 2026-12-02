@@ -1067,11 +1067,32 @@ mount_writable(void)
 	 * -- the boot volume, where a rootless jailbreak on an iPhone keeps its Procursus too
 	 * (/var/jb leads into /private/preboot there)
 	 */
+	/* (12-02) or this program's own image's /jb (/redwood/jb): the system image on the DSU cannot be made again
+	 * without the DSU's data going with it, the small image can */
+	static char jb_own[256], jb_pack[256], jb_tool[256];
+	int packed;
+
+	strcpy(jb_own, in_image("/jb"));
+	strcpy(jb_pack, in_image("/jb.tar.xz"));       /* (build.sh JB_ROOT=1: packed, for the RAM it sits in) */
+	strcpy(jb_tool, in_image("/bin/jbunpack"));
 	jb = stat("/jb", &st) == 0 && (st.st_mode & S_IFMT) == S_IFDIR ? "/jb" :
+	    stat(jb_own, &st) == 0 && (st.st_mode & S_IFMT) == S_IFDIR ? jb_own :
+	    stat(jb_pack, &st) == 0 && (st.st_mode & S_IFMT) == S_IFREG && stat(jb_tool, &st) == 0 ? jb_pack :
 	    stat("/private/preboot/jb", &st) == 0 && (st.st_mode & S_IFMT) == S_IFDIR ? "/private/preboot/jb" : NULL;
+	packed = jb == jb_pack;
 	if (ok && jb != NULL) {
-		const char *to = "/private/var/jb";
-		int dirs = 0, entries = 0, grafted, users = 0;
+		const char *to = "/private/var/jb", *again = boot_arg("jb_regraft");
+		int dirs = 0, entries = 0, grafted, users = 0, keep = 0;
+
+		/*
+		 * (2026-12-02) On the kept data volume (var_hfs=) the prefix is put there once, every file of it a real one
+		 * (copy_tree), and kept from then on -- what apt installs, what Sileo and the shell's user change, stays, as on
+		 * an iPhone with a rootless jailbreak. A marker says it was put there whole; boot-arg jb_regraft=1 puts the
+		 * image's prefix there again (everything installed since goes with the old one).
+		 */
+		if (var_kept && stat("/private/var/jb/.hakios-prefix", &st) == 0 && !(again != NULL && strcmp(again, "1") == 0)) {
+			keep = 1;
+		}
 
 		/*
 		 * With the root on the flash, the prefix's writable copy goes into a memory filesystem of its own
@@ -1080,8 +1101,8 @@ mount_writable(void)
 		 * application from there, and from /private/var not at all -- everything a package put in
 		 * /var/jb/Applications was "Unable to register", with nothing on the files even looked at.
 		 */
-		/* the prefix is grafted anew at every boot: on the kept volume, last boot's goes first */
-		if (var_kept && lstat(to, &st) == 0) {
+		/* on the kept volume, a prefix not marked whole (or jb_regraft=1) goes first */
+		if (var_kept && !keep && lstat(to, &st) == 0) {
 			if ((st.st_mode & S_IFMT) == S_IFDIR) {
 				empty_tree(to, 0);
 				rmdir(to);
@@ -1089,7 +1110,7 @@ mount_writable(void)
 				unlink(to);
 			}
 		}
-		if (strcmp(jb, "/private/preboot/jb") == 0 && stat("/private/preboot/jb-rw", &st) == 0) {
+		if (!var_kept && strcmp(jb, "/private/preboot/jb") == 0 && stat("/private/preboot/jb-rw", &st) == 0) {
 			if (mount("ramfs", "/private/preboot/jb-rw", 0, NULL) == 0 &&
 			    symlink("/private/preboot/jb-rw/procursus", "/private/var/jb") == 0) {
 				to = "/private/preboot/jb-rw/procursus";
@@ -1097,7 +1118,42 @@ mount_writable(void)
 				printf("  the prefix on /private/preboot/jb-rw: %s\n", strerror(errno));
 			}
 		}
-		grafted = graft_tree(jb, to, 1, &dirs, &entries);
+		if (keep) {
+			grafted = 1;
+		} else if (packed) {
+			/* jbunpack ARCHIVE DIR: every file a real one, on the kept volume and in the memory filesystem alike */
+			char *argv[] = { jb_tool, jb_pack, (char *)to, NULL };
+			int status = 0;
+			pid_t pid = fork();
+
+			if (pid == 0) {
+				execve(argv[0], argv, environ);
+				_exit(127);
+			}
+			grafted = pid > 0 && wait4(pid, &status, 0, NULL) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+			if (grafted && var_kept) {
+				int mark = open("/private/var/jb/.hakios-prefix", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+
+				if (mark >= 0) {
+					write(mark, jb, strlen(jb));
+					write(mark, "\n", 1);
+					close(mark);
+				}
+			}
+		} else if (var_kept) {
+			grafted = copy_tree(jb, to, &entries);
+			if (grafted) {
+				int mark = open("/private/var/jb/.hakios-prefix", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+
+				if (mark >= 0) {
+					write(mark, jb, strlen(jb));
+					write(mark, "\n", 1);
+					close(mark);
+				}
+			}
+		} else {
+			grafted = graft_tree(jb, to, 1, &dirs, &entries);
+		}
 
 		/*
 		 * All of it belongs to root, as it does on a phone, but for the user's corner of it: an
@@ -1146,8 +1202,13 @@ mount_writable(void)
 				users = 1;
 			}
 		}
-		printf("  /var/jb from %s, in %s: %d directories, %d files and links%s\n", jb, to, dirs, entries,
-		    users ? ", users resolvable" : "");
+		if (keep) {
+			printf("  /var/jb kept on the data volume (put there whole before; jb_regraft=1 puts %s's there again)%s\n",
+			    jb, users ? ", users resolvable" : "");
+		} else {
+			printf("  /var/jb from %s, in %s: %d directories, %d files and links%s%s\n", jb, to, dirs, entries,
+			    var_kept ? " -- copied whole, kept from now on" : "", users ? ", users resolvable" : "");
+		}
 		check(grafted, "graft the package manager's prefix onto the data volume");
 	}
 }
