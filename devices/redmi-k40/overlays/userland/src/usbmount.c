@@ -8,7 +8,8 @@
  *
  * What this kernel reads: HFS+ (built in; read and write with usbmsc_write=1, else read only), APFS (the port's
  * driver: read only) and, since 12-02, FAT12/16/32 (Apple's msdosfs built in; read and write as HFS+) and NTFS
- * (Apple's ntfs built in: read only, as macOS has it; write too only with ntfs_write=1 and usbmsc_write=1). iOS's own
+ * (Apple's ntfs built in: read only, as macOS has it; write too only with ntfs_write=1 and usbmsc_write=1) and exFAT
+ * (the port's own driver, hakios.exfat.c: read only). iOS's own
  * exFAT/FAT/NTFS are file systems in user space (UserFS) over a kernel extension this kernel does not have; a file
  * system the kernel has not registered (getvfsbyname) is named in the log and left alone. Owners are ignored on the
  * volume (MNT_IGNORE_OWNERSHIP), as macOS does for an external disk: the Files app, which runs as mobile, can read all.
@@ -250,6 +251,24 @@ mount_all(void)
 			writable = writable && boot_word("ntfs_write=1");
 			r = mount("ntfs", at, MNT_IGNORE_OWNERSHIP | MNT_NOSUID | MNT_NODEV | MNT_NOATIME |
 			    (writable ? MNT_DONTBROWSE : MNT_RDONLY), &args);
+		} else if (strcmp(fs, "exfat") == 0) {
+			/* struct exfat_args (the kernel's hakios.exfat.c), the device first: always read only */
+			struct {
+				const char *fspec;
+				uint32_t uid, gid;
+				int32_t seconds_west;
+				uint32_t flags;
+			} args;
+			time_t now = time(NULL);
+			struct tm tm;
+
+			memset(&args, 0, sizeof(args));
+			localtime_r(&now, &tm);
+			args.fspec = dev;
+			args.uid = MOBILE, args.gid = MOBILE;
+			args.seconds_west = (int32_t)-tm.tm_gmtoff;
+			writable = 0;
+			r = mount("exfat", at, MNT_RDONLY | MNT_IGNORE_OWNERSHIP | MNT_NOSUID | MNT_NODEV | MNT_NOATIME, &args);
 		} else {
 			writable = 0;
 			r = mount("apfs", at, MNT_RDONLY | MNT_IGNORE_OWNERSHIP | MNT_NOSUID | MNT_NODEV, (void *)dev);
@@ -292,7 +311,7 @@ main(void)
 	if (!boot_word("usbmsc=1")) {
 		return 0;               /* (no USB disks this run: launchd leaves it ended) */
 	}
-	say("watching kern.hakios.usbdisk for USB disks (HFS+, APFS, FAT, NTFS mounted in the Files app's \"On My iPhone\")\n");
+	say("watching kern.hakios.usbdisk for USB disks (HFS+, APFS, FAT, NTFS, exFAT mounted in the Files app's \"On My iPhone\")\n");
 	for (;;) {
 		unsigned now = 0;
 		size_t len = sizeof(now);
