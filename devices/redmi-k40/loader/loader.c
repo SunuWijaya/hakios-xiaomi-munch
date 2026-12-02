@@ -42,7 +42,13 @@ static uint64_t mem_max = MAX_MEM_SIZE;     /* "oem memmax MB" lowers it for a s
  * offset inside the kernel's memory window, once; it then survives any
  * number of kernel runs (nothing writes to it: the root is read-only).
  */
-#define RESIDENT_RD_OFFSET  0x08000000ULL
+/*
+ * (2026-12-03, the owner: "can the loader take 127 MiB?") 192 MB in, was 128: the payload's small root goes between
+ * the kernel's end (~72 MB in) and here -- 58 MB of room before, a 51 MB root with the package manager's prefix
+ * barely in; ~120 MB now, as much as a 127 MiB download can bring with a kernel. (The room the root leaves is the
+ * kernel's static region all the same: kept small, not 256.)
+ */
+#define RESIDENT_RD_OFFSET  0x0C000000ULL
 #define RESIDENT_RD_RESERVE 0x30000000ULL         /* RAM that must remain for the kernel itself */
 #define PAGE_SIZE_MAX       0x4000ULL
 
@@ -51,7 +57,10 @@ static uint64_t mem_max = MAX_MEM_SIZE;     /* "oem memmax MB" lowers it for a s
 #define PANIC_LOG_SIZE      0x80000u
 #define NVRAM_BANK_SIZE     0x2000u
 #define PANIC_LOG_BASE      (payload_at + PAYLOAD_MAX_SIZE - 0x100000ULL)
-#define PAYLOAD_MAX_SIZE    0x04000000ULL         /* RAM reserved for the payload in the UEFI memory map */
+#define PAYLOAD_MAX_SIZE    payload_max           /* RAM reserved for the payload in the UEFI memory map */
+#define PAYLOAD_BIG_SIZE    0x08000000ULL         /* (12-03) asked of the firmware first: downloads of 127 MiB */
+#define PAYLOAD_SMALL_SIZE  0x04000000ULL         /* the old 64 MB: where the boot image put it, or no 128 MB free */
+static uint64_t payload_max = PAYLOAD_SMALL_SIZE;
 /*
  * Where payloads are read from and the host's downloads go: at first where the boot image put the loader's own
  * payload (PAYLOAD_BASE), then -- taking commands over USB -- 64 MB the firmware gives below 0xc0000000
@@ -3034,9 +3043,16 @@ stage_away(void)
 {
 	uint64_t at = 0xc0000000ULL - 1;
 
-	if (EFI_ERROR(BS->allocate_pages(AllocateMaxAddress, EfiLoaderData, PAYLOAD_MAX_SIZE >> 12, &at))) {
-		SAY("stage: no %d MB below c0000000: downloads stay at %x\n", PAYLOAD_MAX_SIZE >> 20, payload_at);
-		return;
+	/* (12-03) 128 MB if the firmware has them below c0000000, else the 64 of before */
+	if (EFI_ERROR(BS->allocate_pages(AllocateMaxAddress, EfiLoaderData, PAYLOAD_BIG_SIZE >> 12, &at))) {
+		at = 0xc0000000ULL - 1;
+		if (EFI_ERROR(BS->allocate_pages(AllocateMaxAddress, EfiLoaderData, PAYLOAD_SMALL_SIZE >> 12, &at))) {
+			SAY("stage: no %d MB below c0000000: downloads stay at %x\n", PAYLOAD_SMALL_SIZE >> 20, payload_at);
+			return;
+		}
+		payload_max = PAYLOAD_SMALL_SIZE;
+	} else {
+		payload_max = PAYLOAD_BIG_SIZE;
 	}
 	payload_at = at;
 	SAY("stage: downloads at %x (%d MB); %x is free for the kernel\n", payload_at, PAYLOAD_MAX_SIZE >> 20, PAYLOAD_BASE);
@@ -5372,7 +5388,8 @@ fb_getvar_all(int busy)
 	fb_var_str("product", "xnuloader");
 	fb_var_str("version", "0.5");
 	fb_var_str("device", PLAT != NULL && PLAT->name != NULL ? PLAT->name : "?");
-	fb_var_str("max-download-size", download_to_ramdisk ? "0xffffffff" : "0x03f00000");
+	fb_var_str("max-download-size", download_to_ramdisk ? "0xffffffff" :
+	    payload_max == PAYLOAD_BIG_SIZE ? "0x07f00000" : "0x03f00000");
 	fb_var_str("result", last_result);
 	t = (struct fb_text){ { 0 }, 0 };
 	if (busy) {
@@ -5545,7 +5562,8 @@ fb_command(char *cmd)
 			} else if (str_eq(var, "version")) {
 				fb_reply("OKAY", "0.5");
 			} else if (str_eq(var, "max-download-size")) {
-				fb_reply("OKAY", download_to_ramdisk ? "0xffffffff" : "0x03f00000");
+				fb_reply("OKAY", download_to_ramdisk ? "0xffffffff" :
+				    payload_max == PAYLOAD_BIG_SIZE ? "0x07f00000" : "0x03f00000");
 			} else if (str_eq(var, "result") && busy) {
 				/* and the kernel's signs of life: its heartbeat (every 10 s), when it last moved, how long the run has been */
 				uint32_t mark = log_len;
@@ -5612,6 +5630,7 @@ fb_command(char *cmd)
 				return;
 			}
 			payload_at = PAYLOAD_BASE;
+			payload_max = PAYLOAD_SMALL_SIZE;
 			SAY("stage: downloads at %x again\n", payload_at);
 			fb_reply("OKAY", "");
 		} else if (starts_with(cmd, "oem dsu")) {
