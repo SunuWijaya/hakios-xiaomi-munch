@@ -291,7 +291,12 @@ transfer(usbdev_t *dev, int op, uint64_t lba, uint32_t count, u8 *buf)
 
 static struct {
 	usbdev_t *dev;                          /* NULL: no disk */
-	uint32_t native, bsize;                 /* its block size; what the nodes count in (512..4096, >= native) */
+	uint32_t native;                        /* its block size */
+	/*
+	 * what each node counts in (512..4096, >= native): per partition, as a file system on one sets it for itself
+	 * (HFS asks for 4096) -- one size for the whole disk would move the blocks under another partition's mount
+	 */
+	uint32_t bsize[MSC_PARTS];
 	uint64_t blocks;
 	struct { uint64_t first, count; } part[MSC_PARTS];
 	unsigned parts;                         /* part[0] the whole disk, 1..parts-1 its partitions */
@@ -531,7 +536,9 @@ disk_attach(usbdev_t *dev)
 		msc_cmajor = msc_bmajor < 0 ? -1 : cdevsw_add_with_bdev(-1, &msc_cdevsw, msc_bmajor);
 	}
 	disk.native = m->blocksize;
-	disk.bsize = m->blocksize;
+	for (unsigned p = 0; p < MSC_PARTS; p++) {
+		disk.bsize[p] = m->blocksize;
+	}
 	disk.blocks = m->numblocks;
 	disk.writable = msc_write == 1;
 	disk.dev = dev;                 /* (the host thread: nobody else asks yet -- no nodes) */
@@ -780,7 +787,7 @@ msc_strategy(buf_t bp)
 		return;
 	}
 	size = disk.part[m].count * disk.native;
-	offset = (uint64_t)buf_blkno(bp) * disk.bsize;
+	offset = (uint64_t)buf_blkno(bp) * disk.bsize[m];
 	len = buf_count(bp);
 	if (offset >= size) {
 		buf_seterror(bp, offset == size ? 0 : EINVAL);
@@ -810,7 +817,7 @@ msc_ioctl(dev_t dev, u_long cmd, caddr_t data, __unused int fflag, __unused proc
 	}
 	switch (cmd) {
 	case DKIOCGETBLOCKSIZE:
-		*(uint32_t *)data = disk.bsize;
+		*(uint32_t *)data = disk.bsize[m];
 		return 0;
 	case DKIOCSETBLOCKSIZE:
 		/* (any power of two from the disk's own block size to 4096: whole native blocks are what is read) */
@@ -818,13 +825,13 @@ msc_ioctl(dev_t dev, u_long cmd, caddr_t data, __unused int fflag, __unused proc
 		    (*(uint32_t *)data & (*(uint32_t *)data - 1)) != 0) {
 			return EINVAL;
 		}
-		disk.bsize = *(uint32_t *)data;
+		disk.bsize[m] = *(uint32_t *)data;
 		return 0;
 	case DKIOCGETPHYSICALBLOCKSIZE:
 		*(uint32_t *)data = disk.native;
 		return 0;
 	case DKIOCGETBLOCKCOUNT:
-		*(uint64_t *)data = disk.part[m].count * disk.native / disk.bsize;
+		*(uint64_t *)data = disk.part[m].count * disk.native / disk.bsize[m];
 		return 0;
 	case DKIOCISWRITABLE:
 		*(uint32_t *)data = disk.writable ? 1 : 0;
@@ -834,7 +841,7 @@ msc_ioctl(dev_t dev, u_long cmd, caddr_t data, __unused int fflag, __unused proc
 		return 0;
 	case DKIOCGETMAXBLOCKCOUNTREAD:
 	case DKIOCGETMAXBLOCKCOUNTWRITE:
-		*(uint64_t *)data = MSC_CHUNK / disk.bsize;
+		*(uint64_t *)data = MSC_CHUNK / disk.bsize[m];
 		return 0;
 	case DKIOCGETMAXBYTECOUNTREAD:
 	case DKIOCGETMAXBYTECOUNTWRITE:
@@ -851,7 +858,7 @@ msc_ioctl(dev_t dev, u_long cmd, caddr_t data, __unused int fflag, __unused proc
 static int
 msc_psize(dev_t dev)
 {
-	return part_ok(dev) ? (int)disk.bsize : -1;
+	return part_ok(dev) ? (int)disk.bsize[minor(dev)] : -1;
 }
 
 /* /dev/rusbdisk0[sN]: whole native blocks, a chunk at a time through memory of this kernel's (uiomove, not physio) */
