@@ -657,7 +657,14 @@ dual_role_step(const struct state *s)
 		    limit_found);
 		return;
 	}
-	if (!spmi_write(&dcdc, OTG_LIMIT_CFG, (uint8_t)((limit_found & ~7) | OTG_LIMIT_1000MA), false)) {
+	/*
+	 * (12-03) otg_ma=N: the boost's limit, 500..2000 mA in steps of 500 (the firmware's own is 2000). 1000 by default; a
+	 * USB SSD (an mSATA in its enclosure) tripped an OTG fault at 1000 while it started, run 000023 -- otg_ma=2000 for it
+	 */
+	uint32_t want_ma = 1000;
+	(void)PE_parse_boot_argn("otg_ma", &want_ma, sizeof(want_ma));
+	uint8_t limit_code = want_ma < 1000 ? 0 : want_ma < 1500 ? 1 : want_ma < 2000 ? 2 : 3;
+	if (!spmi_write(&dcdc, OTG_LIMIT_CFG, (uint8_t)((limit_found & ~7) | limit_code), false)) {
 		dual_role_given_up = true;
 		return;
 	}
@@ -671,8 +678,9 @@ dual_role_step(const struct state *s)
 	if ((level >= 3 || auto_roles) && host_refused) {
 		note("otg=3: no host mode this run; at the kernel's start: %s", hakios_usbhost_refusal());
 	}
-	note("otg=2: the port is free: boost limit %#04x -> %#04x (1000 mA), Type-C mode %#04x -> %#04x (dual role, try sink)",
-	    limit_found, (limit_found & ~7) | OTG_LIMIT_1000MA, mode_found, (mode_found & ~TC_MODE_MASK) | TC_MODE_DRP_TRY_SINK);
+	note("otg=2: the port is free: boost limit %#04x -> %#04x (%u mA), Type-C mode %#04x -> %#04x (dual role, try sink)",
+	    limit_found, (limit_found & ~7) | limit_code, 500 + 500 * limit_code, mode_found,
+	    (mode_found & ~TC_MODE_MASK) | TC_MODE_DRP_TRY_SINK);
 }
 
 /* ---- usb=2/3 with host mode: the controller's role by what is on the port ------------------------------------------- */

@@ -595,9 +595,13 @@ if [ -d $IOS/rootfs/usr/lib ]; then
 	rm -rf root/jb root/jb.tar.xz root/jb-debs
 	if [ "${JB_ROOT:-}" = 1 ] && [ -d "$JB_TREE/root/var/jb" ] && [ -f root/bin/jbunpack ]; then
 		# packed (xz, unpacked by root/bin/jbunpack): this image sits in RAM between the kernel's end and the resident
-		# system image's start, 59 MB on this phone -- the prefix unpacked made it 74 MB; packed the whole is ~51 MB
+		# system image's start, 59 MB on this phone -- the prefix unpacked made it 74 MB; packed the whole is ~51 MB.
+		# And it goes to the loader in ONE download with the kernel: at most 63 MiB (its max-download-size) -- so the
+		# prefix leaves out its translations, manual pages and documents (usr/share/locale, man, doc, info: ~7 MB
+		# packed); English messages, everything that runs is there.
 		JB_STAGE=$(mktemp -d)
 		cp -a "$JB_TREE/root/var/jb/." "$JB_STAGE/"
+		rm -rf "$JB_STAGE/usr/share/locale" "$JB_STAGE/usr/share/man" "$JB_STAGE/usr/share/doc" "$JB_STAGE/usr/share/info"
 		sed -i '/^mobile:/s#/var/jb/usr/bin/zsh$#/var/jb/usr/bin/bash#' "$JB_STAGE/etc/master.passwd" "$JB_STAGE/etc/passwd"
 		tar --format=gnu --owner=0 --group=0 --numeric-owner -cf - -C "$JB_STAGE" . | xz -6 > root/jb.tar.xz
 		rm -rf "$JB_STAGE"
