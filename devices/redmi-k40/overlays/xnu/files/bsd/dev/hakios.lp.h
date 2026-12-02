@@ -59,7 +59,7 @@ typedef uint32_t pcidev_t;      /* (no PCI here: always 0) */
 #define CONFIG_LP_USB_PCI               0
 #define CONFIG_LP_ARCH_X86              0
 #define CONFIG_LP_USB_XHCI_MTK_QUIRK    0
-#define CONFIG_LP_USB_MSC               0
+#define CONFIG_LP_USB_MSC               1       /* (12-02: hakios.usbmsc.c, with usbmsc=1) */
 #define CONFIG_LP_USB_HUB               1
 #define CONFIG_LP_USB_HID               1
 #define CONFIG_LP_MASK_MaxSlotsEn       0xff

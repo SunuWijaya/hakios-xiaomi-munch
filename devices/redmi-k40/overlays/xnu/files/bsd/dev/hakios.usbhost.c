@@ -334,11 +334,9 @@ usb_generic_remove(__unused usbdev_t *dev)
 {
 }
 
-void
-usb_msc_init(usbdev_t *dev)
-{
-	usb_generic_init(dev);
-}
+/* (12-02) usb_msc_init(): hakios.usbmsc.c, with usbmsc=1 (else the generic driver, as before) */
+extern bool hakios_usbmsc_serve(void);
+extern void hakios_usbmsc_stop(void);
 
 /* ---- the controller ------------------------------------------------------------------------------------------------- */
 
@@ -633,8 +631,12 @@ host_thread(__unused void *parameter, __unused wait_result_t result)
 				    "%u KB\n", (unsigned long long)polls, (unsigned long long)reports, (unsigned long long)keys,
 				    (unsigned long long)moves, (pool_peak * GRANULE) >> 10);
 			}
-			delay((int)poll_us);
+			/* (12-02) a USB disk's request (hakios.usbmsc.c) is served here, in this thread: then no wait */
+			if (!hakios_usbmsc_serve()) {
+				delay((int)poll_us);
+			}
 		}
+		hakios_usbmsc_stop();   /* (whoever waits on the disk is answered; nothing more is served) */
 		if (leaving) {
 			break;          /* (hakios_usbhost_quiesce() puts the controller back) */
 		}

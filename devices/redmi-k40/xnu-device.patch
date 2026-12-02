@@ -1,6 +1,6 @@
 --- a/bsd/conf/files
 +++ b/bsd/conf/files
-@@ -112,6 +112,68 @@
+@@ -112,6 +112,69 @@
  bsd/dev/hakios.input.c		standard
  bsd/dev/hakios.virtio_input.c	standard
  bsd/dev/hakios.goodix.c	standard
@@ -27,6 +27,7 @@
 +bsd/dev/hakios.lp.usbhub.c		standard
 +bsd/dev/hakios.usbhost.c		standard
 +bsd/dev/hakios.usbhid.c		standard
++bsd/dev/hakios.usbmsc.c		standard
 +bsd/hfs/BTree.c		optional hfs
 +bsd/hfs/BTreeAllocate.c		optional hfs
 +bsd/hfs/BTreeMiscOps.c		optional hfs
