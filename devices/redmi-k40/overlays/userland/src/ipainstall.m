@@ -355,6 +355,11 @@ unpack(NSString *ipa, NSString *dest)
 
 // ---------------------------------------------------------------- the data container
 
+// the applications whose data container was made by this process (a computer's saved state is put back only there)
+static NSMutableSet<NSString *> *new_containers;
+// the bundle identifier install_ipa_once() last registered (what a pushed IPA was, for the record below)
+static NSString *last_installed_id;
+
 // The application's home: containermanagerd's own when it makes one, else a directory laid out as it would
 static NSString *
 data_container(NSString *bundle_id)
@@ -372,6 +377,12 @@ data_container(NSString *bundle_id)
 		if (c.url != nil) {
 			say("ipainstall: data container %s (containermanagerd, %s)\n", c.url.path.UTF8String,
 			    existed ? "kept" : "new");
+			if (!existed) {
+				if (new_containers == nil) {
+					new_containers = [NSMutableSet set];
+				}
+				[new_containers addObject:bundle_id];
+			}
 			return c.url.path;
 		}
 		say("ipainstall: containermanagerd made no container: %s\n", error.description.UTF8String);
@@ -392,6 +403,10 @@ data_container(NSString *bundle_id)
 	NSString *uuid = NSUUID.UUID.UUIDString;
 	NSString *dir = [@DATA stringByAppendingPathComponent:uuid];
 
+	if (new_containers == nil) {
+		new_containers = [NSMutableSet set];
+	}
+	[new_containers addObject:bundle_id];          /* (a saved state is for these: kept_push, below) */
 	for (NSString *sub in @[ @"", @"Documents", @"Library", @"Library/Caches", @"Library/Preferences", @"tmp" ]) {
 		NSString *d = [dir stringByAppendingPathComponent:sub];
 
@@ -651,6 +666,7 @@ install_ipa_once(NSString *ipa)
 		[fm removeItemAtPath:dir error:NULL];
 		return NO;
 	}
+	last_installed_id = bundle_id;
 	if (old != nil && ![old isEqualToString:dir]) {
 		[fm removeItemAtPath:old error:NULL];
 		say("ipainstall: the earlier copy removed\n");
@@ -1270,6 +1286,107 @@ said_to(int fd, BOOL (^work)(void))
 	return ok;
 }
 
+/*
+ * (2026-12-02) The computer pushes the release's apps\ and their saved states at every boot, because /private/var was a
+ * memory filesystem: new at every boot. With the data volume on the flash (init's var_hfs=: HFS Plus, kept) that
+ * undid what the boot before had done -- every IPA unpacked and registered again (about a gigabyte written, the home
+ * screen's icons coming and going for minutes, the owner's first var_hfs run), and worse, each saved state put back
+ * over the application's own newer data. So while /private/var is kept:
+ *   - an IPA the same as the one installed from that name (its SHA-256, in KEPT_PUSHED), with that application still
+ *     there, is not installed again;
+ *   - a saved state is put back only into a data container made by this push (a fresh install), never over a kept one.
+ * Boot-arg ipa_push=all: everything as before, every boot. A memory filesystem (no var_hfs) is as before anyway.
+ */
+#include <CommonCrypto/CommonDigest.h>
+#include <sys/mount.h>
+#define KEPT_PUSHED "/private/var/db/hakios-pushed.plist"
+
+static BOOL
+kept_push(void)
+{
+	static int known = -1;
+	struct statfs sf;
+
+	if (known < 0) {
+		NSString *all = boot_arg("ipa_push");
+
+		known = !(all != nil && [all isEqualToString:@"all"]) && statfs("/private/var", &sf) == 0 &&
+		    strcmp(sf.f_fstypename, "hfs") == 0;
+		if (known) {
+			printf("ipainstall: /private/var is kept (HFS Plus): an IPA installed already is not installed again, a "
+			    "saved state goes only into a new container (ipa_push=all: every time, as before)\n");
+		}
+	}
+	return known == 1;
+}
+
+static NSString *
+file_sha256(NSString *path)
+{
+	static unsigned char buf[1 << 16];
+	unsigned char md[CC_SHA256_DIGEST_LENGTH];
+	CC_SHA256_CTX ctx;
+	int in = open(path.fileSystemRepresentation, O_RDONLY);
+	ssize_t r;
+
+	if (in < 0) {
+		return nil;
+	}
+	CC_SHA256_Init(&ctx);
+	while ((r = read(in, buf, sizeof(buf))) > 0) {
+		CC_SHA256_Update(&ctx, buf, (CC_LONG)r);
+	}
+	close(in);
+	if (r < 0) {
+		return nil;
+	}
+	CC_SHA256_Final(md, &ctx);
+	NSMutableString *hex = [NSMutableString string];
+
+	for (int i = 0; i < CC_SHA256_DIGEST_LENGTH; i++) {
+		[hex appendFormat:@"%02x", md[i]];
+	}
+	return hex;
+}
+
+/* FILE from the computer: installed, or (kept_push) the same as the one already installed and left as it is */
+static BOOL
+push_install(NSString *name, NSString *tmp)
+{
+	NSString *sha = kept_push() ? file_sha256(tmp) : nil;
+	NSMutableDictionary *pushed = [NSMutableDictionary dictionaryWithContentsOfFile:@KEPT_PUSHED] ?:
+	    [NSMutableDictionary dictionary];
+	NSDictionary *was = pushed[name];
+
+	if (sha != nil && [was[@"sha256"] isEqualToString:sha] && was[@"id"] != nil &&
+	    [LSApplicationProxy applicationProxyForIdentifier:was[@"id"]].bundleURL != nil) {
+		say("ipainstall: %s: the same IPA as installed (%s), and /private/var is kept: not installed again\n",
+		    name.UTF8String, [was[@"id"] UTF8String]);
+		return YES;
+	}
+	last_installed_id = nil;
+	if (!install_ipa(tmp)) {
+		return NO;
+	}
+	if (sha != nil && last_installed_id != nil) {
+		pushed[name] = @{ @"sha256": sha, @"id": last_installed_id };
+		[pushed writeToFile:@KEPT_PUSHED atomically:YES];
+	}
+	return YES;
+}
+
+/* STATE from the computer: put back, or (kept_push) only into a container this push made */
+static BOOL
+push_state(NSString *bundle_id, NSString *tmp)
+{
+	if (kept_push() && ![new_containers containsObject:bundle_id]) {
+		say("ipainstall: %s's saved state not put back: /private/var is kept and its own data there is newer "
+		    "(ipa_push=all puts it back)\n", bundle_id.UTF8String);
+		return YES;
+	}
+	return restore_state(bundle_id, tmp);
+}
+
 static void
 push_session(int fd)
 {
@@ -1299,10 +1416,10 @@ push_session(int fd)
 			BOOL ok = said_to(fd, ^BOOL {
 				if (state) {
 					say("ipainstall: %s's state from the computer, %.1f MB\n", name.UTF8String, size / 1e6);
-					return restore_state(name, tmp);
+					return push_state(name, tmp);
 				}
 				say("ipainstall: %s from the computer, %.1f MB\n", name.UTF8String, size / 1e6);
-				return install_ipa(tmp);
+				return push_install(name, tmp);
 			});
 
 			unlink(tmp.fileSystemRepresentation);
