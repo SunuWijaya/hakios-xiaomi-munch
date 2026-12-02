@@ -50,6 +50,12 @@ def kernel():
     # (2026-12-01) HFS Plus, the data volume: Apple's hfs-627.100.6 fetched and patched in once (devices/redmi-k40/hfs)
     if not (KERNEL / 'bsd/hfs/hfs_vfsops.c').exists():
         subprocess.run(['bash', str(DEVICE / 'hfs/hfs.sh'), 'put', str(KERNEL)], check=True)
+    # (2026-12-02) FAT12/16/32 for a USB disk: Apple's msdosfs-788.100.31 kext sources, the same way (msdosfs/)
+    if not (KERNEL / 'bsd/msdosfs/msdosfs_vfsops.c').exists():
+        subprocess.run(['bash', str(DEVICE / 'msdosfs/msdosfs.sh'), 'put', str(KERNEL)], check=True)
+    # (2026-12-02) and NTFS (read only unless ntfs_write=1): Apple's ntfs-168 kext sources (ntfs/)
+    if not (KERNEL / 'bsd/ntfs/ntfs_vfsops.c').exists():
+        subprocess.run(['bash', str(DEVICE / 'ntfs/ntfs.sh'), 'put', str(KERNEL)], check=True)
     print(KERNEL)
 
 def userland():

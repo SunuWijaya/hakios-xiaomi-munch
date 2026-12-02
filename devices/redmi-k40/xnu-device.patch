@@ -1,6 +1,6 @@
 --- a/bsd/conf/files
 +++ b/bsd/conf/files
-@@ -112,6 +112,69 @@
+@@ -112,6 +112,99 @@
  bsd/dev/hakios.input.c		standard
  bsd/dev/hakios.virtio_input.c	standard
  bsd/dev/hakios.goodix.c	standard
@@ -28,6 +28,7 @@
 +bsd/dev/hakios.usbhost.c		standard
 +bsd/dev/hakios.usbhid.c		standard
 +bsd/dev/hakios.usbmsc.c		standard
++bsd/dev/hakios.fs.c		standard
 +bsd/hfs/BTree.c		optional hfs
 +bsd/hfs/BTreeAllocate.c		optional hfs
 +bsd/hfs/BTreeMiscOps.c		optional hfs
@@ -66,11 +67,40 @@
 +bsd/hfs/hfs_vnops.c		optional hfs
 +bsd/hfs/hfs_xattr.c		optional hfs
 +bsd/hfs/rangelist.c		optional hfs
++bsd/msdosfs/msdosfs_conv.c		optional msdosfs
++bsd/msdosfs/msdosfs_denode.c		optional msdosfs
++bsd/msdosfs/msdosfs_fat.c		optional msdosfs
++bsd/msdosfs/msdosfs_lookup.c		optional msdosfs
++bsd/msdosfs/msdosfs_vfsops.c		optional msdosfs
++bsd/msdosfs/msdosfs_vnops.c		optional msdosfs
++bsd/ntfs/ntfs_attr.c		optional ntfs
++bsd/ntfs/ntfs_attr_list.c		optional ntfs
++bsd/ntfs/ntfs_bitmap.c		optional ntfs
++bsd/ntfs/ntfs_collate.c		optional ntfs
++bsd/ntfs/ntfs_compress.c		optional ntfs
++bsd/ntfs/ntfs_debug.c		optional ntfs
++bsd/ntfs/ntfs_dir.c		optional ntfs
++bsd/ntfs/ntfs_hash.c		optional ntfs
++bsd/ntfs/ntfs_index.c		optional ntfs
++bsd/ntfs/ntfs_inode.c		optional ntfs
++bsd/ntfs/ntfs_lcnalloc.c		optional ntfs
++bsd/ntfs/ntfs_logfile.c		optional ntfs
++bsd/ntfs/ntfs_mft.c		optional ntfs
++bsd/ntfs/ntfs_mst.c		optional ntfs
++bsd/ntfs/ntfs_page.c		optional ntfs
++bsd/ntfs/ntfs_quota.c		optional ntfs
++bsd/ntfs/ntfs_runlist.c		optional ntfs
++bsd/ntfs/ntfs_secure.c		optional ntfs
++bsd/ntfs/ntfs_sfm.c		optional ntfs
++bsd/ntfs/ntfs_unistr.c		optional ntfs
++bsd/ntfs/ntfs_usnjrnl.c		optional ntfs
++bsd/ntfs/ntfs_vfsops.c		optional ntfs
++bsd/ntfs/ntfs_vnops.c		optional ntfs
 +bsd/dev/hakios.slpi.c		standard
  bsd/dev/hakios.buttons.c	standard
  bsd/dev/hakios.battery.c	standard
  bsd/dev/hakios.ufs.c	standard
-@@ -639,3 +699,11 @@
+@@ -639,3 +732,11 @@
  bsd/skywalk/packet/pbufpool.c			optional skywalk
  bsd/skywalk/packet/pbufpool_kern.c		optional skywalk
  bsd/dev/cpu_copy_in_cksum_gen.c			optional skywalk
@@ -102,9 +132,14 @@
  #include <sys/hakios.virtio_blk.h>
  #include <sys/hakios.sparse.h>
  #if APFS
-@@ -985,6 +986,7 @@
+@@ -984,7 +985,12 @@
+ 		bsd_init_kprintf("calling devfs_kernel_mount\n");
  		devfs_kernel_mount(mounthere);
  		hakios_input_init();           /* /dev/hakios-touch */
++		{
++			extern void hakios_fs_init(void);
++			hakios_fs_init();      /* (the K40) built-in file systems that start as kexts: NTFS */
++		}
  		hakios_audio_init();           /* /dev/hakios-audio */
 +		umi_bluetooth_init();      /* explicit UMI transport diagnostic */
  		hakios_virtio_blk_init();      /* /dev/rvblk0, a disk image of the host (QEMU) */
@@ -385,7 +420,7 @@ index 9ba4ffb..a3b162e 100644
 diff --git a/bsd/vfs/vfs_conf.c b/bsd/vfs/vfs_conf.c
 --- a/bsd/vfs/vfs_conf.c
 +++ b/bsd/vfs/vfs_conf.c
-@@ -107,6 +107,10 @@
+@@ -107,6 +107,14 @@
  extern  struct vfsops ramfs_vfsops;
  #endif /* RAMFS */
  
@@ -393,22 +428,26 @@ diff --git a/bsd/vfs/vfs_conf.c b/bsd/vfs/vfs_conf.c
 +extern  struct vfsops hfs_vfsops;
 +#endif /* HFS */
 +
++#if MSDOSFS
++extern  struct vfsops msdosfs_vfsops;
++#endif /* MSDOSFS */
++
  #if APFS
  extern  struct vfsops apfs_vfsops;
  extern  int apfs_mountroot(mount_t, vnode_t, vfs_context_t);
-@@ -121,6 +125,7 @@
+@@ -121,6 +129,8 @@
  	FT_BINDFS = 23,
  	FT_MOCKFS  = 0x6D6F636B,
  	FT_RAMFS   = 0x72616D66,
 +	FT_HFS     = 0x11,
++	FT_MSDOS   = 0x6D73646F,
  	FT_APFS    = 0x61706673
  };
  
-@@ -223,6 +228,30 @@
- 		.vfc_sysctl = NULL
+@@ -224,6 +234,53 @@
  	},
  #endif /* RAMFS */
-+
+ 
 +#if HFS
 +	/*
 +	 * HFS Plus, read-write, built in rather than a kext (bsd/hfs, Apple's hfs-627.100.6): the data volume on the
@@ -432,10 +471,34 @@ diff --git a/bsd/vfs/vfs_conf.c b/bsd/vfs/vfs_conf.c
 +		.vfc_sysctl = NULL
 +	},
 +#endif /* HFS */
- 
++
++#if MSDOSFS
++	/*
++	 * FAT12/16/32, built in rather than a kext (bsd/msdosfs, Apple's msdosfs-788.100.31): a USB disk's volume,
++	 * which usbmount puts in the Files app (read-write only with usbmsc_write=1). The flags are those the kext's
++	 * vfs_fsadd() gave it: local mount arguments (the device first), 64-bit ready, extended readdir.
++	 */
++	{
++		.vfc_vfsops = &msdosfs_vfsops,
++		.vfc_name = "msdos",
++		.vfc_typenum = FT_MSDOS,
++		.vfc_refcount = 0,
++		.vfc_flags = MNT_LOCAL,
++		.vfc_mountroot = NULL,
++		.vfc_next = NULL,
++		.vfc_reserved1 = 0,
++		.vfc_reserved2 = 0,
++		.vfc_vfsflags = VFC_VFSLOCALARGS | VFC_VFSREADDIR_EXTENDED | VFC_VFS64BITREADY,
++		.vfc_descptr = NULL,
++		.vfc_descsize = 0,
++		.vfc_sysctl = NULL
++	},
++#endif /* MSDOSFS */
++
  #if APFS
  	/*
-@@ -361,6 +390,11 @@
+ 	 * Apple File System, read only: the root and every image of this port's (the RAM
+@@ -361,6 +418,15 @@
  #if RAMFS
  extern const struct vnodeopv_desc ramfs_vnodeop_opv_desc;
  #endif /* RAMFS */
@@ -444,10 +507,14 @@ diff --git a/bsd/vfs/vfs_conf.c b/bsd/vfs/vfs_conf.c
 +extern const struct vnodeopv_desc hfs_specop_opv_desc;
 +extern const struct vnodeopv_desc hfs_fifoop_opv_desc;
 +#endif /* HFS */
++#if MSDOSFS
++extern const struct vnodeopv_desc msdosfs_vnodeop_opv_desc;
++extern const struct vnodeopv_desc msdosfs_fat_vnodeop_opv_desc;
++#endif /* MSDOSFS */
  
  #if APFS
  extern const struct vnodeopv_desc apfs_vnodeop_opv_desc;
-@@ -398,6 +432,11 @@
+@@ -398,6 +464,15 @@
  #if RAMFS
  	&ramfs_vnodeop_opv_desc,
  #endif /* RAMFS */
@@ -456,17 +523,23 @@ diff --git a/bsd/vfs/vfs_conf.c b/bsd/vfs/vfs_conf.c
 +	&hfs_specop_opv_desc,
 +	&hfs_fifoop_opv_desc,
 +#endif /* HFS */
++#if MSDOSFS
++	&msdosfs_vnodeop_opv_desc,
++	&msdosfs_fat_vnodeop_opv_desc,
++#endif /* MSDOSFS */
  #if APFS
  	&apfs_vnodeop_opv_desc,
  #endif /* APFS */
 diff --git a/config/MASTER b/config/MASTER
 --- a/config/MASTER
 +++ b/config/MASTER
-@@ -115,6 +115,7 @@
+@@ -115,6 +115,9 @@
  options		MOCKFS		# Boot from an executable	# <mockfs>
  options		APFS		# Apple File System, read only	# <apfs>
  options		RAMFS		# Read-write filesystem in memory	# <ramfs>
 +options		HFS		# HFS Plus, read-write: the data volume on the flash	# <hfs>
++options		MSDOSFS		# FAT12/16/32: a USB disk's volume (usbmount)	# <msdosfs>
++options		NTFS		# NTFS, read only (ntfs_write=1): a USB disk's volume	# <ntfs>
  options		FIFO		# fifo support			# <fifo>
  options		FDESC		# fdesc_fs support		# <fdesc>
  options		DEVFS		# devfs support			# <devfs>
@@ -478,14 +551,14 @@ diff --git a/config/MASTER.arm64.bcm2837 b/config/MASTER.arm64.bcm2837
  #  BSD_DEV =        [ BSD_BASE config_netboot config_imageboot config_coredump config_vnguard ]
  #  BSD_DEBUG =      [ BSD_BASE config_netboot config_imageboot config_coredump config_vnguard ]
 -#  FILESYS_BASE =   [ devfs fifo fs_compression config_protect config_mnt_rootsnap config_fse routefs namedstreams bindfs mockfs ramfs apfs ]
-+#  FILESYS_BASE =   [ devfs fifo fs_compression config_protect config_mnt_rootsnap config_fse routefs namedstreams bindfs mockfs ramfs apfs hfs ]
++#  FILESYS_BASE =   [ devfs fifo fs_compression config_protect config_mnt_rootsnap config_fse routefs namedstreams bindfs mockfs ramfs apfs hfs msdosfs ntfs ]
  #  FILESYS_RELEASE= [ FILESYS_BASE ]
  #  FILESYS_DEV =    [ FILESYS_BASE config_union_mounts fdesc ]
  #  FILESYS_DEBUG =  [ FILESYS_BASE config_union_mounts fdesc ]
 diff --git a/bsd/conf/Makefile.template b/bsd/conf/Makefile.template
 --- a/bsd/conf/Makefile.template
 +++ b/bsd/conf/Makefile.template
-@@ -588,5 +588,13 @@
+@@ -588,5 +588,23 @@
  
  %RULES
  
@@ -496,6 +569,16 @@ diff --git a/bsd/conf/Makefile.template b/bsd/conf/Makefile.template
 +$(foreach o,$(HFS_OBJS),$(eval $(o)_CFLAGS_ADD += -UXNU_KERNEL_PRIVATE -UBSD_KERNEL_PRIVATE -UMACH_KERNEL_PRIVATE \
 +	-include $(SRCROOT)/bsd/hfs/kext-config.h -I$(SRCROOT)/bsd/hfs -idirafter $(SDKROOT)/usr/include))
 +$(foreach o,$(HFS_OBJS),$(eval $(o)_CWARNFLAGS_ADD += -w))
++# (2026-12-02) FAT12/16/32 the same way (bsd/msdosfs, Apple's msdosfs-788.100.31, its kext's sources)
++MSDOSFS_OBJS = $(patsubst %.c,%.o,$(notdir $(wildcard $(SRCROOT)/bsd/msdosfs/*.c)))
++$(foreach o,$(MSDOSFS_OBJS),$(eval $(o)_CFLAGS_ADD += -UXNU_KERNEL_PRIVATE -UBSD_KERNEL_PRIVATE -UMACH_KERNEL_PRIVATE \
++	-I$(SRCROOT)/bsd/msdosfs -idirafter $(SDKROOT)/usr/include))
++$(foreach o,$(MSDOSFS_OBJS),$(eval $(o)_CWARNFLAGS_ADD += -w))
++# (2026-12-02) NTFS the same way (bsd/ntfs, Apple's ntfs-168, its kext's sources and its version string)
++NTFS_OBJS = $(patsubst %.c,%.o,$(notdir $(wildcard $(SRCROOT)/bsd/ntfs/*.c)))
++$(foreach o,$(NTFS_OBJS),$(eval $(o)_CFLAGS_ADD += -UXNU_KERNEL_PRIVATE -UBSD_KERNEL_PRIVATE -UMACH_KERNEL_PRIVATE \
++	-DNAMEDSTREAMS -DNTFS_VERSION_STRING='"3.14.3"' -I$(SRCROOT)/bsd/ntfs -idirafter $(SDKROOT)/usr/include))
++$(foreach o,$(NTFS_OBJS),$(eval $(o)_CWARNFLAGS_ADD += -w))
 +
  include $(MakeInc_rule)
  include $(MakeInc_dir)

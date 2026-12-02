@@ -6,10 +6,12 @@
  * (the app group group.com.apple.FileProvider.LocalStorage, its "File Provider Storage") -- as a folder "USB disk N";
  * at a detach they are unmounted (forced: the disk is gone) and the folders removed.
  *
- * What this kernel reads: HFS+ (built in; read and write with usbmsc_write=1, else read only) and APFS (the port's
- * driver: read only). exFAT, FAT32 and NTFS are iOS's file systems in user space (UserFS) over a kernel extension this
- * kernel does not have: such a partition is named in the log and left alone. Owners are ignored on the volume
- * (MNT_IGNORE_OWNERSHIP), as macOS does for an external disk: the Files app, which runs as mobile, can read all of it.
+ * What this kernel reads: HFS+ (built in; read and write with usbmsc_write=1, else read only), APFS (the port's
+ * driver: read only) and, since 12-02, FAT12/16/32 (Apple's msdosfs built in; read and write as HFS+) and NTFS
+ * (Apple's ntfs built in: read only, as macOS has it; write too only with ntfs_write=1 and usbmsc_write=1). iOS's own
+ * exFAT/FAT/NTFS are file systems in user space (UserFS) over a kernel extension this kernel does not have; a file
+ * system the kernel has not registered (getvfsbyname) is named in the log and left alone. Owners are ignored on the
+ * volume (MNT_IGNORE_OWNERSHIP), as macOS does for an external disk: the Files app, which runs as mobile, can read all.
  */
 #include <dirent.h>
 #include <errno.h>
@@ -23,6 +25,7 @@
 #include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/sysctl.h>
+#include <time.h>
 #include <unistd.h>
 
 /* (the iOS SDK has no sys/disk.h: XNU's bsd/sys/disk.h has it so) */
@@ -181,7 +184,9 @@ mount_all(void)
 			say("%s cannot be read\n", raw);
 			continue;
 		}
-		if (strcmp(fs, "hfs") != 0 && strcmp(fs, "apfs") != 0) {
+		struct vfsconf vfc;
+
+		if (fs[0] == 0 || getvfsbyname(fs, &vfc) != 0) {
 			say("%s: %s -- this kernel does not read it (iOS's own is in user space, UserFS): left alone\n", dev,
 			    fs[0] ? fs : "a file system not known here");
 			continue;
@@ -204,6 +209,47 @@ mount_all(void)
 			args.fspec = dev;
 			r = mount("hfs", at, MNT_IGNORE_OWNERSHIP | MNT_NOSUID | MNT_NODEV | MNT_NOATIME | (writable ? 0 : MNT_RDONLY),
 			    &args);
+		} else if (strcmp(fs, "msdos") == 0) {
+			/* struct msdosfs_args (msdosfs's msdosfsmount.h), as mount_msdos fills it: FAT keeps local time */
+			struct {
+				const char *fspec;
+				uint32_t uid, gid;
+				uint16_t mask, pad;
+				uint32_t flags, magic;
+				int32_t seconds_west;
+				uint8_t label[64];
+			} args;
+			time_t now = time(NULL);
+			struct tm tm;
+
+			memset(&args, 0, sizeof(args));
+			localtime_r(&now, &tm);
+			args.fspec = dev;
+			args.uid = MOBILE, args.gid = MOBILE;
+			args.mask = 0755;
+			args.magic = 0xe4eff301;                  /* MSDOSFS_ARGSMAGIC */
+			args.flags = 0x40;                        /* MSDOSFSMNT_SECONDSWEST */
+			args.seconds_west = (int32_t)-tm.tm_gmtoff;
+			r = mount("msdos", at, MNT_IGNORE_OWNERSHIP | MNT_NOSUID | MNT_NODEV | MNT_NOATIME |
+			    (writable ? 0 : MNT_RDONLY), &args);
+		} else if (strcmp(fs, "ntfs") == 0) {
+			/*
+			 * ntfs_mount_options_header (Apple's ntfs.h: the device, then major/minor 1.0) and, eight-byte aligned
+			 * after it, ntfs_mount_options_1_0 (flags: 0, case-insensitive). Read only, as macOS mounts NTFS: the
+			 * driver itself writes only on a "nobrowse" mount, and only with ntfs_write=1 is it asked to.
+			 */
+			struct {
+				const char *fspec;
+				uint8_t major, minor, pad[6];
+				uint32_t flags;
+			} __attribute__((packed)) args;
+
+			memset(&args, 0, sizeof(args));
+			args.fspec = dev;
+			args.major = 1;
+			writable = writable && boot_word("ntfs_write=1");
+			r = mount("ntfs", at, MNT_IGNORE_OWNERSHIP | MNT_NOSUID | MNT_NODEV | MNT_NOATIME |
+			    (writable ? MNT_DONTBROWSE : MNT_RDONLY), &args);
 		} else {
 			writable = 0;
 			r = mount("apfs", at, MNT_RDONLY | MNT_IGNORE_OWNERSHIP | MNT_NOSUID | MNT_NODEV, (void *)dev);
@@ -246,7 +292,7 @@ main(void)
 	if (!boot_word("usbmsc=1")) {
 		return 0;               /* (no USB disks this run: launchd leaves it ended) */
 	}
-	say("watching kern.hakios.usbdisk for USB disks (HFS+ and APFS mounted in the Files app's \"On My iPhone\")\n");
+	say("watching kern.hakios.usbdisk for USB disks (HFS+, APFS, FAT, NTFS mounted in the Files app's \"On My iPhone\")\n");
 	for (;;) {
 		unsigned now = 0;
 		size_t len = sizeof(now);

@@ -1,0 +1,13 @@
+--- a/bsd/msdosfs/msdosfs_vfsops.c
++++ b/bsd/msdosfs/msdosfs_vfsops.c
+@@ -106,6 +106,10 @@
+ #include "fat.h"
+ #include "msdosfs_kdebug.h"
+ 
++#ifndef DEBUG
++#define DEBUG 0                 /* (HakiOS: as the other files have it; the kext's build gave it) */
++#endif
++
+ /*
+  * By default, don't try to auto unload the KEXT on embedded systems, since
+  * that isn't currently supported.  You can always explicitly set
