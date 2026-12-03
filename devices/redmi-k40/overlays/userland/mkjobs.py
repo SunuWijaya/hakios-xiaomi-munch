@@ -299,9 +299,12 @@ for label in labels:
     if 'all' in oslog or label in oslog:
         job.setdefault('EnvironmentVariables', {})['OS_ACTIVITY_DT_MODE'] = 'YES'
     # (12-03) OSLOG_DEBUG="LABEL...": os_log down to info and debug as well (OS_ACTIVITY_MODE=debug) -- what a daemon
-    # says only at those levels, fileproviderd's "creating default domain for ..." ("On My iPhone")
+    # says only at those levels, fileproviderd's "creating default domain for ..." ("On My iPhone"). Into a file of
+    # its own on the data volume, not the console: the console's log comes back as its first 256 KB and its last 1 MB
+    # only (loader_return.c), and a daemon's start falls in between (run 112256 lost 11:23-11:30 so).
     if label in oslog_debug:
         job.setdefault('EnvironmentVariables', {}).update(OS_ACTIVITY_DT_MODE='YES', OS_ACTIVITY_MODE='debug')
+        job['StandardErrorPath'] = f'/private/var/tmp/oslog-{label}.log'
     with open(f'{dest}/{label}.plist', 'wb') as f:
         plistlib.dump(job, f, fmt=plistlib.FMT_BINARY)
     # 0644 whatever the umask: launchd refuses a job plist that is group- or world-writable ("bad ownership/
@@ -334,6 +337,7 @@ if rest:
             job.setdefault('EnvironmentVariables', {})['OS_ACTIVITY_DT_MODE'] = 'YES'
         if label in oslog_debug:
             job.setdefault('EnvironmentVariables', {}).update(OS_ACTIVITY_DT_MODE='YES', OS_ACTIVITY_MODE='debug')
+            job['StandardErrorPath'] = f'/private/var/tmp/oslog-{label}.log'
         with open(f'{dest}/{name}', 'wb') as f:
             plistlib.dump(job, f, fmt=plistlib.FMT_BINARY)
         os.chmod(f'{dest}/{name}', 0o644)     # (as above: launchd refuses a writable job plist)

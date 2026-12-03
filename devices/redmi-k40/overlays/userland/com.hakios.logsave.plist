@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.hakios.logsave</string>
+	<!-- (12-03) the whole console -- the kernel's lines and the jobs' stderr -- into a file of this boot's on the kept
+	     data volume, /private/var/log/hakios/console-*.log (src/logsave.c; the kernel's kern.hakios.conslog): the
+	     log the loader takes back keeps a run's first 256 KB and last 1 MB only. logsave=0: off. -->
+	<key>ProgramArguments</key>
+	<array>
+		<string>/redwood/bin/logsave</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<dict>
+		<key>SuccessfulExit</key>
+		<false/>
+	</dict>
+	<key>StandardOutPath</key>
+	<string>/dev/console</string>
+	<key>StandardErrorPath</key>
+	<string>/dev/console</string>
+</dict>
+</plist>

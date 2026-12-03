@@ -167,7 +167,8 @@ INJECT=${INJECT-"/redwood/lib/libhakios.dylib backboardd containermanagerd conta
 /redwood/lib/libhakios.pb.dylib PosterBoard
 /redwood/lib/libhakios.search.dylib searchd
 /redwood/lib/libhakios.lsd.dylib lsd
-/redwood/lib/libhakios.mad.dylib apsd"}
+/redwood/lib/libhakios.mad.dylib apsd
+/redwood/lib/libhakios.fpd.dylib fileproviderd"}
 [ "${BLUETOOTH-0}" != 1 ] || INJECT="$INJECT
 /redwood/lib/libhakios.bluetooth.dylib bluetoothd
 /redwood/lib/libhakios.bthid.dylib BTLEServer bluetoothd"
@@ -262,6 +263,8 @@ if [ -d $IOS/rootfs/usr/lib ]; then
 		$DYN -framework CoreFoundation -lMobileGestalt -o obj/usbmux src/usbmux.c
 		# (12-02) a USB disk's partitions in the Files app, with usbmsc=1 (bsd/dev/hakios.usbmsc.c)
 		$DYN -o obj/usbmount src/usbmount.c
+		# (12-03) the whole console kept in files on the data volume (the kernel's kern.hakios.conslog; logsave=0 off)
+		$DYN -o obj/logsave src/logsave.c
 		# (12-02) the package manager's prefix unpacked from this image's jb.tar.xz (src/init.c runs it, JB_ROOT=1)
 		$DYN -lcompression -o obj/jbunpack src/jbunpack.c
 		$DYN -framework CoreFoundation -framework CoreGraphics -framework ImageIO -o obj/snap_test src/snap_test.c
@@ -349,6 +352,10 @@ if [ -d $IOS/rootfs/usr/lib ]; then
 		# kept apsd -- and fileproviderd's providers, "On My iPhone" -- from ever starting (src/inject_mad.m; mad_fast=0)
 		$DYN -dynamiclib -framework Foundation -install_name /redwood/lib/libhakios.mad.dylib \
 			-o obj/libhakios.mad.dylib src/inject_mad.m
+		# ... and inside fileproviderd (12-03): the kept HFS+ data volume may hold the file provider library (Apple's
+		# test takes APFS only) -- without it no provider has a domain: no "On My iPhone" (src/inject_fpd.m; fpd_hfs=0)
+		$DYN -dynamiclib -framework Foundation -install_name /redwood/lib/libhakios.fpd.dylib \
+			-o obj/libhakios.fpd.dylib src/inject_fpd.m
 		# ... and inside SpringBoard again: what the lock screen's Now Playing platter holds, which this port draws
 		# empty (src/inject_np.m; boot-arg np_probe, off by default)
 		$DYN -dynamiclib -fobjc-arc -framework Foundation -framework UIKit -framework QuartzCore \
@@ -438,6 +445,7 @@ if [ -d $IOS/rootfs/usr/lib ]; then
 	[ -f obj/usbsh ] && cp obj/usbsh root/bin/
 	[ -f obj/usbmux ] && cp obj/usbmux root/bin/
 	[ -f obj/usbmount ] && cp obj/usbmount root/bin/
+	[ -f obj/logsave ] && cp obj/logsave root/bin/
 	[ -f obj/jbunpack ] && cp obj/jbunpack root/bin/
 	[ -f obj/snap_test ] && cp obj/snap_test root/bin/
 	[ -f obj/font_test ] && cp obj/font_test root/bin/
@@ -489,6 +497,7 @@ if [ -d $IOS/rootfs/usr/lib ]; then
 	[ -f obj/libhakios.search.dylib ] && cp obj/libhakios.search.dylib root/lib/
 	[ -f obj/libhakios.lsd.dylib ] && cp obj/libhakios.lsd.dylib root/lib/
 	[ -f obj/libhakios.mad.dylib ] && cp obj/libhakios.mad.dylib root/lib/
+	[ -f obj/libhakios.fpd.dylib ] && cp obj/libhakios.fpd.dylib root/lib/
 	[ -f obj/libhakios.np.dylib ] && cp obj/libhakios.np.dylib root/lib/
 	[ -f obj/libhakios.tweaks.dylib ] && cp obj/libhakios.tweaks.dylib root/lib/
 	if [ -f obj/HakiosAudio ]; then
@@ -599,6 +608,7 @@ if [ -d $IOS/rootfs/usr/lib ]; then
 	[ -f com.hakios.usbsh.plist ] && cp com.hakios.usbsh.plist root/LaunchDaemons/
 	[ -f com.hakios.usbmux.plist ] && cp com.hakios.usbmux.plist root/LaunchDaemons/
 	[ -f root/bin/usbmount ] && cp com.hakios.usbmount.plist root/LaunchDaemons/
+	[ -f root/bin/logsave ] && cp com.hakios.logsave.plist root/LaunchDaemons/
 	# (2026-12-02) JB_ROOT=1: the package manager's prefix (tools/mk-jb.sh's jb/) in this small image as /redwood/jb --
 	# the system image on the DSU cannot be made again without the DSU's data volume going with it -- which init puts on
 	# the kept data volume once, whole (src/init.c); mobile's login shell bash; the packages of jb/extra (NewTerm) for
