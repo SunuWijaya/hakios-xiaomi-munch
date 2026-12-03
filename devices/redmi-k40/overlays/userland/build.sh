@@ -279,6 +279,10 @@ if [ -d $IOS/rootfs/usr/lib ]; then
 		$DYN -fobjc-arc -framework Foundation -o obj/livefs_probe src/livefs_probe.m &&
 			{ ${LDID:-ldid} -Ssrc/livefs_probe.entitlements obj/livefs_probe 2>/dev/null ||
 			  echo "build.sh: no ldid: livefs_probe is unsigned, and userfsd will not answer it"; }
+		# ... and the stand-in for livefileproviderd (LIVEFS=1 images use it: src/livefs_mounter.m)
+		$DYN -fobjc-arc -framework Foundation -o obj/livefs_mounter src/livefs_mounter.m &&
+			{ ${LDID:-ldid} -Ssrc/livefs_mounter.entitlements obj/livefs_mounter 2>/dev/null ||
+			  echo "build.sh: no ldid: livefs_mounter is unsigned"; }
 		# (with an entitlement for "battery_test open URL", if ldid is there: src/battery_test.c)
 		$DYN -framework CoreFoundation -framework IOKit -lsqlite3 -o obj/battery_test src/battery_test.c &&
 			{ ${LDID:-ldid} -Ssrc/battery_test.entitlements obj/battery_test 2>/dev/null ||
@@ -458,6 +462,7 @@ if [ -d $IOS/rootfs/usr/lib ]; then
 	[ -f obj/net_test ] && cp obj/net_test root/bin/
 	[ -f obj/store_test ] && cp obj/store_test root/bin/
 	[ -f obj/livefs_probe ] && cp obj/livefs_probe root/bin/
+	[ -f obj/livefs_mounter ] && cp obj/livefs_mounter root/bin/
 	[ -f obj/battery_test ] && cp obj/battery_test root/bin/
 	[ -f obj/keychain_test ] && cp obj/keychain_test root/bin/
 	[ -f obj/wifipw_test ] && cp obj/wifipw_test root/bin/
@@ -685,6 +690,13 @@ PLIST
 	VOLUME=""
 	[ -n "$FLASHBOOT" ] && [ -f $IOS/rootfs.slt ] && VOLUME="--root-volume $IOS/rootfs.slt"
 	[ -n "$IOS_JOBS" ] && OSLOG=${OSLOG-com.apple.backboardd} python3 mkjobs.py ${REST:+--rest} $VOLUME $IOS/rootfs root/LaunchDaemons $IOS_JOBS
+	# (12-04) LIVEFS=1 (test images): the Files app's external-drive Locations -- our stand-in for livefileproviderd
+	# (src/livefs_mounter.m) under the stock job's label and Mach service, in place of the stock one, which needs
+	# lifs.kext and exits at once (userfsd waits for it at its start)
+	if [ "${LIVEFS:-}" = 1 ] && [ -f root/bin/livefs_mounter ]; then
+		cp com.apple.filesystems.livefileproviderd.livefs.plist root/LaunchDaemons/com.apple.filesystems.livefileproviderd.plist
+		echo "  LIVEFS=1: com.apple.filesystems.livefileproviderd is /redwood/bin/livefs_mounter"
+	fi
 fi
 # firmware of the phone's own hardware, where somebody has pulled it from the phone's Android into ../fw-gpu
 # (it is the vendor's and never in the repository): the kernel's GPU bring-up, bsd/dev/hakios.adreno.c, finds it in fw/

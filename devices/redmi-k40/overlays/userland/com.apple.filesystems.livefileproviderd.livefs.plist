@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- (12-04, build.sh LIVEFS=1 only) the stand-in for iOS's livefileproviderd (src/livefs_mounter.m), written over
+	     the stock job's file: the stock one needs lifs.kext and exits(1) at once, and userfsd waits for it at its start
+	     (run 004504). A label of ours: launchd panics when a job with an Apple label execs a binary that is not a
+	     platform binary (run 011742: "unexpected exec of non-platform binary"); only the Mach service keeps the
+	     stock name, which is what the clients look up. -->
+	<key>Label</key>
+	<string>com.hakios.livefs</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/redwood/bin/livefs_mounter</string>
+	</array>
+	<key>MachServices</key>
+	<dict>
+		<key>com.apple.filesystems.livefileproviderd</key>
+		<true/>
+	</dict>
+	<key>UserName</key>
+	<string>mobile</string>
+	<key>POSIXSpawnType</key>
+	<string>Interactive</string>
+	<key>StandardErrorPath</key>
+	<string>/dev/console</string>
+</dict>
+</plist>

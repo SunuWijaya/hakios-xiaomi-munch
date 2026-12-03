@@ -90,19 +90,21 @@ main(int argc, char **argv)
 		list("before");
 		for (int i = 1; i + 1 < argc; i += 2) {
 			NSString *disk = @(argv[i]), *type = @(argv[i + 1]);
-			dispatch_semaphore_t replied = dispatch_semaphore_create(0);
+			__block id result = nil;
+			__block NSError *e = nil;
 
-			/* the asynchronous form first: its reply block says what userfsd thought, if anything */
-			((void (*)(id, SEL, id, id, id))objc_msgSend)(client, @selector(loadVolume:ofType:withReply:), disk, type,
-			    ^(void *a, void *b) {
-				/* (the reply block's types are not in any header we have: its two first arguments as raw values only --
-				 * an object's description could be asked of what is not one; "volumes after" says what got loaded) */
-				printf("loadVolume:%s ofType:%s replied: %p %p\n", argv[i], argv[i + 1], a, b);
-				dispatch_semaphore_signal(replied);
-			});
-			if (dispatch_semaphore_wait(replied, dispatch_time(DISPATCH_TIME_NOW, TIMEOUT * NSEC_PER_SEC)) != 0) {
-				printf("loadVolume:%s ofType:%s: no reply from userfsd in %d s\n", argv[i], argv[i + 1], TIMEOUT);
+			/*
+			 * The synchronous form: it makes the reply block userfsd's protocol wants. (An asynchronous call with a
+			 * block of our own types was refused by userfsd's NSXPC, run 012545: "incompatible reply block signature
+			 * for addDisk:fileSystemType:reply:".)
+			 */
+			if (!within("loadVolumes:", ^{
+				result = ((id (*)(id, SEL, id, id, NSError **))objc_msgSend)(client, @selector(loadVolumes:ofType:withError:),
+				    disk, type, &e);
+			})) {
+				continue;
 			}
+			printf("loadVolumes:%s ofType:%s -> %s (error %s)\n", argv[i], argv[i + 1], str(result), str(e));
 		}
 		list("after");
 	}
