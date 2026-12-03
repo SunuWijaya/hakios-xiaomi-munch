@@ -11,13 +11,19 @@
  * answered, and the probe held the phone's command channel (usbsh) until the run ended. On a timeout this says so and
  * ends.
  *
- * usage: livefs_probe [DISK TYPE]...     e.g. livefs_probe usbdisk0s2 msdos usbdisk0s3 ntfs
+ * usage: livefs_probe [--mount] [DISK TYPE]...     e.g. livefs_probe usbdisk0s2 msdos usbdisk0s3 ntfs
+ *
+ * (12-04) --mount: then each volume userfsd has is mounted as diskarbitrationd does it on an iPhone -- LiveFS.framework's
+ * LiveFSMountClient mountVolume:displayName:provider:domainError:on:how: to com.apple.filesystems.livefileproviderd
+ * (our stand-in, src/livefs_mounter.m: the Files domain + the data link), provider the Files app's external-drive
+ * extension, at LiveFiles/com.apple.filesystems.userfsd/<name>. For when diskarbitrationd does not do it itself.
  */
 #import <Foundation/Foundation.h>
 #import <objc/message.h>
 #include <dlfcn.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #define TIMEOUT 20
 
@@ -66,6 +72,12 @@ main(int argc, char **argv)
 			exit(2);
 		}
 		printf("client: %s\n", str(client));
+		bool mount = argc > 1 && strcmp(argv[1], "--mount") == 0;
+
+		if (mount) {
+			argv++, argc--;
+		}
+		NSMutableArray<NSString *> *names = [NSMutableArray array];
 		void (^list)(const char *) = ^(const char *when) {
 			__block NSArray *volumes = nil;
 			__block id answer = nil;
@@ -85,6 +97,11 @@ main(int argc, char **argv)
 				});
 				printf("  volume %s: name %s (error %s), connection %s (error %s)\n", str(v), str(name), str(e1), str(conn),
 				    str(e2));
+				id n = [name isKindOfClass:[NSString class]] ? name : [v isKindOfClass:[NSString class]] ? v : nil;
+
+				if (n != nil && ![names containsObject:n]) {
+					[names addObject:n];
+				}
 			}
 		};
 		list("before");
@@ -106,7 +123,36 @@ main(int argc, char **argv)
 			}
 			printf("loadVolumes:%s ofType:%s -> %s (error %s)\n", argv[i], argv[i + 1], str(result), str(e));
 		}
+		[names removeAllObjects];
 		list("after");
+		if (!mount) {
+			return 0;
+		}
+		if (dlopen("/System/Library/PrivateFrameworks/LiveFS.framework/LiveFS", RTLD_NOW) == NULL) {
+			printf("livefs_probe: no LiveFS.framework: %s\n", dlerror());
+			return 1;
+		}
+		Class mount_class = NSClassFromString(@"LiveFSMountClient");
+		NSString *provider = @"com.apple.filesystems.UserFS.FileProvider";
+		__block id mounter = nil;
+
+		if (mount_class == Nil ||
+		    !within("LiveFSMountClient newClientForProvider:", ^{
+			mounter = ((id (*)(id, SEL, id))objc_msgSend)(mount_class, @selector(newClientForProvider:), provider);
+		})) {
+			printf("livefs_probe: no LiveFSMountClient\n");
+			return 1;
+		}
+		for (NSString *n in names) {
+			NSString *on = [@"/private/var/mobile/Library/LiveFiles/com.apple.filesystems.userfsd" stringByAppendingPathComponent:n];
+			__block id result = nil;
+
+			(void)within("mountVolume:", ^{
+				result = ((id (*)(id, SEL, id, id, id, id, id, int))objc_msgSend)(mounter,
+				    @selector(mountVolume:displayName:provider:domainError:on:how:), n, n, provider, nil, on, 0);
+			});
+			printf("mountVolume:%s on:%s -> %s\n", n.UTF8String, on.UTF8String, str(result));
+		}
 	}
 	return 0;
 }

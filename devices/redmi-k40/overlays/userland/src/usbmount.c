@@ -167,10 +167,29 @@ fs_of(const char *raw, int *writable)
 	return "";
 }
 
+/*
+ * (12-04) usb_live=1 (test images with LIVEFS=1): the partitions mounted out of "On My iPhone" -- its sync engine
+ * (FPFS) never browses them there, and the disk dropped off USB while it did -- under LiveFiles/hakios, where our
+ * stand-in livefileproviderd (src/livefs_mounter.m) links each to the Files Location iOS's own external-drive chain
+ * makes for it (found by its volume name)
+ */
+#define LIVE_PARENT     "/private/var/mobile/Library/LiveFiles"
+#define LIVE_ROOT       LIVE_PARENT "/hakios"
+
+static const char *
+live_root(void)
+{
+	mkdir(LIVE_PARENT, 0755);
+	chown(LIVE_PARENT, MOBILE, MOBILE);
+	mkdir(LIVE_ROOT, 0755);
+	chown(LIVE_ROOT, MOBILE, MOBILE);
+	return LIVE_ROOT;
+}
+
 static void
 mount_all(void)
 {
-	const char *root = storage_root();
+	const char *root = boot_word("usb_live=1") ? live_root() : storage_root();
 	int found = 0;
 
 	for (int p = 0; p < MAX_PARTS; p++) {
