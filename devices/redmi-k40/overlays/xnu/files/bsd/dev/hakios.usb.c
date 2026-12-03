@@ -64,7 +64,77 @@ extern kern_return_t thread_terminate(thread_t);
 extern lck_mtx_t hakios_smmu_lock;
 extern char loader_log_tee[];
 extern volatile uint64_t loader_log_tee_total;
-#define LOADER_LOG_TEE          (64 * 1024)     /* (osfmk/arm64/loader_return.c) */
+#define LOADER_LOG_TEE          (4 * 1024 * 1024) /* (osfmk/arm64/loader_return.c: the same size) */
+
+/*
+ * (12-03) kern.hakios.conslog: the console's characters -- everything the loader's log gets -- for userland logsave,
+ * which keeps them whole in files on the data volume (the log handed back to the loader keeps a run's first 256 KB
+ * and its last 1 MB only: the middle of a long run was lost). Write the position wanted (uint64_t, characters since
+ * the kernel started); read back { first, total } -- the position the characters start at, later than asked when
+ * those were overwritten already (the reader notes the gap), and how many there are so far -- and then the
+ * characters from first on, as many as fit (at most CONSLOG_MAX a call). Root only (a write: the position).
+ */
+#include <sys/sysctl.h>
+#include <kern/kalloc.h>
+SYSCTL_DECL(_kern_hakios);
+
+struct hakios_conslog_head {
+	uint64_t first, total;
+};
+#define CONSLOG_MAX             (256 * 1024)
+#define CONSLOG_SLACK           4096            /* (what the writers may add while a copy is made) */
+
+static int
+sysctl_hakios_conslog SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+	struct hakios_conslog_head h;
+	uint64_t want = 0, n = 0;
+	char *buf;
+	int error;
+
+	if (req->newptr == USER_ADDR_NULL || req->newlen != sizeof(want) || req->oldptr == USER_ADDR_NULL ||
+	    req->oldlen < sizeof(h)) {
+		return EINVAL;
+	}
+	if ((error = SYSCTL_IN(req, &want, sizeof(want))) != 0) {
+		return error;
+	}
+	buf = kalloc_data(CONSLOG_MAX, Z_WAITOK);
+	if (buf == NULL) {
+		return ENOMEM;
+	}
+	/* copy, then look again whether the writers went past the start meanwhile: if so, from a later start */
+	for (int tries = 0; tries < 4; tries++) {
+		h.total = __atomic_load_n(&loader_log_tee_total, __ATOMIC_ACQUIRE);
+		h.first = MIN(want, h.total);
+		if (h.total - h.first > LOADER_LOG_TEE - CONSLOG_SLACK) {
+			h.first = h.total - (LOADER_LOG_TEE - CONSLOG_SLACK);
+		}
+		n = MIN(MIN(h.total - h.first, (uint64_t)CONSLOG_MAX), (uint64_t)(req->oldlen - sizeof(h)));
+		for (uint64_t done = 0; done < n;) {
+			uint32_t at = (uint32_t)((h.first + done) % LOADER_LOG_TEE);
+			uint32_t piece = (uint32_t)MIN(n - done, (uint64_t)(LOADER_LOG_TEE - at));
+
+			memcpy(buf + done, &loader_log_tee[at], piece);
+			done += piece;
+		}
+		__atomic_thread_fence(__ATOMIC_ACQUIRE);
+		if (__atomic_load_n(&loader_log_tee_total, __ATOMIC_ACQUIRE) - h.first <= LOADER_LOG_TEE) {
+			break;                                  /* nothing copied was overwritten */
+		}
+		want = 0;                                       /* (overwritten: the oldest still there, next try) */
+		n = 0;
+	}
+	error = SYSCTL_OUT(req, &h, sizeof(h));
+	if (error == 0 && n != 0) {
+		error = SYSCTL_OUT(req, buf, (size_t)n);
+	}
+	kfree_data(buf, CONSLOG_MAX);
+	return error;
+}
+SYSCTL_PROC(_kern_hakios, OID_AUTO, conslog, CTLTYPE_OPAQUE | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0,
+    sysctl_hakios_conslog, "S,hakios_conslog_head", "the console's characters from a position (userland logsave)");
 
 #define GCC_BASE                0x00100000ull
 #define GCC_USB30_PRIM_BCR      0xf000

@@ -85,8 +85,11 @@ static uint64_t loader_l2[512] __attribute__((aligned(4096)));
 /*
  * A copy of every character for the USB serial console (bsd/dev/hakios.usb.c, usb=2), which takes them
  * from here at its own pace: loader_log_tee_total characters so far, the last LOADER_LOG_TEE of them kept.
+ * (12-03) Also what kern.hakios.conslog gives userland logsave, which keeps the whole console in files on the
+ * data volume: 4 MB, so that it -- started by launchd, the boot's first ~1.3 MB written by then (run 115804: 1 MB
+ * lost 308 KB) -- still finds the boot from its first character. (Was 64 KB; the same size in hakios.usb.c.)
  */
-#define LOADER_LOG_TEE (64 * 1024)
+#define LOADER_LOG_TEE (4 * 1024 * 1024)
 char loader_log_tee[LOADER_LOG_TEE];
 volatile uint64_t loader_log_tee_total;
 
