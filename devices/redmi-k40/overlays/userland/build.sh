@@ -619,6 +619,25 @@ if [ -d $IOS/rootfs/usr/lib ]; then
 		rm -rf "$JB_STAGE"
 		mkdir -p root/jb-debs
 		cp "$JB_TREE"/extra/*.deb root/jb-debs/ 2>/dev/null || true
+		# (12-03) the launchd jobs those packages bring (/var/jb/Library/LaunchDaemons) become jobs of this image: the
+		# iOS launchd here reads only this directory at boot, and the packages' own "launchctl load" at install lasts
+		# until the next boot at most. Filza's root helper so (com.tigisoftware.filza.helper, started on demand by its
+		# Mach service) -- what the file manager does as root it asks that helper. Only the packages of jb/extra,
+		# chosen one by one, not the prefix's (openssh-server's sshd stays off as it was). A job whose program is not
+		# installed yet is not started: on demand only, and nothing looks its service up before the package is there.
+		for deb in root/jb-debs/*.deb; do
+			[ -f "$deb" ] || continue
+			JOBS_TMP=$(mktemp -d)
+			# (a package without jobs -- NewTerm -- is tar's "not found in archive", status 2: not an error here; the
+			# members are "./var/jb/..." or "var/jb/..." depending on who packed it -- Filza: without "./")
+			dpkg-deb --fsys-tarfile "$deb" | tar -C "$JOBS_TMP" -xf - --wildcards '*var/jb/Library/LaunchDaemons/*.plist' \
+				2>/dev/null || true
+			for job in "$JOBS_TMP"/var/jb/Library/LaunchDaemons/*.plist; do
+				[ -f "$job" ] || continue
+				cp "$job" root/LaunchDaemons/ && echo "  JB_ROOT=1: the job ${job##*/} of ${deb##*/}"
+			done
+			rm -rf "$JOBS_TMP"
+		done
 		cp rc.jb jb-debs.sh jb-locale.sh jb-shell.sh jb-termux.sh root/etc/
 		chmod 755 root/etc/jb-debs.sh
 		cp com.hakios.jb.plist root/LaunchDaemons/

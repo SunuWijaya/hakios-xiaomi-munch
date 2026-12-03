@@ -250,6 +250,7 @@ if '--root-volume' in args:
 args = [a for a in args if a != '--rest']
 src_root, dest, labels = args[0], args[1], args[2:]
 oslog = os.environ.get('OSLOG', '').split()
+oslog_debug = os.environ.get('OSLOG_DEBUG', '').split()
 src = f'{src_root}/System/Library/LaunchDaemons'
 # A program in a cryptex -- on a device a volume of its own, grafted at /System/Cryptexes/NAME (eight of
 # Safari's daemons are in the App cryptex) -- is looked for where fetch.sh unpacked that cryptex, beside
@@ -297,6 +298,10 @@ for label in labels:
         job['ProgramArguments'] = ['/redwood/bin/umi_bluetool']
     if 'all' in oslog or label in oslog:
         job.setdefault('EnvironmentVariables', {})['OS_ACTIVITY_DT_MODE'] = 'YES'
+    # (12-03) OSLOG_DEBUG="LABEL...": os_log down to info and debug as well (OS_ACTIVITY_MODE=debug) -- what a daemon
+    # says only at those levels, fileproviderd's "creating default domain for ..." ("On My iPhone")
+    if label in oslog_debug:
+        job.setdefault('EnvironmentVariables', {}).update(OS_ACTIVITY_DT_MODE='YES', OS_ACTIVITY_MODE='debug')
     with open(f'{dest}/{label}.plist', 'wb') as f:
         plistlib.dump(job, f, fmt=plistlib.FMT_BINARY)
     # 0644 whatever the umask: launchd refuses a job plist that is group- or world-writable ("bad ownership/
@@ -327,6 +332,8 @@ if rest:
         job['StandardErrorPath'] = '/dev/console'
         if label in oslog:
             job.setdefault('EnvironmentVariables', {})['OS_ACTIVITY_DT_MODE'] = 'YES'
+        if label in oslog_debug:
+            job.setdefault('EnvironmentVariables', {}).update(OS_ACTIVITY_DT_MODE='YES', OS_ACTIVITY_MODE='debug')
         with open(f'{dest}/{name}', 'wb') as f:
             plistlib.dump(job, f, fmt=plistlib.FMT_BINARY)
         os.chmod(f'{dest}/{name}', 0o644)     # (as above: launchd refuses a writable job plist)
