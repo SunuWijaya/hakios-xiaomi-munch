@@ -274,6 +274,11 @@ if [ -d $IOS/rootfs/usr/lib ]; then
 		$DYN -fobjc-arc -framework Foundation -framework Accounts -o obj/store_test src/store_test.m &&
 			{ ${LDID:-ldid} -Ssrc/store_test.entitlements obj/store_test 2>/dev/null ||
 			  echo "build.sh: no ldid: store_test is unsigned, and accountsd will not show it the accounts"; }
+		# (12-04) does iOS's own LiveFS server (userfsd) take this port's USB disk -- asked as diskarbitrationd would,
+		# with the entitlement userfsd checks its clients for (src/livefs_probe.m)
+		$DYN -fobjc-arc -framework Foundation -o obj/livefs_probe src/livefs_probe.m &&
+			{ ${LDID:-ldid} -Ssrc/livefs_probe.entitlements obj/livefs_probe 2>/dev/null ||
+			  echo "build.sh: no ldid: livefs_probe is unsigned, and userfsd will not answer it"; }
 		# (with an entitlement for "battery_test open URL", if ldid is there: src/battery_test.c)
 		$DYN -framework CoreFoundation -framework IOKit -lsqlite3 -o obj/battery_test src/battery_test.c &&
 			{ ${LDID:-ldid} -Ssrc/battery_test.entitlements obj/battery_test 2>/dev/null ||
@@ -452,6 +457,7 @@ if [ -d $IOS/rootfs/usr/lib ]; then
 	[ -f obj/metal_test ] && cp obj/metal_test root/bin/
 	[ -f obj/net_test ] && cp obj/net_test root/bin/
 	[ -f obj/store_test ] && cp obj/store_test root/bin/
+	[ -f obj/livefs_probe ] && cp obj/livefs_probe root/bin/
 	[ -f obj/battery_test ] && cp obj/battery_test root/bin/
 	[ -f obj/keychain_test ] && cp obj/keychain_test root/bin/
 	[ -f obj/wifipw_test ] && cp obj/wifipw_test root/bin/

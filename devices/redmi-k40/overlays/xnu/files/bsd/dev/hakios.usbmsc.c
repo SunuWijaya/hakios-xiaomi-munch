@@ -587,8 +587,19 @@ disk_attach(usbdev_t *dev)
 		} else {
 			snprintf(name, sizeof(name), "usbdisk0s%u", p);
 		}
-		disk.bnode[p] = devfs_make_node(makedev(msc_bmajor, p), DEVFS_BLOCK, UID_ROOT, GID_OPERATOR, 0640, "%s", name);
-		disk.cnode[p] = devfs_make_node(makedev(msc_cmajor, p), DEVFS_CHAR, UID_ROOT, GID_OPERATOR, 0640, "r%s", name);
+		/*
+		 * (12-04) usb_live=1: the nodes are mobile's (uid 501), for iOS's own LiveFS server -- userfsd, which runs as
+		 * mobile and reads a disk's raw device with its user-space file systems (the Files app's external-drive
+		 * Locations); root keeps its access. Without it root's alone, as before.
+		 */
+		uid_t owner = UID_ROOT;
+		int live = 0;
+
+		if (PE_parse_boot_argn("usb_live", &live, sizeof(live)) && live == 1) {
+			owner = 501;
+		}
+		disk.bnode[p] = devfs_make_node(makedev(msc_bmajor, p), DEVFS_BLOCK, owner, GID_OPERATOR, 0640, "%s", name);
+		disk.cnode[p] = devfs_make_node(makedev(msc_cmajor, p), DEVFS_CHAR, owner, GID_OPERATOR, 0640, "r%s", name);
 	}
 	disk.generation++;
 	lp_say("usbmsc: /dev/usbdisk0%s and /dev/rusbdisk0%s\n", disk.parts > 1 ? " (+ sN)" : "", disk.parts > 1 ? " (+ sN)" : "");
