@@ -164,8 +164,9 @@ Known limits:
 - While a keyboard or a mouse is on the port the PC cannot be: one port. The loader's own features (screenshots)
   stay off for a run that lends it the controller.
 - USB storage (thumb drives, disks) is read with `usbmsc=1` (below) and mounted into the Files app's "On My
-  iPhone". That location opens and lists its folders since 2026-12-03 (`fpd_hfs`, `hfs_fpfs` below); a disk
-  inside it has not been looked at in Files yet -- from a terminal it reads.
+  iPhone". That location opens and lists its folders since 2026-12-03 (`fpd_hfs`, `hfs_fpfs` below), but not
+  a disk's items: Files' sync engine needs file IDs the FAT and NTFS drivers do not give. A file manager
+  (Filza) or a terminal reads them.
 
 | boot-arg | values | what it does | measured |
 |---|---|---|---|
