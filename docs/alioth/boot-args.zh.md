@@ -154,7 +154,7 @@ BTLEServer；`BTLE=0` 不放进去，见 `devices/redmi-k40/overlays/userland/bu
 
 已知的限制：
 - 口子只有一个：插着键盘或鼠标时就没法同时连电脑。一轮里只要把控制器借出去，加载器自己的功能（截屏）就用不了。
-- U 盘、移动硬盘这类 USB 存储加 `usbmsc=1` 可以读（见下表）；不过它们挂在「文件」的「我的 iPhone」里，而这个位置在本移植上还打不开，所以目前只能从终端里访问。
+- U 盘、移动硬盘这类 USB 存储加 `usbmsc=1` 可以读（见下表），挂在「文件」的「我的 iPhone」里。从 2026-12-03 起「我的 iPhone」能打开、能列出文件夹（见下表的 `fpd_hfs`、`hfs_fpfs`）；还没在「文件」里看过插着的硬盘，从终端里能读。
 
 | 参数 | 取值 | 作用 | 实测 |
 |---|---|---|---|
@@ -207,6 +207,10 @@ BTLEServer；`BTLE=0` 不放进去，见 `devices/redmi-k40/overlays/userland/bu
 | `at_home=1` | 1（2026-11-26 起默认 1；0：和以前一样） | 辅助触控的「主屏幕」当主屏幕键用：assistivetouchd 里的 `libhakios.at.dylib` 通过 `/dev/hakios-touch` 发按键。iOS 自己用的虚拟 HID 设备这个内核做不出来 | 设置 → 辅助触控 → 主屏幕能回到主屏幕了（以前没反应） |
 | `pb_store=1` | 1（2026-11-26 起默认 1；0：和以前一样） | 让 PosterBoard 的壁纸存储用自己的目录：内存启动时 PosterBoard 没有容器，它的存储位置是共享的 `Application Support`，重置存储时会把别的服务放在那里的东西一起删掉，其中就有 ScreenTimeAgent 用的远程管理数据库（PosterBoard 里的 `libhakios.pb.dylib`，来自上游的 `umi_posterboard.m`） | 同一个 root 上 ScreenTimeAgent 的 "Can't create coordinator" 从 14 次变成 0 次；它的数据库和 PosterBoard 自己的目录都还在；屏幕使用时间能打开；壁纸照旧 |
 | `lsd_hrn=0` | 0（12-03 起默认开，owner 定的） | 剪贴板和「供应商标识符」不再永远卡死。应用一拿到键盘就去问 pasted，pasted 向 lsd 要供应商标识符，lsd 先要向 MobileActivation 读激活记录（`+[LSHRNSupport deviceConfiguredForHRN]`）——而 mobileactivationd 在本移植上每十秒崩一次，从不回答，于是 lsd 发标识符的队列、pasted 和后面所有的应用都一直等下去（输入框里键盘打不了字、剪贴板坏掉、启动时读 `identifierForVendor` 的应用和游戏卡住）。lsd 里的 `libhakios.lsd.dylib` 像普通设备一样回答这个 HRN 检查（否），不去读激活记录；激活本身完全不碰 | 12-03（run 010908）：用调试器一路查到 IPA Installer -> pasted -> lsd -> mobileactivationd；加上之后（run 013512）网址输入框能打字，Terraria 能打开，剪贴板能粘贴 |
+| `mad_fast=0` | 0（12-03 起默认开，owner 定的） | apsd（推送服务）启动时不再永远等下去：它向 mobileactivationd 要 MobileActivation 的设备身份和激活记录，而 mobileactivationd 在本移植上从不回答，所有要和 apsd 说话的程序也跟着等——fileproviderd 的提供者（「我的 iPhone」）就在其中。apsd 里的 `libhakios.mad.dylib` 立刻回答两者都「没有」，就像一台没有它们的设备；激活本身完全不碰 | 12-03（run 033902）：用调试器查到 fileproviderd -> APSConnection -> apsd 主线程卡在 copyLegacyDeviceIdentity；加上之后（run 042629）apsd 能回答，fileproviderd 空闲 |
+| `fpd_hfs=0` | 0（12-03 起默认开，owner 定的） | 「文件」里有「我的 iPhone」。fileproviderd 把各提供者的域记在主卷上的一个库里，而它只接受 APFS 卷（`-[FPDVolume isEligibleForFPFS:]`）；本移植保留的数据卷是 HFS+，于是没有一个提供者有域。fileproviderd 里的 `libhakios.fpd.dylib` 让它也接受挂在 `/private/var` 的本地、可写 HFS+ 卷；其他卷照苹果原来的判断 | 12-03（run 124024）：「位置」里出现「我的 iPhone」（和 iCloud 云盘），能打开（之前只有「最近删除」） |
+| `hfs_fpfs=0` | 0（12-03 起默认开，owner 定的） | 「我的 iPhone」能列出内容、能写：它的同步引擎（FPFS）会向卷要 APFS 私有的同步根 fsctl（`'J'` 72、74），HFS+ 一律回 ENOTTY，每一项都失败。现在内核的 HFS+ 自己记同步根标记（目录上的一个扩展属性），并能找到一个文件最近的同步根；其他 APFS 才有的请求回 ENOTSUP（「这个卷不支持」） | 12-03（run 131057）：文件夹列了出来，在「文件」里新建文件夹写到了存储上（之前：「文件夹为空」，「can't obtain VFSItem ... [25]」） |
+| `logsave=0` | 0（12-03 起默认开，owner 定的） | 完整的控制台日志——内核的和系统程序的——存在手机上的 `/private/var/log/hakios/console-年月日-时分秒.log`，每次启动一个文件（最多 256 MB；全部合计 1 GB，超过就删最旧的），因为加载器带回来的日志只保留一轮的前 256 KB 和最后 1 MB。需要 HFS+ 数据卷（`var_hfs=`）和带 `kern.hakios.conslog` 的内核；电脑用 `work/tools/phonelogs.py`（开发目录）取回，之前几次启动的文件下次启动时都能取。内核只写进消息缓冲区的行（`systrace=`）还不在里面 | 12-03（run 124102）：一轮 16 分钟完整保留，从内核第一行开始，没有缺口 |
 | `search_model=1` | 1（默认关） | 聚焦搜索的后台进程 searchd 不再在每次开机后第一次搜索时崩溃：它的内置排序模型（`spotlight_l2.mlmodelc`）不在 16.5 的系统镜像里（设置过的 iPhone 通过 Trial 下载这些模型），SpotlightServices 把空路径交给 NSURL，NSURL 抛出异常。searchd 里的 `libhakios.search.dylib` 在内置模型不存在时返回一个错误，searchd 本来就会处理这个错误 | searchd 两次搜索都没退出（以前每次搜索都 SIGABRT）；两次都是 Safari 排第一，下面有建议；没有任何进程崩溃 |
 | `mrui_nobackdrop=0` | 0（12-01 起默认开；=0 关掉） | 有专辑封面的歌，锁屏上的「正在播放」。iOS 16.1 起这块面板是 MediaRemoteUI 的场景；有封面时它还会做一个封面背景，这个背景要用 Metal（它对 MediaCoreUI 的 Metal 上下文做了强制解包）。没有 Metal 设备，MediaRemoteUI 每次启动都会陷入断点崩溃，面板就只剩一块空底板（Safari 和 Amperfy 都一样；没有封面就不崩）。打开后，MediaRemoteUI 里的 `libhakios.ui.dylib` 给背景的控制器一个空视图和一个不上屏的 MRUArtworkView，它的封面容器方法也由我们回答，它自己的 Swift 代码一行都不跑。面板正常画出来；没有封面背景（壁纸会像有背景时那样变暗） | 12-01（114714、123043 到 143525 几轮）：以前每轮崩 12–13 次（`systrace=1`：20F66 的 MediaRemoteUI 在 0x100006c8c 处 brk，去掉这处以后又有两处 as! 强转）；打开后 0 次，标题、歌手、时间和按钮都画出来了 |
 | `mrui_metal=1` | 1（默认关） | 实验：把我们的 Metal 设备给 MediaRemoteUI（唯一一个拿到它的系统程序），给封面背景用 | 12-01（131238 轮）：照样崩，不是（目前的）出路 |
