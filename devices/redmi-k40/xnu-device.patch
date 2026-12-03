@@ -549,3 +549,52 @@ diff --git a/bsd/conf/Makefile.template b/bsd/conf/Makefile.template
 +
  include $(MakeInc_rule)
  include $(MakeInc_dir)
+diff --git a/bsd/vfs/vfs_syscalls.c b/bsd/vfs/vfs_syscalls.c
+--- a/bsd/vfs/vfs_syscalls.c
++++ b/bsd/vfs/vfs_syscalls.c
+@@ -12526,6 +12526,21 @@
+  * Make a filesystem-specific control call:
+  */
+ /* ARGSUSED */
++/* (port, 12-03) boot-arg hfs_fpfs (default on): fsctl_internal's neutral answers to APFS's 'J' fsctls elsewhere */
++static int
++fsctl_apfs_neutral(void)
++{
++	static int enabled = -1;
++
++	if (enabled < 0) {
++		int value = 1;
++
++		(void)PE_parse_boot_argn("hfs_fpfs", &value, sizeof(value));
++		enabled = value != 0;
++	}
++	return enabled;
++}
++
+ static int
+ fsctl_internal(proc_t p, vnode_t *arg_vp, u_long cmd, user_addr_t udata, u_long options, vfs_context_t ctx)
+ {
+@@ -12754,6 +12769,23 @@
+ 		}
+ 		/* Invoke the filesystem-specific code */
+ 		error = VNOP_IOCTL(vp, cmd, data, (int)options, ctx);
++		/*
++		 * (port, 2026-12-03) APFS's 'J' fsctls asked of a volume that is not APFS -- this port's USB disks put under
++		 * the Files app's "On My iPhone" (msdosfs, ntfs, exfat; HFS+ answers them itself, hfs_apfs_fsctl): the file
++		 * provider sync engine takes ENOTTY as a failure of the item. The neutral answers instead: no sync root
++		 * (_IOR('J', 72) and _IOR('J', 74) = 0), anything else ENOTSUP ("not on this volume"). hfs_fpfs=0: as before.
++		 */
++		if (error == ENOTTY && IOCGROUP(cmd) == 'J' && fsctl_apfs_neutral()) {
++			if (cmd == _IOR('J', 72, uint32_t)) {
++				*(uint32_t *)data = 0;
++				error = 0;
++			} else if (cmd == _IOR('J', 74, uint64_t)) {
++				*(uint64_t *)data = 0;
++				error = 0;
++			} else {
++				error = ENOTSUP;
++			}
++		}
+ 	}
+ 	} /* end switch stmt */
+ 
