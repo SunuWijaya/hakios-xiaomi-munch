@@ -322,10 +322,15 @@ static struct {
 	struct { uint64_t first, count; } part[MSC_PARTS];
 	unsigned parts;                         /* part[0] the whole disk, 1..parts-1 its partitions */
 	void *bnode[MSC_PARTS], *cnode[MSC_PARTS];
+	void *media[MSC_PARTS];                 /* usb_live=1: its IOMedia in the IOKit registry (iokit/Kernel/hakios.media.cpp) */
 	uint32_t generation;
 	bool writable;
 } disk;
 static int msc_bmajor = -1, msc_cmajor = -1;
+
+extern void *hakios_media_publish(const char *bsd_name, uint64_t bytes, uint32_t block, int whole, int writable,
+    int major, int minor);
+extern void hakios_media_remove(void *handle);
 
 static LCK_GRP_DECLARE(msc_grp, "hakios-usbmsc");
 static LCK_MTX_DECLARE(msc_mtx, &msc_grp);
@@ -600,6 +605,14 @@ disk_attach(usbdev_t *dev)
 		}
 		disk.bnode[p] = devfs_make_node(makedev(msc_bmajor, p), DEVFS_BLOCK, owner, GID_OPERATOR, 0640, "%s", name);
 		disk.cnode[p] = devfs_make_node(makedev(msc_cmajor, p), DEVFS_CHAR, owner, GID_OPERATOR, 0640, "r%s", name);
+		/*
+		 * (12-04) usb_live=1: and an IOMedia by that BSD name -- UVFSService (userfsd's per-disk host) finds a disk in
+		 * IOKit before it opens /dev/r<name>; without one it takes the name for a disk-image file (EINVAL)
+		 */
+		if (live == 1) {
+			disk.media[p] = hakios_media_publish(name, disk.part[p].count * disk.native, disk.native, p == 0,
+			    disk.writable, msc_bmajor, (int)p);
+		}
 	}
 	disk.generation++;
 	lp_say("usbmsc: /dev/usbdisk0%s and /dev/rusbdisk0%s\n", disk.parts > 1 ? " (+ sN)" : "", disk.parts > 1 ? " (+ sN)" : "");
@@ -615,6 +628,10 @@ disk_detach(usbdev_t *dev)
 	MSC_INST(dev)->disk = false;
 	hakios_usbmsc_stop();           /* (disk.dev = NULL: what waits is answered, what comes is refused) */
 	for (unsigned p = 0; p < MSC_PARTS; p++) {
+		if (disk.media[p] != NULL) {
+			hakios_media_remove(disk.media[p]);     /* (its watchers told first: the disk goes) */
+			disk.media[p] = NULL;
+		}
 		if (disk.bnode[p] != NULL) {
 			devfs_remove(disk.bnode[p]);
 		}

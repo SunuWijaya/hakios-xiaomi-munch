@@ -204,13 +204,14 @@
  	@$(LOG_SUPPORTED_KPI) "$(CURRENT_ARCH_CONFIG_LC)"
 --- a/iokit/conf/files
 +++ b/iokit/conf/files
-@@ -87,6 +87,9 @@
+@@ -87,6 +87,10 @@
  iokit/Kernel/hakios.battery.cpp			optional iokitcpp
  iokit/Kernel/MiniAppleKeyStore.cpp			optional iokitcpp
  iokit/Kernel/MiniIONetworkStack.cpp			optional iokitcpp
 +iokit/Kernel/hakios.bluetooth.cpp			optional iokitcpp
 +iokit/Kernel/hakios.usbmux.cpp			optional iokitcpp
 +iokit/Kernel/hakios.sensors.cpp			optional iokitcpp
++iokit/Kernel/hakios.media.cpp			optional iokitcpp
  iokit/Kernel/IOPlatformIO.cpp				optional iokitcpp
  
  iokit/Kernel/IOCPU.cpp					optional iokitcpp
