@@ -1083,7 +1083,14 @@ goodix_poll(void)
  * 63 bytes -- the ten touches, then one more byte -- and the CRC covers all 63: read as 62, every CRC is wrong.
  */
 #define FOCALTECH_TOUCH_REPORT_MOST (3 + 6 * FOCALTECH_MAX_TOUCHES)   /* 63 */
-#define FOCALTECH_MAX_TRANSFER      (7 + FOCALTECH_TOUCH_REPORT_MOST + 2)
+/*
+ * (issue #4, 12-04: a replacement part that answers every report read with 0x01 bytes, header and CRC too, while its
+ * 1- and 2-byte reads are right) Boot-args for a report read only, to find what that part wants: touch_dummy=N
+ * dummy bytes after the 4 header bytes (3, the vendor's; 0..11) and touch_read_ctrl=0x80 (the read command without
+ * the part's CRC: the data taken as it comes; 0xa0, CRC_EN, the default). Off: as before.
+ */
+#define FOCALTECH_MAX_DUMMY         11
+#define FOCALTECH_MAX_TRANSFER      (4 + FOCALTECH_MAX_DUMMY + FOCALTECH_TOUCH_REPORT_MOST + 2)
 
 static uint8_t focaltech_tx[FOCALTECH_MAX_TRANSFER], focaltech_rx[FOCALTECH_MAX_TRANSFER];
 
@@ -1112,13 +1119,22 @@ static struct {
 	uint8_t status;
 	uint16_t expected, received;
 	uint8_t head[10];
+	uint8_t frame[FOCALTECH_MAX_TRANSFER];  /* (issue #4) the whole frame of the last failed read, for the log */
+	uint32_t frame_length;
 } focaltech_why;
+
+static uint32_t focaltech_report_dummy = 3;            /* boot-arg touch_dummy (a report read only) */
+static uint32_t focaltech_report_ctrl = FOCALTECH_READ_CTRL;   /* boot-arg touch_read_ctrl (a report read only) */
 
 static bool
 focaltech_read(uint8_t address, uint8_t *data, uint32_t length)
 {
-	const uint32_t data_offset = 7;
-	uint32_t transfer_length = data_offset + length + 2;
+	/* (issue #4) a touch report read may take other dummy bytes or command: boot-args, see FOCALTECH_MAX_DUMMY */
+	bool report = address == FOCALTECH_TOUCH_DATA && length > 2;
+	uint8_t ctrl = report ? (uint8_t)focaltech_report_ctrl : FOCALTECH_READ_CTRL;
+	bool crc = (ctrl & 0x20) != 0;
+	const uint32_t data_offset = 4 + (report ? focaltech_report_dummy : 3);
+	uint32_t transfer_length = data_offset + length + (crc ? 2 : 0);
 
 	if (length == 0 || transfer_length > sizeof(focaltech_tx)) {
 		return false;
@@ -1127,7 +1143,7 @@ focaltech_read(uint8_t address, uint8_t *data, uint32_t length)
 		memset(focaltech_tx, 0, transfer_length);
 		memset(focaltech_rx, 0, transfer_length);
 		focaltech_tx[0] = address;		/* vendor: TX[0] = cmd[0] = reg address */
-		focaltech_tx[1] = FOCALTECH_READ_CTRL;	/* vendor: TX[1] = ctrl = 0xA0 */
+		focaltech_tx[1] = ctrl;			/* vendor: TX[1] = ctrl = 0xA0 */
 		focaltech_tx[2] = (uint8_t)(length >> 8);
 		focaltech_tx[3] = (uint8_t)length;
 		if (!spi_transfer(focaltech_tx, focaltech_rx, transfer_length)) {
@@ -1136,8 +1152,16 @@ focaltech_read(uint8_t address, uint8_t *data, uint32_t length)
 			continue;
 		}
 		memcpy(focaltech_why.head, focaltech_rx, sizeof(focaltech_why.head));
+		memcpy(focaltech_why.frame, focaltech_rx, transfer_length);
+		focaltech_why.frame_length = transfer_length;
+		if (!crc && !(focaltech_rx[3] & 0x80)) {
+			/* (touch_read_ctrl without CRC_EN: no CRC to check, the data as it comes) */
+			memcpy(data, focaltech_rx + data_offset, length);
+			sleep_us(150);
+			return true;
+		}
 		/* vendor: bit 7 of status (rx[3]) is BUSY, bit 5 is CRC error */
-		if (!(focaltech_rx[3] & 0xa0)) {
+		if (crc && !(focaltech_rx[3] & 0xa0)) {
 			uint16_t expected = focaltech_crc(focaltech_rx + data_offset, length);
 			uint16_t received = (uint16_t)(focaltech_rx[data_offset + length] |
 			    focaltech_rx[data_offset + length + 1] << 8);
@@ -1176,6 +1200,28 @@ focaltech_why_text(char *buf, size_t size)
 		}
 	}
 	return buf;
+}
+
+/*
+ * (issue #4, diagnostic, always on) The whole frame of the last failed read, 24 bytes a line: header (4), dummy
+ * bytes, data, CRC -- whether real data shows up further in (then the part wants other dummy bytes: touch_dummy=N)
+ * or the part repeats one byte throughout (it did not take the read at all).
+ */
+static void
+focaltech_dump_frame(const char *what)
+{
+	char line[24 * 3 + 1];
+
+	printf("focaltech: the whole frame of that %s (%u bytes; header 4, dummy %u, then data%s):\n", what,
+	    focaltech_why.frame_length, focaltech_report_dummy, (focaltech_report_ctrl & 0x20) ? " and CRC" : "");
+	for (uint32_t at = 0; at < focaltech_why.frame_length; at += 24) {
+		size_t n = 0;
+
+		for (uint32_t i = at; i < at + 24 && i < focaltech_why.frame_length; i++) {
+			n += (size_t)snprintf(line + n, sizeof(line) - n, " %02x", focaltech_why.frame[i]);
+		}
+		printf("focaltech:   %3u:%s\n", at, line);
+	}
 }
 
 /*
@@ -1584,6 +1630,18 @@ focaltech_poll(void)
 			tried = true;
 			printf("focaltech: %u-byte touch reports (touch_report_len)\n", len);
 		}
+		/* (issue #4) a report read's dummy bytes and command, for a part that wants other ones */
+		uint32_t value = 0;
+
+		if (PE_parse_boot_argn("touch_dummy", &value, sizeof(value)) && value <= FOCALTECH_MAX_DUMMY) {
+			focaltech_report_dummy = value;
+			printf("focaltech: touch report reads with %u dummy bytes (touch_dummy)\n", value);
+		}
+		if (PE_parse_boot_argn("touch_read_ctrl", &value, sizeof(value)) && value <= 0xff && (value & 0x80)) {
+			focaltech_report_ctrl = value;
+			printf("focaltech: touch report reads with command %#04x (touch_read_ctrl)%s\n", value,
+			    (value & 0x20) ? "" : ": no CRC, the data as it comes");
+		}
 	}
 	seen.polls++;
 	if (!focaltech_read(FOCALTECH_TOUCH_DATA, report, focaltech_report_len)) {
@@ -1591,6 +1649,9 @@ focaltech_poll(void)
 		if (bad++ < 8) {
 			printf("focaltech: SPI read failed for touch report (%u bytes): %s\n", focaltech_report_len,
 			    focaltech_why_text(why, sizeof(why)));
+			if (bad <= 3 && focaltech_why.kind >= 2) {
+				focaltech_dump_frame("touch report read");
+			}
 		}
 		if (bad >= 16 && seen.reports == 0 && !tried && micros_now() >= next_round_us) {
 			tried = focaltech_try_lengths(report, ++rounds);
