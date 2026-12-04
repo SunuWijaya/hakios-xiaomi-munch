@@ -111,13 +111,14 @@ kit-v1.7.2 做的移植跑出来的（移植和截图都来自 `Otávio Henrique
 
 <p>
   <img src="docs/alioth/screenshots/nfc/bank.png" width="200" alt="NFC Reader：一张有两个支付应用（eftpos 和 Visa Debit）的银行卡，卡号打码">
+  <img src="docs/alioth/screenshots/nfc/unionpay.png" width="200" alt="NFC Reader：一张银联卡和卡里保存的交易记录，已打码">
   <img src="docs/alioth/screenshots/nfc/t-union.png" width="200" alt="NFC Reader：一张交通联合卡，余额和乘车记录">
   <img src="docs/alioth/screenshots/nfc/icoca.png" width="200" alt="NFC Reader：一张 ICOCA，余额和带金额的乘车记录">
   <img src="docs/alioth/screenshots/nfc/opal.png" width="200" alt="NFC Reader：一张 Opal 卡，余额和最后一次刷卡">
   <img src="docs/alioth/screenshots/nfc/myki.png" width="200" alt="NFC Reader：一张 Myki 卡，只有卡号">
 </p>
 
-[NFC Reader](https://github.com/xiongnemo/ios-nfc-reader) 在手机上读真卡（2026-12-05）：一张银行卡（它的两个支付应用都读到了）、一张交通联合卡、一张 ICOCA、
+[NFC Reader](https://github.com/xiongnemo/ios-nfc-reader) 在手机上读真卡（2026-12-05）：一张银行卡（它的两个支付应用都读到了）、一张银联卡（连同卡里保存的交易记录）、一张交通联合卡、一张 ICOCA、
 一张 Opal 和一张 Myki。手机的 NFC 芯片是 NXP SN100，由这个移植自己的 NCI 驱动带起来（`/dev/hakios-nfc`，默认开启）；App 只读卡片对
 任何读卡器都公开的内容。卡号、卡片 ID、车站、终端号和日期已打码。
 
