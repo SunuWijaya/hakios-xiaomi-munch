@@ -15,7 +15,7 @@ umi_bt=1 cam=5 torch=3 usb=3`；日常行里其余的都成了代码自己的默
 - 内核在 `pexpert/arm/pe_bootargs.c` 里的表（`touchscreen=1 umi_keys=1 umi_haptic=5 mic=4 cpugov=1 gpugov=1 panel_sleep=1
   exec_env=CA_FRAME_RATE_POLICY=2,CA_ACCEL_BACKING=0 slpi=1 refresh_idle=1 gpu_sleep=1 gpu_recover=1 bl_auto_pct=40 gpu_irq=1
   umi_wifi_irq=2 wifi_idle=50 wifi_mon_ms=100 mdm_irq=1 glink_irq=1 bt_irq=1 gpugov_idle=1 gov_idle=100 sound_pause=10
-  wifi_rssi_event=1`），命令行里完全没有这个键时才补上；
+  wifi_rssi_event=1 nfc=2`），命令行里完全没有这个键时才补上；
 - TUNABLE 的声明（`fb_vsync=2 gpu_push_write=0 gpu_push_gpuonly=1 gpu_wrap=1 fb_swap_async=1`）；
 - 用户态自己的（`fr_min=120 appgl_lazy=1 metal_apps=* gl_drawn_seed=1 metal_ptr_slots=1 metal_out_once=1`；init 的
   `var_hfs=ufs_darwin_data`，要有 `ufs=2 ufs_write=1` 和 DSU 才生效，没有就是内存盘）。
@@ -199,6 +199,15 @@ BTLEServer；`BTLE=0` 不放进去，见 `devices/redmi-k40/overlays/userland/bu
 | `gnss_seed_auth=S` | 秒（2026-11-26 起默认 30；0：和以前一样） | gnss_feed 最多等 S 秒，等定位服务打开后再给 Wi-Fi 粗定位的 bundle 授权；locationd 把授权收回时再授权，最多 5 次 | 以前 8 次开机有 7 次粗定位被拒；S=30 时，查过的每一次粗定位（±35 米）都送到了调制解调器。要和下面的 `gnss_seed_for` 一起用，不然调制解调器没定到位时定位服务会一直扫 Wi-Fi |
 | `gnss_still=N` | 秒 | 手机没动时，gnss_feed 最多每 N 秒送一次定位；一动或者定位更准了马上送 | 还没测（室内没有 GNSS 定位） |
 | `gnss_seed_for=S` | 秒（2026-11-26 起默认 120；0：和以前一样） | gnss_feed 最多请求 S 秒 Wi-Fi 粗定位，第一次送出后 20 秒就停 | 不开的话，它会一直要到调制解调器自己定到位。在室内可能永远定不到，定位服务就整个开机期间每 6 秒左右扫一次 Wi-Fi（20 分钟 182 次）。不开 `gnss_seed_auth` 也会这样，只要粗定位自己拿到了授权（一周的测试里 15 次开机有 4 次）。S=120 时粗定位照样送到，20 秒后扫描就停了（开头 6 次，之后 8 分钟一次没有） |
+
+## NFC
+
+手机的 NFC 芯片，I2C 上的 NXP SN100（`bsd/dev/hakios.nfc.c`；App：[NFC Reader](https://github.com/xiongnemo/ios-nfc-reader)）。2026-12-05 起 `nfc=2`
+是内置默认值：每次开机读卡器都起来，只在有程序等卡时才打开射频场。
+
+| boot-arg | 取值（默认） | 作用 | 实测 |
+|---|---|---|---|
+| `nfc=N` | 0–2（2） | 0：驱动什么都不做（芯片保持 bootloader 留下的样子：通电、空闲、不开射频）。1：只做握手：VEN 先拉低再拉高，FIRM 保持低电平（从不进固件下载模式），CORE_RESET（保留配置）、CORE_INIT，每个包都记日志，然后关掉芯片。2：握手之后开读卡器：ISO-DEP 映射到 ISO-DEP 接口（只做读卡端，不模拟卡），以及 `/dev/hakios-nfc`（等卡、一次收发、放开、芯片信息：`bsd/sys/hakios.nfc.h`）；只在程序轮询时开射频；运行结束时关掉芯片 | run 005753（`nfc=1`）：NCI 2.0、NXP、SN100 B、固件 10.36，RF 接口有 Frame、ISO-DEP、NFC-DEP 和 NXP 自己的。run 022248（`nfc=2`）：开始轮询 24 ms 后激活一张银行卡，15 次收发约 0.36 秒。12-05：用 NFC Reader 读了银行卡（EMV）、ICOCA（FeliCa）、Opal 和 Myki（DESFire）、交通联合卡，不加任何 boot-arg（默认值） |
 
 ## 系统
 

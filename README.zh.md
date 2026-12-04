@@ -107,6 +107,20 @@ App 还列不出这种盘里的内容（见「能用的」里的 USB 一行）�
 kit-v1.7.2 做的移植跑出来的（移植和截图都来自 `Otávio Henrique` (@otaviomoraiis on Telegram)，2026-12-03）。本仓库的镜像里还没有这部分：代码正在合并，
 还没在我们的手机上跑过。关于本机里的设备标识已涂黑。
 
+### NFC：读卡
+
+<p>
+  <img src="docs/alioth/screenshots/nfc/bank.png" width="200" alt="NFC Reader：一张有两个支付应用（eftpos 和 Visa Debit）的银行卡，卡号打码">
+  <img src="docs/alioth/screenshots/nfc/t-union.png" width="200" alt="NFC Reader：一张交通联合卡，余额和乘车记录">
+  <img src="docs/alioth/screenshots/nfc/icoca.png" width="200" alt="NFC Reader：一张 ICOCA，余额和带金额的乘车记录">
+  <img src="docs/alioth/screenshots/nfc/opal.png" width="200" alt="NFC Reader：一张 Opal 卡，余额和最后一次刷卡">
+  <img src="docs/alioth/screenshots/nfc/myki.png" width="200" alt="NFC Reader：一张 Myki 卡，只有卡号">
+</p>
+
+[NFC Reader](https://github.com/xiongnemo/ios-nfc-reader) 在手机上读真卡（2026-12-05）：一张银行卡（它的两个支付应用都读到了）、一张交通联合卡、一张 ICOCA、
+一张 Opal 和一张 Myki。手机的 NFC 芯片是 NXP SN100，由这个移植自己的 NCI 驱动带起来（`/dev/hakios-nfc`，默认开启）；App 只读卡片对
+任何读卡器都公开的内容。卡号、卡片 ID、车站、终端号和日期已打码。
+
 ### 辅助功能
 
 <p>
@@ -174,6 +188,7 @@ GLONASS、Galileo、QZSS）和各自的信号强度、它的定位结果，以�
 | 电源 | 电量显示和充电；处理器和 GPU 按负载调频；熄屏时面板睡眠 |
 | 传感器 | 通过传感器 DSP 提供环境光、加速度计、陀螺仪、姿态、指南针（有定位时为真北） |
 | 定位 | 基带的 GPS（见上），以及通过苹果定位服务的 Wi-Fi 定位 |
+| NFC | 读卡：手机的 NXP SN100，由这个移植自己的 NCI 驱动带起来（`nfc=2`，2026-12-05 起默认开启），配合 [NFC Reader](https://github.com/xiongnemo/ios-nfc-reader) 这个 App：银行卡（EMV，卡上的每个支付应用）、交通联合、日本交通 IC 卡（Suica、ICOCA、PASMO 等，带站名）、Opal，以及 Myki 的卡号；每一类都用真卡读过（截图见上）。只读：不能模拟卡、不能支付（没有 Apple Pay）、不能写标签，别的 App 也用不了 Core NFC |
 | USB | 电脑把手机识别为 iPhone：配对（「信任此电脑」，每次启动都会再问）、通过 AFC 传文件。USB 主机模式（OTG）：通过转接器或 Hub 接有线键盘和鼠标，iOS 运行中可以插拔：能打字、有指针、大写锁定灯、音量键；手机自己在主机和设备之间切换（`usb=3`）。USB 硬盘（`usbmsc=1`，只读）：插上就挂载 FAT32、NTFS、exFAT、HFS+ 和 APFS 分区——2026-12-03 读了一块接在 Hub 后面的 128 GB SSD 上的 FAT32 和 NTFS；盘放在「文件」的「我的 iPhone」里，那里能看到盘的文件夹，但还列不出里面的内容（见下）；用 Filza 这类文件管理器能浏览（见下面的截图） |
 | 安装 | 系统镜像放在手机自己的存储里，做成 Android 的 DSU 镜像：在 Android 里安装（`gsi_tool`，需要 root），在存储上不加密，不用重新分区，Android 的东西一样都不动，`gsi_tool wipe` 就能删掉；引导程序 2.3 秒读进来，不用再从电脑传 2.3 GB。启动仍然是 tethered 的：引导程序本身还是要从电脑 `fastboot boot` 进去。目前在开发用的手机上用开发工具完成，kit 的 `start.bat` 还没用上 |
 | App | 未签名、已解密的 IPA 可以在启动时由电脑安装，或用手机上的安装器安装；App 的数据（比如登录状态）可以存到电脑上，下次启动装好它以后放回去 |
@@ -185,8 +200,9 @@ GLONASS、Galileo、QZSS）和各自的信号强度、它的定位结果，以�
 </p>
 
 为这个移植写的 App：[System Check](https://github.com/xiongnemo/ios-system-check)（原来的 GPU Check、Sensor Check、
-Motion Test 合成一个，加上 Metal 和 GPS 页）、[Map](https://github.com/xiongnemo/ios-map)（OpenStreetMap 地图）和
-[Term](https://github.com/xiongnemo/ios-terminal)（仿 Termux 的终端：额外按键、多会话、软件包管理器的 bash）。
+Motion Test 合成一个，加上 Metal 和 GPS 页）、[Map](https://github.com/xiongnemo/ios-map)（OpenStreetMap 地图）、
+[Term](https://github.com/xiongnemo/ios-terminal)（仿 Termux 的终端：额外按键、多会话、软件包管理器的 bash）和
+[NFC Reader](https://github.com/xiongnemo/ios-nfc-reader)（读银行卡和交通卡）。
 IPA 在各个仓库的 Releases 页面。
 
 ## 还不能用的
@@ -195,7 +211,7 @@ IPA 在各个仓库的 Releases 页面。
 - **iOS 的数据默认存在存储上**：HFS+ 数据卷（「能用的」里的「数据存在手机上」）需要先装 DSU，现在还要手动打开（`var_hfs=`）；不开的话数据卷是内存盘，每次开机都是空的。kit 里还没有。
 - **不用电脑启动**（untethered）：还不行。引导程序得从手机自己的 boot 分区启动，空着能用的只有另一个 A/B 槽位的，
   但这台手机切换槽位时启动固件也会一起换到另一个槽位，而那个槽位的固件在这台手机上没有装。
-- 「文件」里看 USB 硬盘：盘挂在「我的 iPhone」里；从 2026-12-03 起「我的 iPhone」能打开、能列出文件夹（在「文件」里新建的文件夹也会写到存储上），但列不出硬盘里的内容：「文件」的同步引擎按文件 ID 访问文件，而这里的 FAT 和 NTFS 驱动给不出这种 ID；它尝试的时候硬盘还会从 USB 上掉下来（Filza 能正常浏览）。下一步：像 iPhone 那样，每块盘作为一个单独的位置显示。写盘（`usbmsc_write=1`）还没试。蜂窝网络（插 SIM 卡的通话、短信、移动数据）、NFC、指纹、距离传感器。
+- 「文件」里看 USB 硬盘：盘挂在「我的 iPhone」里；从 2026-12-03 起「我的 iPhone」能打开、能列出文件夹（在「文件」里新建的文件夹也会写到存储上），但列不出硬盘里的内容：「文件」的同步引擎按文件 ID 访问文件，而这里的 FAT 和 NTFS 驱动给不出这种 ID；它尝试的时候硬盘还会从 USB 上掉下来（Filza 能正常浏览）。下一步：像 iPhone 那样，每块盘作为一个单独的位置显示。写盘（`usbmsc_write=1`）还没试。蜂窝网络（插 SIM 卡的通话、短信、移动数据）、读卡以外的 NFC（模拟卡、Apple Pay、给别的 App 用的 Core NFC）、指纹、距离传感器。
 - 功耗：熄屏后面板睡眠、GPU 断电，但显示引擎还没有断电。
 
 各部分怎么实现、测到了什么、接下来做什么：[docs/alioth/status.zh.md](docs/alioth/status.zh.md)。

@@ -16,7 +16,7 @@ gpu=1 fb_threads=4 fb_filter=0 cpufreq=1 wifi=1 umi_bt=1 cam=5 torch=3 usb=3` --
 is the code's own default: the kernel's table in `pexpert/arm/pe_bootargs.c` (`touchscreen=1 umi_keys=1 umi_haptic=5
 mic=4 cpugov=1 gpugov=1 panel_sleep=1 exec_env=CA_FRAME_RATE_POLICY=2,CA_ACCEL_BACKING=0 slpi=1 refresh_idle=1
 gpu_sleep=1 gpu_recover=1 bl_auto_pct=40 gpu_irq=1 umi_wifi_irq=2 wifi_idle=50 wifi_mon_ms=100 mdm_irq=1 glink_irq=1
-bt_irq=1 gpugov_idle=1 gov_idle=100 sound_pause=10 wifi_rssi_event=1`, each added for the kernel when the line does not
+bt_irq=1 gpugov_idle=1 gov_idle=100 sound_pause=10 wifi_rssi_event=1 nfc=2`, each added for the kernel when the line does not
 have that key at all), the TUNABLEs' declarations (`fb_vsync=2 gpu_push_write=0 gpu_push_gpuonly=1 gpu_wrap=1
 fb_swap_async=1`), and userland's own (`fr_min=120 appgl_lazy=1 metal_apps=* gl_drawn_seed=1 metal_ptr_slots=1
 metal_out_once=1`; init: `var_hfs=ufs_darwin_data`, which needs `ufs=2 ufs_write=1` and the DSU, else the RAM disk).
@@ -211,6 +211,16 @@ With the system image installed as an Android DSU image, `gsi_tool` also made a 
 | `gnss_seed_auth=S` | s (default 30 since 2026-11-26; 0: as before) | gnss_feed waits up to S s for Location Services to come on before it authorizes the Wi-Fi seed's bundle. When locationd takes the authorization back, gnss_feed grants it again, up to 5 times | before: the seed was refused in 7 of 8 boots. With S=30, the seed (±35 m) reached the modem in every run checked. Use it with `gnss_seed_for` (below), or locationd keeps scanning Wi-Fi while the modem has no fix |
 | `gnss_still=N` | s | gnss_feed sends a fix from a phone that is not moving at most every N s; a move or a better fix goes at once | not tested yet (no GNSS fix indoors) |
 | `gnss_seed_for=S` | s (default 120 since 2026-11-26; 0: as before) | gnss_feed asks for the Wi-Fi seed at most S s, and stops 20 s after the first seed is given | without it, the seed keeps asking until the modem has its own fix. Indoors that may be never, and locationd then scans Wi-Fi about every 6 s for the whole session (182 scans in 20 minutes). This happens without `gnss_seed_auth` too, whenever the seed gets through by itself (4 of 15 boots in a week of test runs). With S=120 the seed was still given, and the scans stopped 20 s later (6 scans, then none for 8 minutes) |
+
+## NFC
+
+The phone's NFC chip, an NXP SN100 on I2C (`bsd/dev/hakios.nfc.c`; the app: [NFC Reader](https://github.com/xiongnemo/ios-nfc-reader)). Since
+2026-12-05 `nfc=2` is a built-in default: the reader is up at every boot, its RF field on only while a program waits for
+a card.
+
+| boot-arg | values (default) | what it does | measured |
+|---|---|---|---|
+| `nfc=N` | 0–2 (2) | 0: the driver does nothing (the chip stays as the bootloader leaves it: powered, idle, no field). 1: the handshake only -- VEN low then high, FIRM held low (no firmware download, ever), CORE_RESET keeping the configuration, CORE_INIT, every packet logged -- then the chip off. 2: the handshake, then the reader: ISO-DEP mapped to its interface (poll mode only, no card emulation) and `/dev/hakios-nfc` (wait for a card, one exchange, release, the chip's info: `bsd/sys/hakios.nfc.h`); the field on only while a program polls; the chip off at the run's end | run 005753 (`nfc=1`): NCI 2.0, NXP, SN100 B, firmware 10.36, RF interfaces Frame, ISO-DEP, NFC-DEP and NXP's own. Run 022248 (`nfc=2`): a bank card activated 24 ms after the poll began, 15 exchanges in about 0.36 s. 12-05: a bank card (EMV), an ICOCA (FeliCa), an Opal and a Myki (DESFire) and a T-Union card read through NFC Reader, with no boot-arg (the default) |
 
 ## System
 
