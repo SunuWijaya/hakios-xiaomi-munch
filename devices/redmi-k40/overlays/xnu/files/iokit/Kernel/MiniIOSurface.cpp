@@ -1072,6 +1072,12 @@ public:
 	IOBufferMemoryDescriptor *      page;
 	volatile uint64_t *             value;          /* (in the page) */
 	uint64_t                        traceID;
+
+	virtual bool
+	init(void) APPLE_KEXT_OVERRIDE
+	{
+		return OSObject::init();
+	}
 	virtual void free(void) APPLE_KEXT_OVERRIDE;
 };
 
@@ -1223,6 +1229,12 @@ class IOSurfaceRootUserClient : public IOUserClient
 
 public:
 	io_user_reference_t * eventListenerRef(uint64_t listener);     /* (gEventLock held; NULL: none) */
+	/* (IOUserClient's sendAsyncResult64 is protected: its subclass passes it on) */
+	static void
+	eventSendResult(io_user_reference_t * ref, io_user_reference_t * result, UInt32 count)
+	{
+		sendAsyncResult64(ref, kIOReturnSuccess, result, count);
+	}
 	virtual bool initWithTask(task_t owningTask, void * securityID, UInt32 type, OSDictionary * properties) APPLE_KEXT_OVERRIDE;
 	virtual bool start(IOService * provider) APPLE_KEXT_OVERRIDE;
 	virtual IOReturn clientClose(void) APPLE_KEXT_OVERRIDE;
@@ -2026,7 +2038,7 @@ eventSend(struct minisurf_event_reg * reg, uint64_t now)
 		gEventLost++;   /* (its listener went first: the framework frees the block at the listener's end itself) */
 		return;
 	}
-	IOUserClient::sendAsyncResult64(ref, kIOReturnSuccess, result, 3);
+	IOSurfaceRootUserClient::eventSendResult(ref, result, 3);
 	gEventSent++;
 }
 
