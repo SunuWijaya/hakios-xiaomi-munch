@@ -47,7 +47,7 @@ WHOLE = ('usr/libexec/', 'usr/sbin/', 'usr/bin/', 'usr/lib/', 'usr/share/', 'sbi
 # exposure and regulatory pages read the rest.)
 SKIP_SYSTEM_LIBRARY = ('LinguisticData', 'PreinstalledAssetsV2', 'NanoTimeKit', 'Audio',
                        'Assistant',
-                       'VideoProcessors', 'ScreenReader', 'Photos', 'Carrier Bundles', 'NanoPreferenceBundles',
+                       'VideoProcessors', 'ScreenReader', 'Photos', 'NanoPreferenceBundles',
                        'ImagingNetworks', 'AppPlaceholders', 'UserNotifications',
                        'Caches')
 # the accessibility bundles (62 MB, 415 of them): what iOS loads into a process once an accessibility feature is on.
@@ -115,7 +115,8 @@ SKIP_PREFIX = ('usr/share/tokenizer/', 'usr/share/firmware/', 'usr/share/mecabra
 BIG_PROGRAM = 10 << 20           # daemons bigger than this (locationd, lskdd, ...) are not on the way to the screen
 # ... but these are wanted all the same: locationd (31 MB) is CoreLocation and CoreMotion -- the compass, the
 # motion sensors for applications, and every application's location (OSS Weather found none)
-BIG_WANTED = ('usr/libexec/locationd',)
+BIG_WANTED = ('usr/libexec/locationd',
+              'System/Library/PrivateFrameworks/TelephonyUtilities.framework/callservicesd')
 # sound, outside the directories above: the virtual audio device, a plug-in that all of mediaserverd's
 # audio goes through, with its tunings (signal processing chains) for this model and for any, and the
 # system's own sounds. Not the neural networks among the tunings, nor the sounds of the watch.
@@ -190,6 +191,8 @@ def wanted_file(path, size):
     if path.startswith(('Applications/', HEALTH)):
         return not path.lower().endswith(SKIP_APP_EXT) and '.mlmodelc/' not in path
     if path.startswith(FRAMEWORKS):
+        if path in BIG_WANTED:
+            return True
         if re.search(r'/(XPCServices|Support|Helpers)/', path):
             return size <= 32 << 20 and not path.lower().endswith(('.png', '.car', '.loctable', '.caml'))
         if path.endswith('.car'):

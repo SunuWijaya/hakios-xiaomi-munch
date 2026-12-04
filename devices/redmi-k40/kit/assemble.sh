@@ -47,7 +47,8 @@ mkdir -p "$TOOLS"
 export PATH=$TOOLS:$PATH
 log() { printf '\n== %s\n' "$*"; }
 die() { echo "assemble: $*" >&2; exit 1; }
-[ -f "$KIT/prebuilt/kernel-k40.bin" ] && [ -d "$ROOT/devices/redmi-k40" ] || die "this is not an unpacked kit ($KIT)"
+KERNEL_BIN=${KERNEL_BIN:-$KIT/prebuilt/kernel-k40.bin}
+[ -f "$KERNEL_BIN" ] && [ -d "$ROOT/devices/redmi-k40" ] || die "this is not an unpacked kit ($KIT)"
 
 log "what this computer needs"
 missing=
@@ -111,11 +112,12 @@ fi
 
 log "2/5 the firmware, from your phone's Android (read-only; allow root for the shell when the phone asks)"
 if [ -n "${FW_FROM:-}" ]; then
-	for d in fw-gpu fw-audio fw-wifi fw-bluetooth fw-camera fw-sensors fw-haptic; do
+	for d in fw-gpu fw-audio fw-wifi fw-bluetooth fw-camera fw-sensors fw-haptic fw-modem fw-baseband; do
 		[ -d "$FW_FROM/$d" ] && { rm -rf "$ROOT/$d"; cp -r "$FW_FROM/$d" "$ROOT/$d"; }
 	done
 else
 	bash "$ROOT/devices/redmi-k40/kit/pull-firmware.sh" "$ROOT"
+	[ "${MODEM:-0}" = 1 ] && bash "$ROOT/devices/redmi-k40/kit/pull-modem-fw.sh" "$ROOT"
 fi
 # the loader shows the phone's own serial over USB, so one "fastboot -s" reaches both bootloaders (start.bat takes
 # "xnuloader" as well)
@@ -143,7 +145,7 @@ if [ "$WIFI_SETUP" = settings ]; then
 fi
 
 log "4/5 the system image and the root disk, with the kit's programs (about an hour, mostly packing 2.3 GB)"
-INCLUDE_WIFI_NETWORK=$INCLUDE_WIFI_NETWORK PREBUILT=1 PREBUILT_DIR="$KIT/prebuilt/userland" bash "$ROOT/devices/redmi-k40/build-userland.sh" > "$KIT/userland.log" 2>&1 ||
+INCLUDE_WIFI_NETWORK=$INCLUDE_WIFI_NETWORK PREBUILT=${PREBUILT:-1} PREBUILT_DIR="${PREBUILT_DIR:-$KIT/prebuilt/userland}" PREBUILT_GL=${PREBUILT_GL:-0} PREBUILT_GL_DIR="${PREBUILT_GL_DIR:-$KIT/prebuilt/userland}" MODEM=${MODEM:-0} bash "$ROOT/devices/redmi-k40/build-userland.sh" > "$KIT/userland.log" 2>&1 ||
 	{ tail -30 "$KIT/userland.log"; die "the images were not made (log: $KIT/userland.log)"; }
 U=$ROOT/out/redmi-k40/userland-build/userland
 [ -f "$U/root.apfs" ] && [ -f "$U/system.apfs" ] || die "no root.apfs / system.apfs (log: $KIT/userland.log)"
@@ -169,7 +171,7 @@ mkdir -p "$OUT/boot" "$OUT/bin" "$OUT/apps"
 # the payload as the one-click script expects it (start.ps1 adds the clock, the camera and the apps' token at boot):
 # "XNUP", the kernel, the root disk, the kernel's arguments -- this phone's verified set, usb=3 (the PC sees an iPhone),
 # touch_exit=0 (five fingers held on the screen do not end iOS: that is the test runs' way out)
-python3 - "$KIT/prebuilt/kernel-k40.bin" "$U/root.apfs" "$ROOT/devices/redmi-k40/boot.args" "$mac" "$OUT/boot/run-payload.bin" "$regions" "$WIFI_SETUP" <<'EOF'
+python3 - "$KERNEL_BIN" "$U/root.apfs" "$ROOT/devices/redmi-k40/boot.args" "$mac" "$OUT/boot/run-payload.bin" "$regions" "$WIFI_SETUP" <<'EOF'
 import struct, sys
 kernel, root, args, mac, out, regions, wifi_setup = sys.argv[1:]
 words = open(args).read().split()

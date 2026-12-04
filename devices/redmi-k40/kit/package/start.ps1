@@ -2,7 +2,7 @@
 # Redmi K40 / POCO F3 (alioth) 上的 iOS 16：一键内存启动。不刷写、不擦除任何分区；重启手机即回到 Android。
 [CmdletBinding()]
 # -Back：相机 App 里「后置摄像头」用哪一颗：wide 主摄（默认）、ultra 超广角、macro 微距
-param([string]$Serial = "", [ValidateSet("wide", "ultra", "macro")][string]$Back = "wide")
+param([string]$Serial = "", [ValidateSet("wide", "ultra", "macro")][string]$Back = "wide", [switch]$TouchExit, [switch]$NoBaseband)
 $Image = "alioth-boot.img"
 $Payload = "run-payload.bin"
 $SystemImage = "system.apfs"
@@ -268,7 +268,9 @@ function Update-XnuPayloadTime {
         [Parameter(Mandatory)][string]$OutputPath,
         [long]$Epoch = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds(),
         [string]$CamBack = "wide",
-        [string]$AppsToken = ""
+        [string]$AppsToken = "",
+        [switch]$TouchExit,
+        [switch]$NoBaseband
     )
     if ($Epoch -lt 1577836800 -or $Epoch -gt 4102444800) { throw "Clock is outside 2020-2100: $Epoch" }
     if ([IO.Path]::GetFullPath($InputPath) -eq [IO.Path]::GetFullPath($OutputPath)) {
@@ -302,9 +304,17 @@ function Update-XnuPayloadTime {
                 $found = $true
                 $line = [Text.Encoding]::UTF8.GetString($data, [int]$offset + 24, [int]$length - 1)
                 $line = ([regex]::Replace($line, '(?<!\S)(epoch|cam_back|apps_url|apps_token)=\S+', '')).Trim()
+                if ($NoBaseband) {
+                    # (drop the baseband driver's arguments: iOS boots without the modem, to isolate a boot fault)
+                    $line = ([regex]::Replace($line, '(?<!\S)(dt_baseband|mdm_step|mdm_cc|mdm_msi|mdm_irq|mdm_pon_type|mdm_gen|mdm_idle|mdm_keep)=\S+', '')).Trim()
+                }
                 $line = "$line epoch=$Epoch".Trim()
                 if ($CamBack -ne "wide") { $line = "$line cam_back=$CamBack" }
                 if ($AppsToken) { $line = "$line apps_token=$AppsToken" }
+                if ($TouchExit) {
+                    $line = ([regex]::Replace($line, '(?<!\S)touch_exit=\S+', '')).Trim()
+                    $line = "$line touch_exit=1"
+                }
                 $replacement = [Text.Encoding]::UTF8.GetBytes($line + [char]0)
                 $writer.Write($data, [int]$offset, 16)
                 $writer.Write([uint32]$replacement.Length)
@@ -332,7 +342,7 @@ function Update-XnuPayloadTime {
     $BootEpoch = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
     $AppsPush = New-AppsPush
     $AppsToken = if ($AppsPush) { $AppsPush.Token } else { "" }
-    Update-XnuPayloadTime -InputPath $PayloadPath -OutputPath $StagePayloadPath -Epoch $BootEpoch -CamBack $Back -AppsToken $AppsToken
+    Update-XnuPayloadTime -InputPath $PayloadPath -OutputPath $StagePayloadPath -Epoch $BootEpoch -CamBack $Back -AppsToken $AppsToken -TouchExit:$TouchExit -NoBaseband:$NoBaseband
     Write-Host "时间已与电脑同步"
     if ($Back -ne "wide") { Write-Host "相机 App 的后置摄像头：$(@{ ultra = '超广角（IMX355）'; macro = '微距（S5K5E9）' }[$Back])" }
 }

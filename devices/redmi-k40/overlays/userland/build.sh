@@ -146,6 +146,8 @@ IOS_JOBS=${JOBS-"
 IOS_JOBS="$IOS_JOBS com.apple.mediaserverd com.apple.nanoregistryd"
 # lockdownd: what a computer talks to through usbmux (usb=3, src/usbmux.c), on 127.0.0.1:62078
 IOS_JOBS="$IOS_JOBS com.apple.mobile.lockdown"
+# CommCenter only starts when the DT has /baseband (mdm_cc=1 -> mav17); callservicesd serves TelephonyUtilities
+[ "${COMMCENTER-1}" != 0 ] && IOS_JOBS="$IOS_JOBS com.apple.CommCenter com.apple.telephonyutilities.callservicesd"
 # The programs (file names) started with a library of ours inside them: "LIBRARY NAME..." per line
 # (src/inject.c is libhakios.dylib, src/inject_sb.c is libhakios.sb.dylib, src/inject_media.c is
 # libhakios.media.dylib, src/inject_ui.c is libhakios.ui.dylib). A NAME "*SUFFIX" is every program in a
@@ -162,6 +164,7 @@ INJECT=${INJECT-"/redwood/lib/libhakios.dylib backboardd containermanagerd conta
 /redwood/lib/libhakios.media.dylib mediaserverd
 /redwood/lib/libhakios.app.dylib Sileo
 /redwood/lib/libhakios.tweaks.dylib Preferences
+/redwood/lib/libhakios.prefs.dylib Preferences
 /redwood/lib/libhakios.ui.dylib *.app *.appex
 /redwood/lib/libhakios.at.dylib assistivetouchd
 /redwood/lib/libhakios.pb.dylib PosterBoard
@@ -335,6 +338,8 @@ if [ -d $IOS/rootfs/usr/lib ]; then
 		# program either as the one library the kernel inserts or opened by a library of ours
 		$DYN -dynamiclib -install_name /redwood/lib/libhakios.tweaks.dylib -framework CoreFoundation -lobjc \
 			-o obj/libhakios.tweaks.dylib src/inject_tweaks.c
+		$DYN -dynamiclib -install_name /redwood/lib/libhakios.prefs.dylib -framework CoreFoundation -lobjc \
+			-o obj/libhakios.prefs.dylib src/inject_prefs.c
 		# ... and inside an application, to say what killed it (src/inject_app.c)
 		$DYN -dynamiclib -install_name /redwood/lib/libhakios.app.dylib -lobjc \
 			-o obj/libhakios.app.dylib src/inject_app.c
@@ -392,34 +397,42 @@ if [ -d $IOS/rootfs/usr/lib ]; then
 		# the output device of the audio server: a plug-in for CoreAudio's HAL
 		$DYN -bundle -framework CoreFoundation -o obj/HakiosAudio src/audio_plugin.c
 		if [ -n "$GL" ]; then
-			# the OpenGL ES library, and the table of functions that hands CoreAnimation's calls to it
-			# (Mesa says beside the library what it was built from: one from other patches is built again)
-			M=../xnu-deps/build/mesa/out
-			[ "$(cat $M/built-from 2>/dev/null)" = "$(cat ../tools/mesa/*.patch ../tools/mesa/hakios-drm/* | sha256sum)" ] ||
-				../tools/mk-mesa.sh
-			python3 mkeagl.py src/eagl_slots.txt $M/gl.xml $M/exported-gl.txt src/eagl.c > obj/eagl_gen.h
-			$DYN -dynamiclib -install_name /redwood/lib/libhakios.gl.dylib -Iobj -framework CoreFoundation \
-				-framework IOKit -framework IOSurface -lobjc $M/libOSMesa.8.dylib -o obj/libhakios.gl.dylib \
-				src/eagl.c src/gl_osmesa.c src/ca_probe.c
-			$DYN -framework CoreFoundation -framework IOKit $M/libOSMesa.8.dylib -o obj/gl_test src/gl_test.c
-			# ... and what this GPU makes of an unsigned integer turned into a float (src/u2f_test.c)
-			$DYN $M/libOSMesa.8.dylib -o obj/u2f_test src/u2f_test.c
-			cp $M/libOSMesa.8.dylib obj/
-			# (the K40's, 11-17) the names of the unstripped library beside the stripped one (FILE.nm: what
-			# tools/psample-report.py reads to name a stripped binary's frames -- the compositor's GL was addresses)
-			for u in ../xnu-deps/build/mesa/build-*/src/gallium/targets/osmesa/libOSMesa.8.dylib; do
-				[ -f "$u" ] && { llvm-nm -n --defined-only "$u" > obj/libOSMesa.8.dylib.nm 2>/dev/null ||
-					rm -f obj/libOSMesa.8.dylib.nm; }
-				break
-			done
-			llvm-nm -n --defined-only obj/libhakios.gl.dylib > obj/libhakios.gl.dylib.nm 2>/dev/null ||
-				rm -f obj/libhakios.gl.dylib.nm
-			# air_run draws with a Metal shader translated by the AIR frontend
-			# and reads the pixels back (docs/air.md). It is built inside the
-			# Mesa build, because it needs Gallium itself and not the gl*
-			# entry points this library exports; AIR=1 tools/mk-mesa.sh makes
-			# it, and it is copied in when it is there.
-			[ -f $M/air_run ] && cp $M/air_run obj/air_run
+			GL_PRE=${PREBUILT_GL_DIR:-../prebuilt/userland}
+			if [ "${PREBUILT_GL-0}" = 1 ] && [ -f "$GL_PRE/libOSMesa.8.dylib" ] && [ -f "$GL_PRE/libhakios.gl.dylib" ]; then
+				echo "build.sh: PREBUILT_GL=1 reusing Mesa/GL binaries from $GL_PRE"
+				for f in libOSMesa.8.dylib libOSMesa.8.dylib.nm libhakios.gl.dylib libhakios.gl.dylib.nm gl_test u2f_test air_run; do
+					[ -f "$GL_PRE/$f" ] && cp "$GL_PRE/$f" obj/
+				done
+			else
+				# the OpenGL ES library, and the table of functions that hands CoreAnimation's calls to it
+				# (Mesa says beside the library what it was built from: one from other patches is built again)
+				M=../xnu-deps/build/mesa/out
+				[ "$(cat $M/built-from 2>/dev/null)" = "$(cat ../tools/mesa/*.patch ../tools/mesa/hakios-drm/* | sha256sum)" ] ||
+					../tools/mk-mesa.sh
+				python3 mkeagl.py src/eagl_slots.txt $M/gl.xml $M/exported-gl.txt src/eagl.c > obj/eagl_gen.h
+				$DYN -dynamiclib -install_name /redwood/lib/libhakios.gl.dylib -Iobj -framework CoreFoundation \
+					-framework IOKit -framework IOSurface -lobjc $M/libOSMesa.8.dylib -o obj/libhakios.gl.dylib \
+					src/eagl.c src/gl_osmesa.c src/ca_probe.c
+				$DYN -framework CoreFoundation -framework IOKit $M/libOSMesa.8.dylib -o obj/gl_test src/gl_test.c
+				# ... and what this GPU makes of an unsigned integer turned into a float (src/u2f_test.c)
+				$DYN $M/libOSMesa.8.dylib -o obj/u2f_test src/u2f_test.c
+				cp $M/libOSMesa.8.dylib obj/
+				# (the K40's, 11-17) the names of the unstripped library beside the stripped one (FILE.nm: what
+				# tools/psample-report.py reads to name a stripped binary's frames -- the compositor's GL was addresses)
+				for u in ../xnu-deps/build/mesa/build-*/src/gallium/targets/osmesa/libOSMesa.8.dylib; do
+					[ -f "$u" ] && { llvm-nm -n --defined-only "$u" > obj/libOSMesa.8.dylib.nm 2>/dev/null ||
+						rm -f obj/libOSMesa.8.dylib.nm; }
+					break
+				done
+				llvm-nm -n --defined-only obj/libhakios.gl.dylib > obj/libhakios.gl.dylib.nm 2>/dev/null ||
+					rm -f obj/libhakios.gl.dylib.nm
+				# air_run draws with a Metal shader translated by the AIR frontend
+				# and reads the pixels back (docs/air.md). It is built inside the
+				# Mesa build, because it needs Gallium itself and not the gl*
+				# entry points this library exports; AIR=1 tools/mk-mesa.sh makes
+				# it, and it is copied in when it is there.
+				[ -f $M/air_run ] && cp $M/air_run obj/air_run
+			fi
 		fi
 		if [ "${METAL:-}" = 1 ]; then
 			# The K40's Metal (plan M1): Mesa's side, libhakios.air.dylib (the rwa_* of air_metal.h; built in a
@@ -517,6 +530,7 @@ if [ -d $IOS/rootfs/usr/lib ]; then
 	[ -f obj/libhakios.uvfs.dylib ] && cp obj/libhakios.uvfs.dylib root/lib/
 	[ -f obj/libhakios.np.dylib ] && cp obj/libhakios.np.dylib root/lib/
 	[ -f obj/libhakios.tweaks.dylib ] && cp obj/libhakios.tweaks.dylib root/lib/
+	[ -f obj/libhakios.prefs.dylib ] && cp obj/libhakios.prefs.dylib root/lib/
 	if [ -f obj/HakiosAudio ]; then
 		mkdir -p root/lib/HakiosAudio.driver
 		cp obj/HakiosAudio root/lib/HakiosAudio.driver/
@@ -695,7 +709,8 @@ PLIST
 	fi
 	VOLUME=""
 	[ -n "$FLASHBOOT" ] && [ -f $IOS/rootfs.slt ] && VOLUME="--root-volume $IOS/rootfs.slt"
-	[ -n "$IOS_JOBS" ] && OSLOG=${OSLOG-com.apple.backboardd} python3 mkjobs.py ${REST:+--rest} $VOLUME $IOS/rootfs root/LaunchDaemons $IOS_JOBS
+	# (baseband-wip2, the community cellular port: CommCenter's os_log on the console too)
+	[ -n "$IOS_JOBS" ] && OSLOG=${OSLOG-"com.apple.backboardd com.apple.CommCenter"} python3 mkjobs.py ${REST:+--rest} $VOLUME $IOS/rootfs root/LaunchDaemons $IOS_JOBS
 	# (12-04) LIVEFS=1 (test images): the Files app's external-drive Locations -- our stand-in for livefileproviderd
 	# (src/livefs_mounter.m) under the stock job's label and Mach service, in place of the stock one, which needs
 	# lifs.kext and exits at once (userfsd waits for it at its start)
@@ -1069,6 +1084,28 @@ elif [ -f $IOS/system.manifest ] && [ -f $CACHE/dyld_shared_cache_arm64 ] &&
 		if [ -d ../fw-modem/image ]; then
 			rm -rf sysroot/fw/image && cp -R ../fw-modem/image sysroot/fw/image
 		fi
+	fi
+	# Mav17 baseband firmware (BBUpdater looks under /usr/local/standalone/firmware/Baseband/Mav17
+	# and /private/preboot/<boot-manifest-hash>/usr/local/standalone/firmware/Baseband/Mav17)
+	BB_SRC=
+	for cand in ../fw-baseband/Mav17 ../fw-modem/baseband/Mav17; do
+		[ -d "$cand" ] && { BB_SRC=$cand; break; }
+	done
+	if [ "${COMMCENTER-1}" != 0 ] && [ -n "$BB_SRC" ]; then
+		BB_HASH=726564776F6F64$(printf '%082d' 0)
+		BB_HASH_LC=726564776f6f64$(printf '%082d' 0)
+		mkdir -p sysroot/usr/local/standalone/firmware/Baseband/Mav17 \
+			sysroot/private/preboot/$BB_HASH/usr/local/standalone/firmware/Baseband/Mav17
+		cp -R "$BB_SRC"/. sysroot/usr/local/standalone/firmware/Baseband/Mav17/
+		chmod -R u+rw,go+r sysroot/usr/local/standalone/firmware/Baseband/Mav17
+		find sysroot/usr/local/standalone/firmware/Baseband/Mav17 -maxdepth 1 -type f -exec ln -f {} \
+			sysroot/private/preboot/$BB_HASH/usr/local/standalone/firmware/Baseband/Mav17/ \;
+		[ "$BB_HASH" = "$BB_HASH_LC" ] || ln -sfn "$BB_HASH" "sysroot/private/preboot/$BB_HASH_LC"
+		echo "  baseband firmware: $(du -sh sysroot/usr/local/standalone/firmware/Baseband/Mav17 | cut -f1) (Mav17)"
+	fi
+	if [ -d "sysroot/System/Library/Carrier Bundles/iPhone/CMCC_cn.bundle" ] && \
+		[ ! -e "sysroot/System/Library/Carrier Bundles/iPhone/46015" ]; then
+		ln -s CMCC_cn.bundle "sysroot/System/Library/Carrier Bundles/iPhone/46015"
 	fi
 	# ... and the speaker amplifiers' configuration, the phone's /vendor/etc/aw882xx_acf.bin (bsd/dev/hakios.speaker.c,
 	# for sound=3): Android's own register values, which are not in the repository either

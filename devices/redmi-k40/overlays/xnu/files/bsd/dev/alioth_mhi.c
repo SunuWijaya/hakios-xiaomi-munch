@@ -70,10 +70,23 @@
 #define COMMAND_ELEMENTS        128
 #define CHANNEL_ENABLED         1
 #define CHANNEL_BURST_OFF       (2u << 8)
-#define COMMAND_MS              2000    /* kona-mhi.dtsi: mhi,timeout */
+#define CHANNEL_BURST_ON        (3u << 8)
+#define COMMAND_MS              5000    /* kona-mhi.dtsi: mhi,timeout (IP_HW0 may take >2s) */
 
-static const uint32_t event_elements[ALIOTH_MHI_EVENT_RINGS] = { 32, 256, 256 };
-static const uint32_t event_vectors[ALIOTH_MHI_EVENT_RINGS] = { 1, 2, 3 };       /* mhi,msi (polled all the same) */
+static const uint32_t event_elements[ALIOTH_MHI_EVENT_RINGS] = { 32, 256, 256, 32, 1024, 2048 };
+static const uint32_t event_vectors[ALIOTH_MHI_EVENT_RINGS] = { 1, 2, 3, 4, 5, 6 };       /* mhi,msi (polled all the same) */
+
+static unsigned
+event_ring_count(const struct alioth_mhi *host)
+{
+	return host->use_hw_events ? ALIOTH_MHI_EVENT_RINGS : 3;
+}
+
+static unsigned
+sw_event_ring_count(const struct alioth_mhi *host)
+{
+	return host->use_hw_events ? ALIOTH_MHI_EVENT_RINGS - ALIOTH_MHI_HW_EVENTS : 3;
+}
 
 static void
 write_barrier(void)
@@ -259,7 +272,7 @@ alioth_mhi_probe(struct alioth_mhi *host, const struct alioth_mhi_io *io)
 	say(host, "MHI: BHI, channel doorbells, event doorbells", host->bhi, host->channel_db, host->event_db);
 	if (length == UINT32_MAX || length < 0xa8 || length > io->bar_size || !in_bar(host, host->bhi, 0x40) ||
 	    !in_bar(host, host->channel_db, host->channels * 8) ||
-	    !in_bar(host, host->event_db, ALIOTH_MHI_EVENT_RINGS * 8) || rd(host, host->bhi + BHI_VERSION_MAJOR) == UINT32_MAX) {
+	    !in_bar(host, host->event_db, event_ring_count(host) * 8) || rd(host, host->bhi + BHI_VERSION_MAJOR) == UINT32_MAX) {
 		host->io = NULL;
 		return ENODEV;
 	}
@@ -401,35 +414,40 @@ alioth_mhi_ready(struct alioth_mhi *host, const struct alioth_mhi_known *known, 
 	say(host, "MHI: READY after ms; execution environment", ms, rd(host, host->bhi + BHI_EXECENV), 0);
 
 	if ((error = allocate(host, ALIOTH_MHI_CONTEXTS * CONTEXT_WORDS * 4, &host->channel_contexts)) != 0 ||
-	    (error = allocate(host, ALIOTH_MHI_EVENT_RINGS * CONTEXT_WORDS * 4, &host->event_contexts)) != 0 ||
+	    (error = allocate(host, event_ring_count(host) * CONTEXT_WORDS * 4, &host->event_contexts)) != 0 ||
 	    (error = allocate(host, CONTEXT_WORDS * 4, &host->command_context)) != 0 ||
 	    (error = ring_allocate(host, &host->commands, COMMAND_ELEMENTS)) != 0) {
 		return error;
 	}
 	memset(host->channel_contexts.bytes, 0, ALIOTH_MHI_CONTEXTS * CONTEXT_WORDS * 4);
-	memset(host->event_contexts.bytes, 0, ALIOTH_MHI_EVENT_RINGS * CONTEXT_WORDS * 4);
+	memset(host->event_contexts.bytes, 0, event_ring_count(host) * CONTEXT_WORDS * 4);
 	memset(host->command_context.bytes, 0, CONTEXT_WORDS * 4);
 	for (unsigned i = 0; i < count; i++) {
 		volatile uint32_t *c;
 
-		if (known[i].event_ring >= ALIOTH_MHI_EVENT_RINGS) {
+		if (known[i].event_ring >= event_ring_count(host)) {
 			return EINVAL;
 		}
 		c = context_of(&host->channel_contexts, known[i].number);
-		c[0] = CHANNEL_BURST_OFF;       /* disabled */
+		c[0] = known[i].number >= 100 ? CHANNEL_BURST_ON : CHANNEL_BURST_OFF; /* disabled */
 		c[1] = known[i].direction;
 		c[2] = known[i].event_ring;
 	}
-	for (unsigned i = 0; i < ALIOTH_MHI_EVENT_RINGS; i++) {
+	for (unsigned i = 0; i < event_ring_count(host); i++) {
 		struct alioth_mhi_ring *ring = &host->event[i];
 		volatile uint32_t *c = context_of(&host->event_contexts, i);
 
 		if ((error = ring_allocate(host, ring, event_elements[i])) != 0) {
 			return error;
 		}
-		/* all but one element free for the device (Linux: mhi_ready_state_transition) */
-		ring->wp = ring->dma.address + ring_length(ring) - 16;
-		c[0] = 0;                       /* no interrupt moderation */
+		/* Software event rings are armed at M0; hardware event rings (IP_HW0) wait until IP_HW0 opens. */
+		if (i < sw_event_ring_count(host)) {
+			ring->wp = ring->dma.address + ring_length(ring) - 16;
+			c[0] = 0;               /* no interrupt moderation */
+		} else {
+			ring->wp = ring->dma.address;
+			c[0] = 1u << 16;        /* intmod 1 ms */
+		}
 		c[1] = 1;                       /* a valid event ring */
 		c[2] = event_vectors[i];
 		set64(c, 3, ring->dma.address);
@@ -437,6 +455,7 @@ alioth_mhi_ready(struct alioth_mhi *host, const struct alioth_mhi_known *known, 
 		set64(c, 7, ring->dma.address);
 		set64(c, 9, ring->wp);
 	}
+	host->hw_events_ready = false;
 	{
 		volatile uint32_t *c = host->command_context.bytes;
 
@@ -450,7 +469,8 @@ alioth_mhi_ready(struct alioth_mhi *host, const struct alioth_mhi_known *known, 
 	sync(host, &host->command_context);
 	write_barrier();
 	config = rd(host, MHICFG);
-	wr(host, MHICFG, (config & 0xffff) | (uint32_t)ALIOTH_MHI_EVENT_RINGS << 16);
+	wr(host, MHICFG, (config & 0xffff) | (event_ring_count(host) << 16) |
+	    ((host->use_hw_events ? (uint32_t)ALIOTH_MHI_HW_EVENTS : 0u) << 24));
 	wr64(host, CCABAP, host->channel_contexts.address);
 	wr64(host, ECABAP, host->event_contexts.address);
 	wr64(host, CRCBAP, host->command_context.address);
@@ -459,7 +479,7 @@ alioth_mhi_ready(struct alioth_mhi *host, const struct alioth_mhi_known *known, 
 	wr64(host, MHIDATABASE, host->io->window_base);
 	wr64(host, MHIDATALIMIT, host->io->window_last);
 	write_barrier();
-	for (unsigned i = 0; i < ALIOTH_MHI_EVENT_RINGS; i++) {
+	for (unsigned i = 0; i < sw_event_ring_count(host); i++) {
 		wr64(host, host->event_db + i * 8, host->event[i].wp);
 	}
 	host->ready = true;
@@ -498,7 +518,40 @@ channel_doorbell(struct alioth_mhi *host, struct alioth_mhi_channel *c)
 	sync(host, &c->ring.dma);
 	sync(host, &host->channel_contexts);
 	write_barrier();
+	if (c->burst && !c->db_mode) {
+		return;
+	}
 	wr64(host, host->channel_db + c->number * 8, c->ring.wp);
+	if (c->burst) {
+		c->db_mode = false;
+	}
+}
+
+int
+alioth_mhi_enable_hw_events(struct alioth_mhi *host)
+{
+	if (host == NULL || host->io == NULL || !host->ready) {
+		return EINVAL;
+	}
+	if (host->hw_events_ready) {
+		return 0;
+	}
+	if (!host->use_hw_events) {
+		return ENOTSUP;
+	}
+	for (unsigned i = sw_event_ring_count(host); i < event_ring_count(host); i++) {
+		struct alioth_mhi_ring *ring = &host->event[i];
+		volatile uint32_t *c = context_of(&host->event_contexts, i);
+
+		ring->rp = ring->dma.address;
+		ring->wp = ring->dma.address + ring_length(ring) - 16;
+		set64(c, 9, ring->wp);
+		sync(host, &host->event_contexts);
+		write_barrier();
+		wr64(host, host->event_db + i * 8, ring->wp);
+	}
+	host->hw_events_ready = true;
+	return 0;
 }
 
 /* an empty buffer for the device at the ring's write end: the slot of the same index */
@@ -526,6 +579,7 @@ transfer_done(struct alioth_mhi *host, unsigned number, uint64_t pointer, unsign
 	}
 	if (code == CODE_OOB || code == CODE_DB_MODE) {
 		/* the device went back to waiting for doorbells: ring again if it has work */
+		c->db_mode = true;
 		if (c->ring.wp != c->ring.rp) {
 			channel_doorbell(host, c);
 		}
@@ -553,7 +607,7 @@ transfer_done(struct alioth_mhi *host, unsigned number, uint64_t pointer, unsign
 
 		if (good && c->receive != NULL) {
 			c->receive(c->receive_context, number, (const uint8_t *)c->buffers.bytes + (size_t)index * c->slot, n,
-			    last && code == CODE_EOT);
+			    last && (code == CODE_EOT || (c->burst && code == CODE_EOB)));
 		}
 		c->ring.rp = ring_next(&c->ring, at);
 		post_buffer(c);
@@ -575,6 +629,17 @@ event(struct alioth_mhi *host, uint64_t pointer, uint32_t w0, uint32_t w1)
 	case TYPE_STATE:
 		host->state = w0 >> 24;
 		say(host, "MHI: the device is in state", host->state, 0, 0);
+		if (host->state == STATE_M0) {
+			for (unsigned i = 0; i < ALIOTH_MHI_OPEN; i++) {
+				struct alioth_mhi_channel *hc = &host->open[i];
+				if (hc->open && hc->burst) {
+					hc->db_mode = true;
+					if (hc->ring.wp != hc->ring.rp) {
+						channel_doorbell(host, hc);
+					}
+				}
+			}
+		}
 		return 0;
 	case TYPE_EE:
 		host->ee = host->ee_event = w0 >> 24;
@@ -661,8 +726,12 @@ alioth_mhi_poll(struct alioth_mhi *host)
 		host->poisoned = true;
 		return EIO;
 	}
-	for (unsigned r = 0; r < ALIOTH_MHI_EVENT_RINGS; r++) {
-		int error = service(host, r);
+	for (unsigned r = 0; r < event_ring_count(host); r++) {
+		int error;
+		if (r >= sw_event_ring_count(host) && !host->hw_events_ready) {
+			continue;
+		}
+		error = service(host, r);
 
 		if (error != 0) {
 			host->poisoned = true;
@@ -714,8 +783,16 @@ command(struct alioth_mhi *host, unsigned type, unsigned number)
 		}
 		host->io->delay_us(host->io->context, 1000);
 	}
-	say(host, "MHI: A COMMAND WAS NOT ANSWERED: type, channel, status", type, number, rd(host, MHISTATUS));
-	host->poisoned = true;
+	uint32_t st = rd(host, MHISTATUS);
+	say(host, "MHI: A COMMAND WAS NOT ANSWERED: type, channel, status", type, number, st);
+	/* Deferrable IP_HW0 channel startup should not poison a live M0 AMSS link if it timed out. */
+	if (type == TYPE_START_CHANNEL && number >= 100 && st != UINT32_MAX && !(st & STATUS_SYSERR) &&
+	    STATE_OF(st) == STATE_M0) {
+		host->commands.rp = after;
+		host->command_pending = UINT64_MAX;
+	} else {
+		host->poisoned = true;
+	}
 	return ETIMEDOUT;
 }
 
@@ -728,7 +805,7 @@ alioth_mhi_open(struct alioth_mhi *host, unsigned number, unsigned direction, un
 	int error;
 
 	if (host == NULL || host->io == NULL || number >= ALIOTH_MHI_CONTEXTS || number >= host->channels ||
-	    (direction != ALIOTH_MHI_TO_DEVICE && direction != ALIOTH_MHI_FROM_DEVICE) || event_ring >= ALIOTH_MHI_EVENT_RINGS ||
+	    (direction != ALIOTH_MHI_TO_DEVICE && direction != ALIOTH_MHI_FROM_DEVICE) || event_ring >= event_ring_count(host) ||
 	    elements < 2 || elements > 1024 || slot == 0 || slot > 0xffff) {
 		return EINVAL;
 	}
@@ -760,11 +837,13 @@ alioth_mhi_open(struct alioth_mhi *host, unsigned number, unsigned direction, un
 	c->slot = slot;
 	c->receive = receive;
 	c->receive_context = receive_context;
+	c->burst = number >= 100;
+	c->db_mode = true;
 	context = context_of(&host->channel_contexts, number);
 	for (unsigned i = 0; i < CONTEXT_WORDS; i++) {
 		context[i] = 0;
 	}
-	context[0] = CHANNEL_ENABLED | CHANNEL_BURST_OFF;
+	context[0] = CHANNEL_ENABLED | (c->burst ? CHANNEL_BURST_ON : CHANNEL_BURST_OFF);
 	context[1] = direction;
 	context[2] = event_ring;
 	set64(context, 3, c->ring.dma.address);
@@ -849,6 +928,9 @@ alioth_mhi_send(struct alioth_mhi *host, unsigned number, const void *bytes, uin
 			if (ring_room(&c->ring) != 0) {
 				break;
 			}
+			if (timeout_ms == 0) {
+				return EAGAIN;
+			}
 			if (ms++ == timeout_ms) {
 				say(host, "MHI: THE DEVICE TAKES NOTHING MORE: channel, done", number, c->done, 0);
 				host->poisoned = true;
@@ -881,6 +963,21 @@ alioth_mhi_send(struct alioth_mhi *host, unsigned number, const void *bytes, uin
 		channel_doorbell(host, c);
 		p += n;
 		length -= n;
+	}
+	return 0;
+}
+
+uint32_t
+alioth_mhi_tx_room(const struct alioth_mhi *host, unsigned number)
+{
+	if (host == NULL || host->io == NULL || host->poisoned || !host->ready) {
+		return 0;
+	}
+	for (unsigned i = 0; i < ALIOTH_MHI_OPEN; i++) {
+		if (host->open[i].open && host->open[i].number == number &&
+		    host->open[i].direction == ALIOTH_MHI_TO_DEVICE) {
+			return ring_room(&host->open[i].ring);
+		}
 	}
 	return 0;
 }

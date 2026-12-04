@@ -14,8 +14,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define ALIOTH_MHI_EVENT_RINGS  3               /* 0 control, 1 and 2 data: kona-mhi.dtsi's first three */
-#define ALIOTH_MHI_OPEN         6               /* channels open at once */
+#define ALIOTH_MHI_EVENT_RINGS  6               /* 0 control, 1..3 data, 4..5 hardware IP_HW0 (100/101) */
+#define ALIOTH_MHI_HW_EVENTS    2               /* trailing hardware event rings (NER - NHWER .. NER - 1) */
+#define ALIOTH_MHI_OPEN         10              /* channels open at once */
 #define ALIOTH_MHI_CONTEXTS     256             /* channel contexts: the most MHICFG can count */
 
 /* execution environments, BHI's EXECENV */
@@ -61,7 +62,7 @@ struct alioth_mhi_ring {
 };
 
 struct alioth_mhi_channel {
-	bool open;
+	bool open, db_mode, burst;
 	uint8_t number, direction, event_ring;
 	uint32_t slot;                          /* bytes of each element's buffer */
 	struct alioth_mhi_ring ring;
@@ -81,7 +82,7 @@ struct alioth_mhi {
 	uint32_t bhi, channel_db, event_db, channels;
 	uint32_t state, ee;                     /* as the device last said: MHI state, execution environment */
 	uint32_t ee_events, ee_event;           /* EE events seen, and the last one's environment (ee may come from BHI) */
-	bool poisoned, ready;
+	bool poisoned, ready, use_hw_events, hw_events_ready;
 	uint64_t command_pending;
 	int command_code;
 	uint32_t events, bandwidth_requests, sequence;
@@ -106,6 +107,8 @@ int alioth_mhi_close(struct alioth_mhi *, unsigned channel);
 /* Bytes to the device; `last` ends a transfer. Waits up to timeout_ms for room. */
 int alioth_mhi_send(struct alioth_mhi *, unsigned channel, const void *, uint32_t, bool last, unsigned timeout_ms);
 /* Everything the device has reported so far (receive callbacks run from here; they must not call into the host). */
+int alioth_mhi_enable_hw_events(struct alioth_mhi *);
+uint32_t alioth_mhi_tx_room(const struct alioth_mhi *, unsigned channel);
 int alioth_mhi_poll(struct alioth_mhi *);
 int alioth_mhi_wait_ee(struct alioth_mhi *, uint32_t ee, unsigned timeout_ms);
 

@@ -11,6 +11,10 @@ How to use
 
 启动-超广角.bat / 启动-微距.bat: the same, with the ultra-wide or the macro camera as Camera.app's back camera.
 
+start-nobaseband.bat: the same boot, with the baseband driver left out (its arguments are removed from the
+kernel's command line). If a baseband change stops the system from booting, this one still starts iOS -- without
+cellular -- and shows whether the modem driver is what hung the boot.
+
 Nothing on the phone is flashed or erased; Android and its data are untouched. iOS keeps its own data in RAM, so
 every boot starts fresh. apps\: IPAs installed at every boot (see apps\说明.txt).
 
