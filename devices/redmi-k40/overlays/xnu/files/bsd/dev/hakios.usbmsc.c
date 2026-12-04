@@ -323,10 +323,13 @@ static struct {
 	unsigned parts;                         /* part[0] the whole disk, 1..parts-1 its partitions */
 	void *bnode[MSC_PARTS], *cnode[MSC_PARTS];
 	void *media[MSC_PARTS];                 /* usb_live=1: its IOMedia in the IOKit registry (iokit/Kernel/hakios.media.cpp) */
+	void *lbnode[MSC_PARTS], *lcnode[MSC_PARTS];    /* usb_live=1: the same as disk9[sN] / rdisk9[sN] */
 	uint32_t generation;
 	bool writable;
+	bool live;                              /* usb_live=1 (read at each attach) */
 } disk;
 static int msc_bmajor = -1, msc_cmajor = -1;
+#define MSC_LIVE_DISK   9                       /* usb_live=1: /dev/disk9[sN], for iOS's external-drive chain */
 
 extern void *hakios_media_publish(const char *bsd_name, uint64_t bytes, uint32_t block, int whole, int writable,
     int major, int minor);
@@ -603,14 +606,31 @@ disk_attach(usbdev_t *dev)
 		if (PE_parse_boot_argn("usb_live", &live, sizeof(live)) && live == 1) {
 			owner = 501;
 		}
+		disk.live = live == 1;
 		disk.bnode[p] = devfs_make_node(makedev(msc_bmajor, p), DEVFS_BLOCK, owner, GID_OPERATOR, 0640, "%s", name);
 		disk.cnode[p] = devfs_make_node(makedev(msc_cmajor, p), DEVFS_CHAR, owner, GID_OPERATOR, 0640, "r%s", name);
 		/*
-		 * (12-04) usb_live=1: and an IOMedia by that BSD name -- UVFSService (userfsd's per-disk host) finds a disk in
-		 * IOKit before it opens /dev/r<name>; without one it takes the name for a disk-image file (EINVAL)
+		 * (12-04) usb_live=1: the same device under a second, iPhone-style name too -- /dev/disk9 and disk9sN (block)
+		 * and rdisk9 / rdisk9sN (raw) -- with an IOMedia by that BSD name. UVFSService (userfsd's per-disk host) takes
+		 * a name for a disk only if it starts with "disk" (-[LiveFSRawDevice initDeviceWithName:]: hasPrefix:@"disk",
+		 * else it is a disk-image FILE: EINVAL for ours, run 104045); then it has userfs_helper open /dev/r<name> and
+		 * finds the disk in IOKit by that name. disk9: the phone has no /dev/disk* of its own (the ufs driver names
+		 * its nodes otherwise), and a high number keeps clear of what iOS takes disk0.. for. usbdisk0* stay, for
+		 * usbmount.
 		 */
 		if (live == 1) {
-			disk.media[p] = hakios_media_publish(name, disk.part[p].count * disk.native, disk.native, p == 0,
+			char live_name[32];
+
+			if (p == 0) {
+				snprintf(live_name, sizeof(live_name), "disk%d", MSC_LIVE_DISK);
+			} else {
+				snprintf(live_name, sizeof(live_name), "disk%ds%u", MSC_LIVE_DISK, p);
+			}
+			disk.lbnode[p] = devfs_make_node(makedev(msc_bmajor, p), DEVFS_BLOCK, owner, GID_OPERATOR, 0640, "%s",
+			    live_name);
+			disk.lcnode[p] = devfs_make_node(makedev(msc_cmajor, p), DEVFS_CHAR, owner, GID_OPERATOR, 0640, "r%s",
+			    live_name);
+			disk.media[p] = hakios_media_publish(live_name, disk.part[p].count * disk.native, disk.native, p == 0,
 			    disk.writable, msc_bmajor, (int)p);
 		}
 	}
@@ -638,7 +658,13 @@ disk_detach(usbdev_t *dev)
 		if (disk.cnode[p] != NULL) {
 			devfs_remove(disk.cnode[p]);
 		}
-		disk.bnode[p] = disk.cnode[p] = NULL;
+		if (disk.lbnode[p] != NULL) {
+			devfs_remove(disk.lbnode[p]);
+		}
+		if (disk.lcnode[p] != NULL) {
+			devfs_remove(disk.lcnode[p]);
+		}
+		disk.bnode[p] = disk.cnode[p] = disk.lbnode[p] = disk.lcnode[p] = NULL;
 	}
 	disk.generation++;
 	lp_say("usbmsc: the disk is gone (%llu reads, %llu MB; %llu writes, %llu MB; %llu errors)\n",
@@ -795,7 +821,12 @@ msc_open(dev_t dev, int flags, __unused int devtype, __unused proc_t p)
 		return ENXIO;
 	}
 	if ((flags & FWRITE) && !disk.writable) {
-		return EROFS;
+		/*
+		 * (12-04) usb_live=1: EACCES, as Apple's IOMediaBSDClient answers a write open of a read-only medium --
+		 * UVFSService (via userfs_helper) opens /dev/rdiskN read-write first and tries read only ONLY after EACCES
+		 * (run 110935: EROFS ended it, "rawDeviceInit:failOpen ... 30")
+		 */
+		return disk.live ? EACCES : EROFS;
 	}
 	return 0;
 }
