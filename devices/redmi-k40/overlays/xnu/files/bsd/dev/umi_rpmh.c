@@ -560,6 +560,28 @@ out:
 	return error;
 }
 
+/*
+ * (12-04) alioth: the PM8150B PD PHY's supply (hakios.pd.c, usb_pd=1): vdd-pdphy = PM8150 L2 ("ldoa2") at the device
+ * tree's 3.072 V, PMIC5 LDO high power mode (Linux's PD PHY driver asks 3 mA of it), enabled. Held until reset.
+ */
+int umi_rpmh_pdphy_ldo(void);
+
+int
+umi_rpmh_pdphy_ldo(void)
+{
+	if (!rh_take()) return EBUSY;
+	int error = EIO;
+	uint32_t address = 0;
+	if (rh_poisoned) goto out;
+	error = rh_map();
+	if (!error) error = rh_lookup("ldoa2", &address);
+	if (!error) error = rh_send_state(address, 3072, true, true);
+	printf("UMI RPMH: PD PHY ldoa2 3072 mV enable error=%d\n", error);
+out:
+	__atomic_store_n(&rh_lock, 0, __ATOMIC_RELEASE);
+	return error;
+}
+
 int
 umi_rpmh_vreg_enable(const char *res, unsigned mv)
 {

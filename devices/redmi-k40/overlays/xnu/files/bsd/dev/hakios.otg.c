@@ -311,6 +311,72 @@ spmi_write(struct peripheral *p, uint8_t reg, uint8_t value, bool restoring)
 	return true;
 }
 
+/* ---- usb_pd=1 (12-04): the PD PHY's registers for hakios.pd.c, its own short list -------------------------------- */
+
+/*
+ * The PD PHY (PM8150B 0x1700) written only here and only these: the interrupt type/polarity/clear registers 0x11-0x14
+ * (never INT_EN 0x15: nothing is routed to an interrupt, hakios.pd.c polls the latched bits), MSG_CONFIG..FRAME_FILTER
+ * 0x40-0x4c and the transmit buffer 0x60-0x7f. No read back (the buffer and the clear register do not read back as
+ * written); a dropped transfer asked for again, as above.
+ */
+static bool pd_writes;                  /* usb_pd=1 and the PD PHY's channel ours to write */
+
+bool hakios_otg_pdphy_read(uint8_t reg, uint8_t *bytes, uint32_t count);
+bool hakios_otg_pdphy_write(uint8_t reg, uint8_t value);
+int hakios_otg_typec_sink(void);
+extern bool hakios_pd_host(void);
+extern void hakios_pd_start(void);
+extern void hakios_pd_stop(void);
+
+bool
+hakios_otg_pdphy_read(uint8_t reg, uint8_t *bytes, uint32_t count)
+{
+	return count >= 1 && count <= 8 && spmi_read(&pdphy, reg, bytes, count);
+}
+
+bool
+hakios_otg_pdphy_write(uint8_t reg, uint8_t value)
+{
+	const char *problem = NULL;
+	bool allowed = (reg >= 0x11 && reg <= 0x14) || (reg >= 0x40 && reg <= 0x4c) || (reg >= 0x60 && reg <= 0x7f);
+
+	if (!pd_writes || !allowed || pdphy.write == 0) {
+		say("pd: PD PHY %#04x <- %#04x refused (%s)\n", reg, value, allowed ? "not ours to write" : "not on the list");
+		return false;
+	}
+	if (((rd(arb_core + ARB_CHANNEL(pdphy.channel)) >> 8) & 0xfff) != pdphy.id) {
+		say("pd: the arbiter's channel is no longer the PD PHY's: not written\n");
+		return false;
+	}
+	for (int tries = 0; tries < 3; tries++) {
+		lock();
+		wr(pdphy.write + CHANNEL_WDATA0, value);
+		wr(pdphy.write + CHANNEL_COMMAND, COMMAND_WRITE | (uint32_t)reg << 4);
+		problem = wait_done(pdphy.write);
+		unlock();
+		if (problem == NULL || strcmp(problem, DROPPED) != 0) {
+			break;
+		}
+	}
+	if (problem != NULL) {
+		say("pd: PD PHY %#04x <- %#04x: %s\n", reg, value, problem);
+		return false;
+	}
+	return true;
+}
+
+/* 1: attached with this phone the sink (a source's Rp: a charger, a computer, a charging hub); 0: not; -1: unread */
+int
+hakios_otg_typec_sink(void)
+{
+	uint8_t misc = 0xff;
+
+	if (!typec.found || !spmi_read(&typec, 0x0b, &misc, 1)) {
+		return -1;
+	}
+	return (misc & 0x41) == 0x01;   /* MISC_STATUS: [0] attached, [6] this phone the source */
+}
+
 static void
 find_channel(struct peripheral *p, uint32_t channels)
 {
@@ -701,7 +767,12 @@ role_step(const struct state *s)
 {
 	bool device_on_port = dual_role && s->tc[3] != 0xff && (s->tc[3] & 0x20) != 0 && s->tc[5] != 0xff &&
 	    (s->tc[5] & 0x41) == 0x41 && s->tc[2] != 0xff && (s->tc[2] & 0x0c) != 0;
-	enum role want = device_on_port ? ROLE_HOST : ROLE_DEVICE;
+	/*
+	 * (12-04, usb_pd=1) or: the sink of a charging USB-C hub that has made this phone the data host (DFP) by a PD
+	 * DR_Swap (hakios.pd.c) -- charged and the host at once; the hub's devices are then this phone's
+	 */
+	bool pd_host = pd_writes && hakios_pd_host();
+	enum role want = device_on_port || pd_host ? ROLE_HOST : ROLE_DEVICE;
 
 	if (want == role || !host_started) {
 		role_looks = 0;
@@ -712,7 +783,11 @@ role_step(const struct state *s)
 	}
 	role_looks = 0;
 	role = want;
-	if (want == ROLE_HOST) {
+	if (want == ROLE_HOST && pd_host && !device_on_port) {
+		note("usb: the charging hub made this phone the USB host (PD DR_Swap): host mode while charged");
+		hakios_usb_device_pause(true);
+		hakios_usbhost_role(true);
+	} else if (want == ROLE_HOST) {
 		note("usb: a device on the port (%s): host mode", partner(s->tc[2]));
 		hakios_usb_device_pause(true);          /* (the device side stopped first: one owner at a time) */
 		hakios_usbhost_role(true);
@@ -771,6 +846,18 @@ otg_thread(__unused void *parameter, __unused wait_result_t result)
 	}
 	if (!pmic_ok) {
 		say("otg: the Type-C port, the OTG boost or the USB input has no channel: the PMIC is not looked at again\n");
+	}
+	/* (12-04) usb_pd=1: the PD PHY's channel mapped for writing too, and hakios.pd.c's thread started (off: untouched) */
+	uint32_t pd_arg = 0;
+
+	if (level >= 2 && pmic_ok && auto_roles && PE_parse_boot_argn("usb_pd", &pd_arg, sizeof(pd_arg)) && pd_arg != 0) {
+		pdphy.write = pdphy.found && pdphy.writable ? ml_io_map(ARB_CHNLS_PHYS + 0x10000UL * pdphy.channel, 0x1000) : 0;
+		if (pdphy.write == 0) {
+			say("pd: usb_pd=%u but the PD PHY's channel is not ours to write: no PD this run\n", pd_arg);
+		} else {
+			pd_writes = true;
+			hakios_pd_start();
+		}
 	}
 	PE_parse_boot_argn("otg_xhci", &xhci_wanted, sizeof(xhci_wanted));
 	if (!dwc_readable()) {
@@ -866,6 +953,9 @@ hakios_otg_quiesce(void)
 	}
 	leaving = true;
 	hakios_usbhost_quiesce();       /* (the xHCI halted and the controller as found, first) */
+	if (pd_writes) {
+		hakios_pd_stop();       /* (usb_pd=1: the PD PHY off -- its enable and frame filter 0 -- for the loader) */
+	}
 	say("otg: what this run saw (%llu looks, %llu changes, %llu reads failed; the last %u kept):\n", (unsigned long long)polls,
 	    (unsigned long long)changes, (unsigned long long)failures, noted < NOTES ? noted : NOTES);
 	for (unsigned i = noted > NOTES ? noted - NOTES : 0; i < noted; i++) {

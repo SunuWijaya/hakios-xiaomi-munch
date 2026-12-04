@@ -1,6 +1,6 @@
 --- a/bsd/conf/files
 +++ b/bsd/conf/files
-@@ -112,6 +112,101 @@
+@@ -112,6 +112,103 @@
  bsd/dev/hakios.input.c		standard
  bsd/dev/hakios.virtio_input.c	standard
  bsd/dev/hakios.goodix.c	standard
@@ -17,6 +17,8 @@
 +bsd/dev/hakios.usb.c		standard
 +bsd/dev/hakios.dwc3.c		standard
 +bsd/dev/hakios.otg.c		standard
++bsd/dev/hakios.pd.c		standard
++bsd/dev/hakios.pd_pe.c		standard
 +bsd/dev/hakios.lp.xhci.c		standard
 +bsd/dev/hakios.lp.xhci_commands.c		standard
 +bsd/dev/hakios.lp.xhci_devconf.c		standard
@@ -102,7 +104,7 @@
  bsd/dev/hakios.buttons.c	standard
  bsd/dev/hakios.battery.c	standard
  bsd/dev/hakios.ufs.c	standard
-@@ -639,3 +734,11 @@
+@@ -639,3 +736,11 @@
  bsd/skywalk/packet/pbufpool.c			optional skywalk
  bsd/skywalk/packet/pbufpool_kern.c		optional skywalk
  bsd/dev/cpu_copy_in_cksum_gen.c			optional skywalk
@@ -599,3 +601,110 @@ diff --git a/bsd/vfs/vfs_syscalls.c b/bsd/vfs/vfs_syscalls.c
  	}
  	} /* end switch stmt */
  
+diff --git a/iokit/Kernel/IOUserClient.cpp b/iokit/Kernel/IOUserClient.cpp
+--- a/iokit/Kernel/IOUserClient.cpp
++++ b/iokit/Kernel/IOUserClient.cpp
+@@ -2599,6 +2599,79 @@
+ 	return internal_io_service_match_property_table(service, matching, matchingCnt, matches);
+ }
+ 
++/*
++ * hakios (2026-12-04): what user space looks for in IOKit and does not find -- one line per different lookup (its
++ * matching keys, the program), 256 at most, for the census of what iOS wants from a kernel that has only our
++ * stand-ins (work/notes/kernel-gaps-1204.md): a daemon that finds nothing often says nothing. Diagnostic, so on by
++ * default; boot-arg iokit_miss=0: off.
++ */
++static volatile UInt32 hakios_miss_seen[256];
++static int hakios_miss_on = -1;
++
++static void
++hakios_iokit_miss(OSDictionary * dict, const char * how)
++{
++	char key[200], name[32];
++	size_t at = 0;
++	UInt32 hash;
++	unsigned slot;
++
++	if (hakios_miss_on < 0) {
++		int on = 1;
++
++		(void) PE_parse_boot_argn("iokit_miss", &on, sizeof(on));
++		hakios_miss_on = on != 0;
++	}
++	if (!hakios_miss_on || dict == NULL) {
++		return;
++	}
++	key[0] = 0;
++	OSCollectionIterator * keys = OSCollectionIterator::withCollection(dict);
++	const OSSymbol * k;
++
++	while (keys != NULL && (k = OSDynamicCast(OSSymbol, keys->getNextObject())) != NULL && at < sizeof(key) - 8) {
++		OSObject * v = dict->getObject(k);
++		OSString * s = OSDynamicCast(OSString, v);
++		OSNumber * n = OSDynamicCast(OSNumber, v);
++		int wrote;
++
++		if (s != NULL) {
++			wrote = snprintf(key + at, sizeof(key) - at, "%s%s=%s", at ? ", " : "", k->getCStringNoCopy(), s->getCStringNoCopy());
++		} else if (n != NULL) {
++			wrote = snprintf(key + at, sizeof(key) - at, "%s%s=%llu", at ? ", " : "", k->getCStringNoCopy(),
++			    n->unsigned64BitValue());
++		} else {
++			wrote = snprintf(key + at, sizeof(key) - at, "%s%s=(%s)", at ? ", " : "", k->getCStringNoCopy(),
++			    v != NULL ? v->getMetaClass()->getClassName() : "null");
++		}
++		at = wrote > 0 ? at + (size_t)wrote : at;
++		if (at >= sizeof(key)) {
++			at = sizeof(key) - 1;
++		}
++	}
++	if (keys != NULL) {
++		keys->release();
++	}
++	proc_selfname(name, sizeof(name));
++	hash = os_hash_jenkins(key, strlen(key)) ^ os_hash_jenkins(name, strlen(name));
++	if (hash == 0) {
++		hash = 1;
++	}
++	for (slot = 0; slot < 256; slot++) {
++		if (hakios_miss_seen[slot] == hash) {
++			return;                                 /* (said once already) */
++		}
++		if (hakios_miss_seen[slot] == 0 && OSCompareAndSwap(0, hash, &hakios_miss_seen[slot])) {
++			break;
++		}
++	}
++	if (slot == 256) {
++		return;                                         /* (256 said: no more) */
++	}
++	IOLog("iokit_miss: %s[%d] %s: nothing matches {%s}%s\n", name, proc_selfpid(), how, key,
++	    slot == 255 ? " (the 256th: no more are said)" : "");
++}
++
+ static kern_return_t
+ internal_io_service_get_matching_services(
+ 	mach_port_t main_port,
+@@ -2619,7 +2692,12 @@
+ 
+ 	if ((dict = OSDynamicCast( OSDictionary, obj))) {
+ 		IOTaskRegistryCompatibilityMatching(current_task(), dict);
+-		*existing = IOUserIterator::withIterator(IOService::getMatchingServices( dict ));
++		OSIterator * found = IOService::getMatchingServices( dict );
++
++		if (found == NULL) {
++			hakios_iokit_miss(dict, "IOServiceGetMatchingServices");
++		}
++		*existing = IOUserIterator::withIterator(found);
+ 		kr = kIOReturnSuccess;
+ 	} else {
+ 		kr = kIOReturnBadArgument;
+@@ -2704,6 +2782,9 @@
+ 		IOTaskRegistryCompatibilityMatching(current_task(), dict);
+ 		*service = IOService::copyMatchingService( dict );
+ 		kr = *service ? kIOReturnSuccess : kIOReturnNotFound;
++		if (*service == NULL) {
++			hakios_iokit_miss(dict, "IOServiceGetMatchingService");
++		}
+ 	} else {
+ 		kr = kIOReturnBadArgument;
+ 	}
