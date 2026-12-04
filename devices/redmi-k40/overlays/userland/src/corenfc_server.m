@@ -50,6 +50,7 @@ extern int proc_pidpath(int pid, void *buffer, uint32_t size);
 @protocol CNClientCallbacks
 - (void)didStartSession:(NSError *)error;
 - (void)didDetectTags:(NSArray *)tags connectedTagIndex:(unsigned long long)index;
+- (void)didUIControllerInvalidate:(NSError *)error;
 @end
 
 /* CoreNFC's interface classes answer +interface with their NSXPCInterface */
@@ -630,6 +631,12 @@ historical_bytes(const struct hakios_nfc_card *c)
 		}
 		say("endSession: replied");
 	}
+	/* (as nfcd when its sheet goes away: CoreNFC's -[NFCReaderSession didUIControllerInvalidate:] is what calls the
+	   app's readerSession:didInvalidateWithError: -- invalidateSession itself passes activateCallback:NO. In a session
+	   that is already ending it takes the code it stored (200, user canceled, for invalidateSession); otherwise our
+	   error's code 48 maps to 200. Run 104252: without this the app never heard its session end.) */
+	[self.callbacks didUIControllerInvalidate:[NSError errorWithDomain:@"com.apple.nfcd" code:48 userInfo:nil]];
+	say("endSession: the client told its session is over (didUIControllerInvalidate:)");
 	dispatch_async(nfc_queue, ^{
 		device_close();
 		self.tag = nil;

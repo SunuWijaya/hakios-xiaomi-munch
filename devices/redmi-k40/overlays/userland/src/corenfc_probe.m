@@ -13,7 +13,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-static int done;
+static int done;               /* didInvalidateWithError: came */
+static int finished;           /* the probe ended the session itself (after PASS / FAIL) */
+static NSDate *finished_at;
 
 @interface Probe : NSObject <NFCTagReaderSessionDelegate>
 @end
@@ -37,7 +39,8 @@ static int done;
 {
 	printf("probe: %s\n", ok ? "PASS -- the card answered through Core NFC" : "FAIL");
 	fflush(stdout);
-	[session invalidateSession];
+	finished = 1;
+	[session invalidateSession];      /* (then Core NFC must call didInvalidateWithError: with 200, user canceled) */
 }
 
 - (void)tagReaderSession:(NFCTagReaderSession *)session didDetectTags:(NSArray<__kindof id<NFCTag>> *)tags
@@ -115,8 +118,16 @@ main(int argc, char **argv)
 
 		while (!done && [until timeIntervalSinceNow] > 0) {
 			[[NSRunLoop mainRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.2]];
+			if (finished && finished_at == nil) {
+				finished_at = [NSDate date];
+			}
+			if (finished_at != nil && -[finished_at timeIntervalSinceNow] > 5) {
+				break;
+			}
 		}
-		if (!done) {
+		if (!done && finished) {
+			printf("probe: the session ended, but Core NFC did not call didInvalidateWithError: in 5 s\n");
+		} else if (!done) {
 			printf("probe: no result in %d s\n", seconds);
 			[session invalidateSession];
 		}
