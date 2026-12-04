@@ -7,7 +7,9 @@
  *              clock; 1 MHz under Android). Done by hand here, as hakios.haptic.c does its bus: the two pins
  *              taken for each transaction and given back as they were found, at 100 kHz at most -- so neither the
  *              serial engine's I2C firmware nor its clock is needed.
- *   VEN        GPIO 83, the chip's enable: low = off. Out of the bootloader it is low: the chip is off in iOS.
+ *   VEN        GPIO 83, the chip's enable: low = off. Out of the bootloader it is HIGH (run 005753, 12-05: an
+ *              output, high): the chip is on, idle, through an iOS run unless nfc=N switches it off. It
+ *              sends nothing and has no RF field without a host's RF_DISCOVER.
  *   FIRM       GPIO 110, download mode for the chip's firmware when high. NEVER raised here: held low before the
  *              chip is switched on, and the switching-on refused if it does not read low.
  *   IRQ        GPIO 111, high while the chip has a packet for us (polled, not an interrupt)
@@ -25,7 +27,7 @@
  *
  * Volatile only, whatever asks: no firmware download (FIRM stays low), no CORE_SET_CONFIG or proprietary writes,
  * no NFCEE or secure element, no card emulation, no RF field in step 1. At the run's end (and on a panic's way out)
- * VEN goes low: the chip off, as the bootloader left it.
+ * VEN goes low: the chip off (the bootloader leaves it on; Android's driver switches it itself after the reboot).
  */
 #include <kern/clock.h>
 #include <kern/thread.h>
