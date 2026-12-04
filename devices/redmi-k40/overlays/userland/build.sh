@@ -168,7 +168,8 @@ INJECT=${INJECT-"/redwood/lib/libhakios.dylib backboardd containermanagerd conta
 /redwood/lib/libhakios.search.dylib searchd
 /redwood/lib/libhakios.lsd.dylib lsd
 /redwood/lib/libhakios.mad.dylib apsd
-/redwood/lib/libhakios.fpd.dylib fileproviderd"}
+/redwood/lib/libhakios.fpd.dylib fileproviderd
+/redwood/lib/libhakios.uvfs.dylib UVFSService"}
 [ "${BLUETOOTH-0}" != 1 ] || INJECT="$INJECT
 /redwood/lib/libhakios.bluetooth.dylib bluetoothd
 /redwood/lib/libhakios.bthid.dylib BTLEServer bluetoothd"
@@ -365,6 +366,10 @@ if [ -d $IOS/rootfs/usr/lib ]; then
 		# test takes APFS only) -- without it no provider has a domain: no "On My iPhone" (src/inject_fpd.m; fpd_hfs=0)
 		$DYN -dynamiclib -framework Foundation -install_name /redwood/lib/libhakios.fpd.dylib \
 			-o obj/libhakios.fpd.dylib src/inject_fpd.m
+		# ... and inside UVFSService (12-04, usb_live=1 only): userfsd's per-disk host makes a USB disk's volume
+		# without lifs.kext -- its "grant the kext the device" step answered done (src/inject_uvfs.m)
+		$DYN -dynamiclib -framework Foundation -install_name /redwood/lib/libhakios.uvfs.dylib \
+			-o obj/libhakios.uvfs.dylib src/inject_uvfs.m
 		# ... and inside SpringBoard again: what the lock screen's Now Playing platter holds, which this port draws
 		# empty (src/inject_np.m; boot-arg np_probe, off by default)
 		$DYN -dynamiclib -fobjc-arc -framework Foundation -framework UIKit -framework QuartzCore \
@@ -509,6 +514,7 @@ if [ -d $IOS/rootfs/usr/lib ]; then
 	[ -f obj/libhakios.lsd.dylib ] && cp obj/libhakios.lsd.dylib root/lib/
 	[ -f obj/libhakios.mad.dylib ] && cp obj/libhakios.mad.dylib root/lib/
 	[ -f obj/libhakios.fpd.dylib ] && cp obj/libhakios.fpd.dylib root/lib/
+	[ -f obj/libhakios.uvfs.dylib ] && cp obj/libhakios.uvfs.dylib root/lib/
 	[ -f obj/libhakios.np.dylib ] && cp obj/libhakios.np.dylib root/lib/
 	[ -f obj/libhakios.tweaks.dylib ] && cp obj/libhakios.tweaks.dylib root/lib/
 	if [ -f obj/HakiosAudio ]; then

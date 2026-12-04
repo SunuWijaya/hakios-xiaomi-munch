@@ -77,7 +77,8 @@ main(int argc, char **argv)
 		if (mount) {
 			argv++, argc--;
 		}
-		NSMutableArray<NSString *> *names = [NSMutableArray array];
+		NSMutableArray<NSString *> *names = [NSMutableArray array], *loaded = [NSMutableArray array];
+		NSMutableArray<NSString *> *unmount = [NSMutableArray array];
 		void (^list)(const char *) = ^(const char *when) {
 			__block NSArray *volumes = nil;
 			__block id answer = nil;
@@ -111,6 +112,21 @@ main(int argc, char **argv)
 			__block NSError *e = nil;
 
 			/*
+			 * "--name VOLUME[=DISPLAY]": a volume userfsd has already (a second loadVolumes answers nothing) to mount too;
+			 * "--unmount VOLUME": unmounted (our stand-in removes its Files domain). userfsd knows a volume by its UUID
+			 * (`volumes:` answers UUID -> disk), the extension asks for its domain's identifier (run 111655: a domain
+			 * named by the volume NAME -> "our domain no longer has a volume!")
+			 */
+			if (strcmp(argv[i], "--name") == 0) {
+				[loaded addObject:type];
+				continue;
+			}
+			if (strcmp(argv[i], "--unmount") == 0) {
+				[unmount addObject:type];
+				continue;
+			}
+
+			/*
 			 * The synchronous form: it makes the reply block userfsd's protocol wants. (An asynchronous call with a
 			 * block of our own types was refused by userfsd's NSXPC, run 012545: "incompatible reply block signature
 			 * for addDisk:fileSystemType:reply:".)
@@ -122,9 +138,24 @@ main(int argc, char **argv)
 				continue;
 			}
 			printf("loadVolumes:%s ofType:%s -> %s (error %s)\n", argv[i], argv[i + 1], str(result), str(e));
+			/* (run 111655: the volumes come back here, each {UUID, how, name}; `volumes:` answers a UUID -> disk map) */
+			if ([result isKindOfClass:[NSArray class]]) {
+				for (id v in (NSArray *)result) {
+					id n = [v isKindOfClass:[NSDictionary class]] ? ((NSDictionary *)v)[@"name"] : nil;
+
+					if ([n isKindOfClass:[NSString class]] && ![loaded containsObject:n]) {
+						[loaded addObject:n];
+					}
+				}
+			}
 		}
 		[names removeAllObjects];
 		list("after");
+		for (NSString *n in loaded) {
+			if (![names containsObject:n]) {
+				[names addObject:n];
+			}
+		}
 		if (!mount) {
 			return 0;
 		}
@@ -143,15 +174,26 @@ main(int argc, char **argv)
 			printf("livefs_probe: no LiveFSMountClient\n");
 			return 1;
 		}
-		for (NSString *n in names) {
+		for (NSString *n in unmount) {
+			__block id result = nil;
+
+			(void)within("unmountVolume:", ^{
+				result = ((id (*)(id, SEL, id, int))objc_msgSend)(mounter, @selector(unmountVolume:how:), n, 0);
+			});
+			printf("unmountVolume:%s -> %s\n", n.UTF8String, str(result));
+		}
+		for (NSString *spec in names) {
+			NSArray<NSString *> *parts = [spec componentsSeparatedByString:@"="];
+			NSString *n = parts[0], *display = parts.count > 1 ? parts[1] : parts[0];
 			NSString *on = [@"/private/var/mobile/Library/LiveFiles/com.apple.filesystems.userfsd" stringByAppendingPathComponent:n];
 			__block id result = nil;
 
 			(void)within("mountVolume:", ^{
 				result = ((id (*)(id, SEL, id, id, id, id, id, int))objc_msgSend)(mounter,
-				    @selector(mountVolume:displayName:provider:domainError:on:how:), n, n, provider, nil, on, 0);
+				    @selector(mountVolume:displayName:provider:domainError:on:how:), n, display, provider, nil, on, 0);
 			});
-			printf("mountVolume:%s on:%s -> %s\n", n.UTF8String, on.UTF8String, str(result));
+			printf("mountVolume:%s displayName:%s on:%s -> %s\n", n.UTF8String, display.UTF8String, on.UTF8String,
+			    str(result));
 		}
 	}
 	return 0;
