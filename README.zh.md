@@ -96,6 +96,17 @@ USB 主机模式（OTG）下的大容量存储：一块装在 USB 硬盘盒里�
 挂载（`usbmsc=1`），在 Filza（一个文件管理器，装自它自己的软件源）里浏览（2026-12-03；NTFS 分区也一样）。「文件」
 App 还列不出这种盘里的内容（见「能用的」里的 USB 一行）。有一个文件名已打码。
 
+### 蜂窝网络（社区移植，进行中）
+
+<p>
+  <img src="docs/alioth/screenshots/community/baseband-cellular.png" width="260" alt="设置 › 蜂窝网络：蜂窝数据已打开，运营商 Vivo，状态栏显示 4G">
+  <img src="docs/alioth/screenshots/community/baseband-about.png" width="260" alt="关于本机：运营商 VIVO 54.1，调制解调器固件 SDX55_RMTEFS_PACK">
+</p>
+
+经 K40 外置的 SDX55 调制解调器上网：插 SIM 卡、4G、蜂窝数据。这是一位社区开发者在他自己的 K40 上，用基于
+kit-v1.7.2 做的移植跑出来的（移植和截图都来自 `Otávio Henrique` (@otaviomoraiis on Telegram)，2026-12-03）。本仓库的镜像里还没有这部分：代码正在合并，
+还没在我们的手机上跑过。关于本机里的设备标识已涂黑。
+
 ### 辅助功能
 
 <p>
@@ -259,3 +270,6 @@ IMEI、Wi-Fi 名称和密码、蓝牙和 MAC 地址。
 [hackios-xnu-kernel-umi](https://github.com/JopangJovan/hackios-xnu-kernel-umi)（小米 10 移植）、
 [Project Silicium](https://github.com/Project-Silicium/Mu-Silicium)（UEFI 阶段）、[ios-alioth](https://github.com/MrMoxing/ios-alioth)（这台手机的第一个启动包，本项目从它起步）、
 FFT-infra 的 QcomXnuUsbDebug（USB 设备驱动）和 [Mesa](https://mesa3d.org/)（freedreno）。
+
+这台手机上的蜂窝网络：`Otávio Henrique` (@otaviomoraiis on Telegram)。他基于 kit-v1.7.2 做的 SDX55 移植（源自小米 10 /
+小米 10S 的蜂窝桥接）正在合并进本仓库，上面的截图也来自他。

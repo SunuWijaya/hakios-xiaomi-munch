@@ -101,6 +101,19 @@ USB host (OTG) mass storage: a 128 GB SSD in a USB enclosure on a USB-C OTG adap
 read only (`usbmsc=1`) and browsed in Filza, a file manager from its own repository (2026-12-03; the NTFS partition
 as well). The Files app does not list such a disk's items yet (What works, USB). One file name is hidden.
 
+### Cellular (a community port, work in progress)
+
+<p>
+  <img src="docs/alioth/screenshots/community/baseband-cellular.png" width="260" alt="Settings, Cellular: cellular data on, the carrier Vivo, 4G in the status bar">
+  <img src="docs/alioth/screenshots/community/baseband-about.png" width="260" alt="About: Carrier VIVO 54.1, the modem's firmware SDX55_RMTEFS_PACK">
+</p>
+
+Cellular through the K40's external SDX55 modem -- a SIM, 4G and mobile data -- on a contributor's own K40, with
+their port built on kit-v1.7.2 (port and screenshots by `Otávio Henrique` (@otaviomoraiis on Telegram),
+2026-12-03). It is not in this
+repository's images yet: the code is being merged and has not been run on our phone. The device identifiers in
+About are blacked out.
+
 ### Accessibility
 
 <p>
@@ -284,3 +297,6 @@ in to an Apple account is not possible and not a goal.
 [Project Silicium](https://github.com/Project-Silicium/Mu-Silicium) (the UEFI stage), [ios-alioth](https://github.com/MrMoxing/ios-alioth)
 (the first boot package for this phone, which this started from), FFT-infra's QcomXnuUsbDebug (the USB device driver)
 and [Mesa](https://mesa3d.org/) (freedreno).
+
+Cellular on this phone: `Otávio Henrique` (@otaviomoraiis on Telegram), whose SDX55 port (on kit-v1.7.2, from the
+Mi 10 / Mi 10S cellular bridge) is being merged here, the screenshots above included.
