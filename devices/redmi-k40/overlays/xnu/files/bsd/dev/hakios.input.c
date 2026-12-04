@@ -558,5 +558,9 @@ hakios_input_init(void)
 		extern void hakios_otg_init(void);
 		hakios_otg_init();     /* (otg=N: USB host mode, hakios.otg.c) */
 	}
+	{
+		extern void hakios_nfc_init(void);
+		hakios_nfc_init();     /* (nfc=N: the NFC chip, hakios.nfc.c) */
+	}
 	hakios_prof_init();     /* boot-arg prof=1: osfmk/arm64/hakios_prof.c */
 }
