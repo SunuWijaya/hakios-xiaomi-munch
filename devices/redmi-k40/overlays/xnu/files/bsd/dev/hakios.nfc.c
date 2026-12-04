@@ -19,7 +19,8 @@
  * The chip (run 005753): NCI 2.0, NXP, chip type 0xa4 (SN100 B), ROM 0x01, firmware 10.36; RF interfaces NFCEE
  * direct, Frame, ISO-DEP, NFC-DEP and NXP's own.
  *
- * Nothing here is done unless a boot-arg asks for it:
+ * nfc=2 is a built-in default (pexpert/arm/pe_bootargs.c, k40_defaults[], since 2026-12-05 -- the owner's word):
+ * the reader is up on every boot, the field on only while a program waits for a card. nfc=0 turns it all off:
  *
  *   nfc=1      the handshake, as Xiaomi's driver checks the chip at its start: VEN low 10 ms, then high; the
  *              packets the chip sends of itself read; CORE_RESET (Reset Type 0: keep the configuration) and its
@@ -61,6 +62,7 @@ void hakios_nfc_quiesce(void);
 static vm_offset_t tlmm;
 static uint32_t level;
 static bool powered, leaving;
+static struct hakios_nfc_info chip_info;        /* what CORE_RESET_NTF said (HAKIOS_NFC_INFO) */
 
 /* every line to the loader's log as well (and to the console when that may be written) */
 static int say(const char *format, ...) __printflike(1, 2);
@@ -467,12 +469,18 @@ decode_reset_ntf(const uint8_t *p, unsigned length)
 	say("nfc: reset by %s, configuration %s, NCI %u.%u, manufacturer %#x%s\n",
 	    p[3] < 3 ? triggers[p[3]] : "(other)", p[4] == 0 ? "kept" : "reset", p[5] >> 4, p[5] & 0xf, p[6],
 	    p[6] == 0x04 ? " (NXP)" : "");
+	chip_info.nci_version = p[5];
+	chip_info.manufacturer = p[6];
 	if (l >= 4 + 1 + 4) {   /* (Xiaomi's driver: the last four bytes are the chip type, ROM, firmware major, minor) */
 		const uint8_t *e = p + 3 + l;
 		uint8_t type = e[-4];
 
 		say("nfc: chip type %#x%s, ROM %#x, firmware %02x.%02x\n", type,
 		    type == 0xa3 ? " (SN100 A)" : type == 0xa4 ? " (SN100 B)" : "", e[-3], e[-2], e[-1]);
+		chip_info.chip_type = type;
+		chip_info.rom_version = e[-3];
+		chip_info.firmware_major = e[-2];
+		chip_info.firmware_minor = e[-1];
 	}
 }
 
@@ -1021,6 +1029,12 @@ reader_ioctl(__unused dev_t dev, u_long cmd, caddr_t data, __unused int fflag, _
 		break;
 	case HAKIOS_NFC_RELEASE:
 		rf_off();
+		error = 0;
+		break;
+	case HAKIOS_NFC_INFO:
+		chip_info.ready = rd_state.ready ? 1 : 0;
+		chip_info.cards_activated = rd_state.cards_seen;
+		*(struct hakios_nfc_info *)data = chip_info;
 		error = 0;
 		break;
 	default:

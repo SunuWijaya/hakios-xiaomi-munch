@@ -1,6 +1,6 @@
 /*
  * sys/hakios.nfc.h -- /dev/hakios-nfc, the NFC chip's reader for programs (bsd/dev/hakios.nfc.c, boot-arg nfc=2).
- * Shared by the kernel and the programs that use it (work/ios-nfcreader). One opener at a time.
+ * Shared by the kernel and the programs that use it (NFC Reader, github.com/xiongnemo/ios-nfc-reader). One opener at a time.
  *
  *   HAKIOS_NFC_WAIT     the RF field on, polling for the technologies asked; returns once a card is activated (its
  *                       identity in `card'), or ETIMEDOUT (the field off again)
@@ -8,6 +8,9 @@
  *                       SW2); FeliCa a command from its code on (the driver adds the length byte, takes it and the
  *                       chip's status byte off the answer). ENXIO: the card has left; EIO: an RF error (`status')
  *   HAKIOS_NFC_RELEASE  the card let go and the field off
+ *   HAKIOS_NFC_INFO     the chip's type and firmware version (kernels before 2026-12-05: ENOTTY)
+ *
+ * (github.com/xiongnemo/ios-nfc-reader's lib/hakios.nfc.h is a copy of this file: the two must agree.)
  *
  * Read-only by design of its users; the driver itself passes what it is given (no card emulation, no NFCEE).
  */
@@ -55,8 +58,22 @@ struct hakios_nfc_xfer {
 	uint8_t answer[HAKIOS_NFC_MAX]; /* out */
 };
 
+/* what the chip said of itself at the handshake (CORE_RESET_NTF), and the reader's count of cards */
+struct hakios_nfc_info {
+	uint8_t chip_type;              /* 0xa3 SN100 A, 0xa4 SN100 B */
+	uint8_t rom_version;
+	uint8_t firmware_major;
+	uint8_t firmware_minor;
+	uint8_t nci_version;            /* 0x20: NCI 2.0 */
+	uint8_t manufacturer;           /* 0x04: NXP */
+	uint8_t ready;                  /* 1: the reader is up */
+	uint8_t reserved;
+	uint32_t cards_activated;       /* since the boot */
+};
+
 #define HAKIOS_NFC_WAIT         _IOWR('N', 1, struct hakios_nfc_wait)
 #define HAKIOS_NFC_XFER         _IOWR('N', 2, struct hakios_nfc_xfer)
 #define HAKIOS_NFC_RELEASE      _IO('N', 3)
+#define HAKIOS_NFC_INFO         _IOR('N', 4, struct hakios_nfc_info)
 
 #endif
