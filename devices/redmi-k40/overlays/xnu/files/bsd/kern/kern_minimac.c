@@ -185,6 +185,7 @@ SECURITY_READ_ONLY_LATE(static mac_policy_handle_t) miniamfi_handle;
 static int
 minisandbox_container_path(user_addr_t arg)
 {
+	extern bool minisandbox_tracking(void);         /* (boot-arg sbx, below) */
 	struct {
 		int64_t     pid;
 		uint64_t    pidversion;
@@ -249,7 +250,8 @@ minisandbox_container_path(user_addr_t arg)
 	}
 
 	end = (const char *)(strings + strings_size);
-	error = ENOENT;
+	/* (sbx=0, the default: success with the buffer untouched for a process without a container, as before) */
+	error = minisandbox_tracking() ? ENOENT : 0;
 	for (s = end - argslen; s < end; s += len + 1) {
 		len = strnlen(s, end - s);
 		if (len > prefix_len && s + len < end && strncmp(s, SANDBOX_CONTAINER_VARIABLE, prefix_len) == 0) {
@@ -527,11 +529,22 @@ minisandbox_token(char *token, size_t size, const char *extension_class, const c
 
 /*
  * Boot-arg sbx:
- *   0 = nobody sandboxed (every request but container_path gets 0, as before v1);
+ *   0 = nobody sandboxed (every request gets 0, and container_path success with the buffer untouched, as
+ *       before this stand-in's state tracking) -- the DEFAULT on alioth (2026-12-04: new behaviour behind a
+ *       boot-arg, off by default; the community cellular port's test line adds sbx=2: BlastDoor, which
+ *       parses every SMS, refuses to run "unsandboxed");
  *   1 = only daemons (seatbelt-profiles at exec);
- *   absent or any other value = daemons + apps (container profile).
+ *   2 or any other value = daemons + apps (container profile).
  */
-static TUNABLE(uint32_t, minisandbox_mode, "sbx", 2);
+static TUNABLE(uint32_t, minisandbox_mode, "sbx", 0);
+
+bool minisandbox_tracking(void);
+
+bool
+minisandbox_tracking(void)
+{
+	return minisandbox_mode != 0;
+}
 static LCK_GRP_DECLARE(minisandbox_lck_grp, "minisandbox");
 static LCK_MTX_DECLARE(minisandbox_lock, &minisandbox_lck_grp);
 static unsigned minisandbox_total;      /* processes recorded since boot */
