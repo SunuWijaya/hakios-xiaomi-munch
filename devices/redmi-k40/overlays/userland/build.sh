@@ -289,6 +289,17 @@ if [ -d $IOS/rootfs/usr/lib ]; then
 		$DYN -fobjc-arc -framework Foundation -o obj/livefs_mounter src/livefs_mounter.m &&
 			{ ${LDID:-ldid} -Ssrc/livefs_mounter.entitlements obj/livefs_mounter 2>/dev/null ||
 			  echo "build.sh: no ldid: livefs_mounter is unsigned"; }
+		# (12-05) the stand-in for nfcd's Core NFC service over the port's NFC reader (src/corenfc_server.m, the job
+		# com.hakios.corenfc, boot-arg corenfc=1; the reader's ioctls from the kernel's own bsd/sys/hakios.nfc.h), and a
+		# client of it with Core NFC's public API, as an application has it (src/corenfc_probe.m, its Info.plist embedded)
+		$DYN -fobjc-arc -framework Foundation -I../devices/redmi-k40/overlays/xnu/files/bsd/sys -o obj/corenfc_server \
+			src/corenfc_server.m &&
+			{ ${LDID:-ldid} -Ssrc/corenfc_server.entitlements obj/corenfc_server 2>/dev/null ||
+			  echo "build.sh: no ldid: corenfc_server is unsigned"; }
+		$DYN -fobjc-arc -framework Foundation -framework CoreNFC -sectcreate __TEXT __info_plist src/corenfc_probe-Info.plist \
+			-o obj/corenfc_probe src/corenfc_probe.m &&
+			{ ${LDID:-ldid} -Ssrc/corenfc_probe.entitlements obj/corenfc_probe 2>/dev/null ||
+			  echo "build.sh: no ldid: corenfc_probe is unsigned"; }
 		# (with an entitlement for "battery_test open URL", if ldid is there: src/battery_test.c)
 		$DYN -framework CoreFoundation -framework IOKit -lsqlite3 -o obj/battery_test src/battery_test.c &&
 			{ ${LDID:-ldid} -Ssrc/battery_test.entitlements obj/battery_test 2>/dev/null ||
@@ -474,6 +485,8 @@ if [ -d $IOS/rootfs/usr/lib ]; then
 	[ -f obj/livefs_probe ] && cp obj/livefs_probe root/bin/
 	[ -f obj/livefs_auto ] && cp obj/livefs_auto root/bin/
 	[ -f obj/livefs_mounter ] && cp obj/livefs_mounter root/bin/
+	[ -f obj/corenfc_server ] && cp obj/corenfc_server root/bin/
+	[ -f obj/corenfc_probe ] && cp obj/corenfc_probe root/bin/
 	[ -f obj/battery_test ] && cp obj/battery_test root/bin/
 	[ -f obj/keychain_test ] && cp obj/keychain_test root/bin/
 	[ -f obj/wifipw_test ] && cp obj/wifipw_test root/bin/
@@ -679,6 +692,7 @@ if [ -d $IOS/rootfs/usr/lib ]; then
 	[ -f root/bin/ipainstall ] && cp com.hakios.apps.plist root/LaunchDaemons/
 	[ -f root/bin/loc_enable ] && cp com.hakios.location.plist root/LaunchDaemons/
 	[ -f root/bin/gnss_feed ] && cp com.hakios.gnss.plist root/LaunchDaemons/
+	[ -f root/bin/corenfc_server ] && cp com.hakios.corenfc.plist root/LaunchDaemons/
 	# (gnss_feed asks iOS's Wi-Fi location for the modem's seed position as this location bundle of ours: src/gnss_feed.m)
 	if [ -f root/bin/gnss_feed ]; then
 		mkdir -p root/LocationBundles/HakiosGNSS.bundle
