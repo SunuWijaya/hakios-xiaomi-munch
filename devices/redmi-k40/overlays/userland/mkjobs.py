@@ -215,7 +215,7 @@ import sys
 # it is where VideoToolbox decodes for every other process, a HEIC picture included; see src/inject_media.c.)
 # (locationd is no longer among them: it is CoreLocation and CoreMotion, the compass and the motion sensors for
 # applications -- in the system image now, sysimage/select-system.py BIG_WANTED)
-DENY = ('watchdog', 'CommCenter', 'wifi', 'WiFi', 'bluetooth', 'BTServer', 'softwareupdate',
+DENY = ('watchdog', 'CommCenter-noncellular', 'wifi', 'WiFi', 'bluetooth', 'BTServer', 'softwareupdate',
         'datamigrator', 'backupd', 'thermalmonitord', 'keybagd', 'nfcd', 'biometrickitd', 'pearld',
         'obliterat', 'storage_mounter', 'com.apple.fud', 'sepd', 'seputil', 'camera', 'ReportCrash',
         'osanalytics', 'lockdown', 'audio', 'jetsamproperties',
@@ -284,7 +284,8 @@ for label in labels:
     job['StandardErrorPath'] = '/dev/console'
     # a job that is named is wanted, whatever hardware it says it is for: wifid's asks for a node "wlan" in the
     # device tree, which the loader's tree does not have yet
-    job.pop('_LimitLoadToDeviceTree', None)
+    if job.get('_LimitLoadToDeviceTree') != 'baseband':
+        job.pop('_LimitLoadToDeviceTree', None)
     if label == 'com.apple.bluetoothd' and os.environ.get('BLUETOOTH') == '1':
         job.setdefault('EnvironmentVariables', {}).update(
             BT_HCI_TRANSPORT='H4:POSIX:com.hakios.bluetooth,115200',

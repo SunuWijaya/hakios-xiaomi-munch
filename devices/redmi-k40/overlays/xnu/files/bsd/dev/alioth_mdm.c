@@ -50,6 +50,8 @@
 #include <stdarg.h>
 #include <vm/memory_types.h>
 #include <vm/vm_kern.h>
+#include "umi_baseband.h"
+#include "hakios.uim_status.h"
 #include "alioth_pcie2_phy.h"
 
 extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
@@ -135,6 +137,7 @@ mdm_say(const char *format, ...)
 #define PON_SW_RST_S2_CTL2 0x63
 #define PON_SW_RST_GO      0x64
 #define PON_WARM_RESET     0x01         /* PON_POWER_OFF_TYPE_WARM_RESET */
+#define PON_HARD_RESET     0x07         /* PON_POWER_OFF_TYPE_HARD_RESET */
 #define PON_RESET_EN       0x80         /* QPNP_PON_RESET_EN */
 #define PON_GO             0xa5         /* QPNP_PON_SW_RST_GO_VAL */
 
@@ -151,6 +154,13 @@ mdm_say(const char *format, ...)
 
 static vm_offset_t gcc, tlmm, parf, phy, dbi, atu, conf, bar, arb_core, arb_cnfg, arb_obs;
 static uint32_t mdm_step, mdm_keep = 1, bar_size;
+static bool mdm_cc;
+static volatile int mdm_link_state;
+static volatile uint32_t mdm_wake_seq, mdm_restart_req, mdm_restart_count;
+static uint32_t mdm_modem_node = 2;
+static bool mdm_hello_heard, mcfg_dig_done;
+static volatile bool mdm_quiescing;
+static bool pcie2_powered;                              /* (the PCIe2 GDSC has been on: PARF is reachable) */
 static uint64_t reset_at;                       /* mach_absolute_time() of the modem's warm reset */
 
 static uint64_t
@@ -317,13 +327,17 @@ step_power(void)
 	 * (2026-10-31: after a warm reset the PBL takes the SBL's signature and every segment's hash and still refuses
 	 * the image ~8 ms later, 0xef0e0003; Android's PBL, which takes it, starts from cold.)
 	 */
-	uint32_t type = PON_WARM_RESET;
+	uint32_t type = mdm_restart_count > 0 ? PON_HARD_RESET : PON_WARM_RESET;
 
-	if (PE_parse_boot_argn("mdm_pon_type", &type, sizeof(type)) && type != 7 && type != 8) {
-		type = PON_WARM_RESET;
+	if (PE_parse_boot_argn("mdm_pon_type", &type, sizeof(type)) && type != 1 && type != 7 && type != 8) {
+		type = mdm_restart_count > 0 ? PON_HARD_RESET : PON_WARM_RESET;
 	}
-	say("mdm: 2: the PMX55's %s reset (type %u), then AP2MDM_STATUS high (Xiaomi's sdx55m first power-on)\n",
-	    type == PON_WARM_RESET ? "warm" : "HARD", type);
+	gpio_out(GPIO_AP2MDM_ERRFATAL, false, 0);
+	gpio_out(GPIO_AP2MDM_STATUS, false, 0);
+	delay(1000);
+	say("mdm: 2: the PMX55's %s reset (type %u), then AP2MDM_STATUS high (Xiaomi's sdx55m %s)\n",
+	    type == PON_WARM_RESET ? "warm" : "HARD", type,
+	    mdm_restart_count > 0 ? "restart" : "first power-on");
 	if (!pon_put(PON_SW_RST_S2_CTL2, 0)) {
 		return false;
 	}
@@ -409,6 +423,7 @@ pcie2_clocks(void)
 		delay(1000);
 		update(gcc + resets[i], 1, 0);
 	}
+	pcie2_powered = true;                                   /* (the PARF block can be touched from here on) */
 	return true;
 }
 
@@ -446,6 +461,14 @@ step_pcie2(void)
 	if (!pcie2_clocks()) {
 		return false;
 	}
+	/*
+	 * (a restart: the attempt before may have left LTSSM and the PIPE clock live. Both are turned off here,
+	 * once pcie2_clocks() has the GDSC and the clocks on -- the PARF block is inside the PCIe2 power domain,
+	 * and touching it while the GDSC is off faults the bus. The PHY and the controller are then set up from
+	 * scratch, as at the first power-on.)
+	 */
+	update(parf + 0x1b0, BIT(8), 0);
+	update(gcc + 0x52010, BIT(15), 0);
 	wr(parf + 0x1000, 4);                                   /* a root complex */
 	update(parf + 0x40, 1, 0);
 	wr(parf + 0x350, 0);
@@ -622,7 +645,7 @@ step_pcie2(void)
  * looks as before. Masked in mdm_stop(). 0 / absent, the default: polled, as before.
  */
 #define MDM_IRQ_SPI             864u
-#define MDM_IRQ_VECTORS         4u
+#define MDM_IRQ_VECTORS         7u
 #define MDM_IRQ_WAIT_MS         1000u
 static bool msi_on, mdm_irq_on;
 static uint32_t mdm_irqs;
@@ -652,7 +675,7 @@ static bool smmu_on, dma_on, dma_cached, msi_page;
 static uint64_t window_next;
 /* what mdm_allocate() handed out: where the modem sees it and where it is (for smmu_translation_check()) */
 struct mdm_allocation { uint64_t iova, physical, size; };
-static struct mdm_allocation allocations[16];
+static struct mdm_allocation allocations[128];
 static unsigned allocation_count;
 
 /* A free match register (none may already cover the stream) and a context no match register sends anything to,
@@ -1055,9 +1078,16 @@ mdm_stop(bool leaving)
 	if (dma_on) {
 		wr(dbi + 4, 2);                                 /* nothing upstream through the root bridge */
 	}
+	if (pcie2_powered) {
+		update(parf + 0x1b0, BIT(8), 0);        /* LTSSM off before PERST */
+	}
+	gpio_out(GPIO_AP2MDM_STATUS, false, 0);
 	gpio_out(GPIO_PERST, false, 1);
 	for (unsigned i = 0; i < 4000; i++) {           /* (a millisecond or so, no timer needed) */
 		(void)rd(tlmm + GPIO_PERST * 0x1000);
+	}
+	if (!leaving && pcie2_powered) {
+		update(gcc + 0x52010, BIT(15), 0);      /* PIPE clock off so restart cleanly resets PHY/BCR */
 	}
 	dma_on = false;
 	smmu_down(leaving);
@@ -1334,6 +1364,7 @@ step_mhi(void)
 		{ 2, ALIOTH_MHI_TO_DEVICE, 1 }, { 3, ALIOTH_MHI_FROM_DEVICE, 1 }, { 25, ALIOTH_MHI_FROM_DEVICE, 1 },
 		{ 10, ALIOTH_MHI_TO_DEVICE, 1 }, { 11, ALIOTH_MHI_FROM_DEVICE, 1 },
 		{ 20, ALIOTH_MHI_TO_DEVICE, 2 }, { 21, ALIOTH_MHI_FROM_DEVICE, 2 },
+		{ 100, ALIOTH_MHI_TO_DEVICE, 4 }, { 101, ALIOTH_MHI_FROM_DEVICE, 5 },
 	};
 	uint64_t size = sbl_size;
 	uint32_t ee = ~0u;
@@ -1366,6 +1397,7 @@ step_mhi(void)
 	mhi_io = (struct alioth_mhi_io){ NULL, bar_size, MDM_WINDOW, MDM_WINDOW + MDM_WINDOW_SIZE - 1, mhi_read, mhi_write,
 		                         mdm_allocate, mhi_delay, mhi_say, mdm_sync };
 	memset(&mhi, 0, sizeof(mhi));
+	mhi.use_hw_events = mdm_cc;
 	error = alioth_mhi_probe(&mhi, &mhi_io);
 	{
 		/* boot-arg mdm_bhi_probe=1 (diagnosis): BHI given an address of the window with nothing mapped behind it --
@@ -1426,7 +1458,7 @@ step_mhi(void)
 		}
 	}
 	if (error == 0) {
-		error = alioth_mhi_ready(&mhi, known, sizeof(known) / sizeof(known[0]), 5000);
+		error = alioth_mhi_ready(&mhi, known, sizeof(known) / sizeof(known[0]) - (mdm_cc ? 0 : 2), 5000);
 	}
 	say("mdm: 4: %s (%d): execution environment %u, MHI state %u; MDM2AP_STATUS %d, MDM2AP_ERRFATAL %d\n",
 	    error ? "MHI STOPPED" : "THE SBL RUNS, MHI IN M0", error, mhi.ee, mhi.state, gpio_in(GPIO_MDM2AP_STATUS),
@@ -1462,13 +1494,21 @@ step_sahara(void)
 #define IPCR_EVENT_RING         2
 #define IPCR_ELEMENTS           32
 #define IPCR_SLOT               0x2000
-#define IPCR_QUEUE              8
+#define IPCR_QUEUE              32
 #define IPCR_PACKET_MAX         0x4000
 #define QRTR_OUR_NODE           1               /* the application processor's, as Linux numbers it */
 #define IPCR_LISTEN_MS          60000           /* (11-13: the first 15 services came at once, then 30 s of nothing) */
 #define MDM_IDLE_AFTER_MS       60000           /* (mdm_idle: the services, tftp and the GNSS session's start first) */
 #define MDM_IDLE_QUIET_MS       20              /* (a request's answer, a burst's rest: within a few ms) */
-#define MDM_SERVERS             64
+#define MDM_SERVERS             128
+#define SERVREG_SERVICE         64u
+#define SERVREG_INSTANCE        257u
+#define SERVREG_PORT            0x3002u
+#define CC_QMI_PORT             0x1001u
+#define CC_WDA_PORT             0x1004u
+#define CC_DSD_ARM_PORT         0x1007u
+#define CC_DSD_CFG_PORT         0x100eu
+#define CC_DSD_STA_PORT         0x100fu
 
 static struct {
 	unsigned head, tail;
@@ -1555,28 +1595,177 @@ tftp_error(uint32_t node, uint32_t port, uint16_t code, const char *text)
 	return tftp_reply(node, port, p, (uint32_t)(5 + n));
 }
 
+#define BB_HOST_SVCS_MAX 4
+static struct {
+	bool used;
+	uint32_t service, version_instance, port;
+} bb_host_svcs[BB_HOST_SVCS_MAX];
+
 static int
-tftp_announce(void)
+host_announce_one(uint32_t dst_node, uint32_t dst_port, uint32_t service, uint32_t version_instance, uint32_t port)
 {
-	static const uint32_t nodes[] = { 2, 3 };
-	uint8_t out[64];
+	uint8_t out[QRTR_V1_HEADER + QRTR_CONTROL_SIZE];
+	const uint32_t msg[5] = { QRTR_TYPE_NEW_SERVER, service, version_instance, QRTR_OUR_NODE, port };
+
+	return ipcr_send(out, qrtr_make(out, sizeof(out), QRTR_TYPE_NEW_SERVER, QRTR_OUR_NODE, QRTR_PORT_CTRL, dst_node,
+	    dst_port, msg, sizeof(msg), false));
+}
+
+static int
+host_announce_to(uint32_t dst_node, uint32_t dst_port, uint32_t filter_svc)
+{
 	int error = 0;
 
-	for (unsigned n = 0; n < 2 && error == 0; n++) {
+	if (filter_svc == ~0u || filter_svc == TFTP_SERVICE) {
 		for (uint32_t i = 0; i <= 5 && error == 0; i++) {
-			const uint32_t raw[4] = { TFTP_SERVICE, i, QRTR_OUR_NODE, TFTP_PORT };
-			const uint32_t shifted[4] = { TFTP_SERVICE, 1u | i << 8, QRTR_OUR_NODE, TFTP_PORT };
-
-			error = ipcr_send(out, qrtr_make_control(out, sizeof(out), QRTR_TYPE_NEW_SERVER, QRTR_OUR_NODE, nodes[n], raw));
+			error = host_announce_one(dst_node, dst_port, TFTP_SERVICE, i, TFTP_PORT);
 			if (error == 0 && i != 0) {
-				error = ipcr_send(out, qrtr_make_control(out, sizeof(out), QRTR_TYPE_NEW_SERVER, QRTR_OUR_NODE, nodes[n],
-				    shifted));
+				error = host_announce_one(dst_node, dst_port, TFTP_SERVICE, 1u | (i << 8), TFTP_PORT);
 			}
 		}
 	}
-	say("mdm: 6: tftp: service %u at node %u port %#x announced to nodes 2 and 3 (%d)\n", TFTP_SERVICE, QRTR_OUR_NODE,
-	    TFTP_PORT, error);
+	if (error == 0 && mdm_cc && (filter_svc == ~0u || filter_svc == SERVREG_SERVICE)) {
+		error = host_announce_one(dst_node, dst_port, SERVREG_SERVICE, SERVREG_INSTANCE, SERVREG_PORT);
+	}
+	if (error == 0 && mdm_cc) {
+		for (unsigned k = 0; k < BB_HOST_SVCS_MAX && error == 0; k++) {
+			if (bb_host_svcs[k].used && (filter_svc == ~0u || filter_svc == bb_host_svcs[k].service)) {
+				error = host_announce_one(dst_node, dst_port, bb_host_svcs[k].service,
+				    bb_host_svcs[k].version_instance, bb_host_svcs[k].port);
+			}
+		}
+	}
 	return error;
+}
+
+static int
+tftp_announce(void)
+{
+	uint32_t nodes[3] = { 2, 3, mdm_modem_node };
+	unsigned count = (mdm_modem_node != 2 && mdm_modem_node != 3) ? 3 : 2;
+	int error = 0;
+
+	for (unsigned n = 0; n < count && error == 0; n++) {
+		error = host_announce_to(nodes[n], QRTR_PORT_CTRL, ~0u);
+	}
+	say("mdm: 6: host services announced to nodes 2/3 (tftp %u@%#x%s) (%d)\n", TFTP_SERVICE, TFTP_PORT,
+	    mdm_cc ? ", servreg 64@0x3002" : "", error);
+	return error;
+}
+
+/* QMI Service Registry (service 64): pd-mapper domain answers from /vendor/firmware_mnt/image *.jsn */
+static const uint8_t *
+cc_qmi_req_tlv(const uint8_t *msg, uint32_t len, uint32_t type, uint32_t *size_out)
+{
+	uint32_t at = 7;
+
+	if (len < 7 || msg[0] != 0) {
+		return NULL;
+	}
+	while (at + 3 <= len) {
+		uint32_t t = msg[at], l = (uint32_t)msg[at + 1] | ((uint32_t)msg[at + 2] << 8);
+
+		if (at + 3 + l > len) {
+			break;
+		}
+		if (t == type) {
+			*size_out = l;
+			return msg + at + 3;
+		}
+		at += 3 + l;
+	}
+	return NULL;
+}
+
+static int
+servreg_packet(const struct qrtr_packet *p)
+{
+	static const struct {
+		const char *service, *domain;
+		uint32_t instance;
+	} domains[] = {
+		{ "tms/servreg", "mdm/modem/root_pd", 165 },
+		{ "tms/pdr_enabled", "mdm/modem/root_pd", 165 },
+		{ "gps/gps_service", "mdm/modem/root_pd", 165 },
+		{ "tms/servreg", "msm/adsp/root_pd", 74 },
+		{ "tms/servreg", "msm/adsp/audio_pd", 74 },
+		{ "avs/audio", "msm/adsp/audio_pd", 74 },
+		{ "tms/servreg", "msm/cdsp/root_pd", 76 },
+		{ "tms/servreg", "msm/slpi/root_pd", 90 },
+		{ "tms/servreg", "msm/slpi/sensor_pd", 90 },
+	};
+	const uint8_t *m = p->payload, *val;
+	uint8_t answer[1200], out[QRTR_V1_HEADER + sizeof(answer)];
+	uint32_t val_len = 0, found = 0, at = 14, msg_id;
+	char wanted[64] = "";
+
+	if (p->size < 7) {
+		return 0;
+	}
+	msg_id = (uint32_t)m[3] | ((uint32_t)m[4] << 8);
+	if (msg_id != 0x21) {
+		say("mdm: cc: servreg: message %#x (%u bytes); ignored\n", msg_id, p->size);
+		return 0;
+	}
+	val = cc_qmi_req_tlv(m, p->size, 0x01, &val_len);
+	if (val != NULL) {
+		uint32_t cp = val_len < sizeof(wanted) - 1 ? val_len : (uint32_t)(sizeof(wanted) - 1);
+
+		memcpy(wanted, val, cp);
+		wanted[cp] = 0;
+	}
+	memset(answer, 0, sizeof(answer));
+	answer[0] = 2;
+	answer[1] = m[1];
+	answer[2] = m[2];
+	answer[3] = m[3];
+	answer[4] = m[4];
+	answer[7] = 2;
+	answer[8] = 4;
+	for (unsigned i = 0; i < sizeof(domains) / sizeof(domains[0]); i++) {
+		if (strcmp(domains[i].service, wanted) == 0) {
+			found++;
+		}
+	}
+	answer[at++] = 0x10;
+	answer[at++] = 2;
+	answer[at++] = 0;
+	answer[at++] = (uint8_t)found;
+	answer[at++] = (uint8_t)(found >> 8);
+	answer[at++] = 0x11;
+	answer[at++] = 2;
+	answer[at++] = 1;
+	answer[at++] = 0;
+	if (found != 0) {
+		uint32_t list = at;
+
+		answer[at++] = 0x12;
+		at += 2;
+		answer[at++] = (uint8_t)found;
+		for (unsigned i = 0; i < sizeof(domains) / sizeof(domains[0]) && at + 64 < sizeof(answer); i++) {
+			size_t nlen;
+
+			if (strcmp(domains[i].service, wanted) != 0) {
+				continue;
+			}
+			nlen = strlen(domains[i].domain);
+			answer[at++] = (uint8_t)nlen;
+			memcpy(answer + at, domains[i].domain, nlen);
+			at += (uint32_t)nlen;
+			for (unsigned b = 0; b < 4; b++) {
+				answer[at++] = (uint8_t)(domains[i].instance >> (8 * b));
+			}
+			answer[at++] = 0;
+			at += 4;
+		}
+		answer[list + 1] = (uint8_t)(at - list - 3);
+		answer[list + 2] = (uint8_t)((at - list - 3) >> 8);
+	}
+	answer[5] = (uint8_t)(at - 7);
+	answer[6] = (uint8_t)((at - 7) >> 8);
+	say("mdm: cc: servreg: \"%s\" -> %u domains\n", wanted, found);
+	return ipcr_send(out, qrtr_make(out, sizeof(out), QRTR_TYPE_DATA, QRTR_OUR_NODE, SERVREG_PORT, p->src_node,
+	    p->src_port, answer, at, false));
 }
 
 /*
@@ -1605,7 +1794,7 @@ static struct { bool used; char name[96]; uint32_t at, length; } tftp_files[TFTP
 static uint8_t tftp_store[TFTP_STORE];
 static uint32_t tftp_store_used;
 static struct {
-	bool used, writing, done_last;
+	bool used, writing, done_last, is_dig;
 	uint32_t node, port, blksize, size, base, block, at_ms;
 	int file;                       /* a /readwrite/ file's (tftp_files), -1 for one of the image's */
 	const uint8_t *data;            /* a read's file, whole: tftp_store's or the RAM disk's */
@@ -1744,7 +1933,7 @@ tftp_packet(const struct qrtr_packet *p)
 		const char *name = (const char *)d + 2, *end = (const char *)d + p->size, *at;
 		char opts[120] = "", path[192];
 		uint32_t blksize = 512, timeoutms = 0, seek = 0, rsize = UINT32_MAX, tsize_value = 0;
-		bool oack = false, wsize = false, tsize = false, timeout = false;
+		bool oack = false, wsize = false, tsize = false, timeout = false, has_rsize = false, has_seek = false;
 		int s, f;
 
 		at = name + strnlen(name, (size_t)(end - name)) + 1;
@@ -1769,8 +1958,10 @@ tftp_packet(const struct qrtr_packet *p)
 				timeout = oack = true;
 			} else if (strncmp(at, "seek", 5) == 0) {
 				seek = (uint32_t)strtoul(value, NULL, 10);
+				has_seek = oack = true;
 			} else if (strncmp(at, "rsize", 6) == 0) {
 				rsize = (uint32_t)strtoul(value, NULL, 10);
+				has_rsize = oack = true;
 			}
 			strlcat(opts, at, sizeof(opts));
 			strlcat(opts, "=", sizeof(opts));
@@ -1813,6 +2004,11 @@ tftp_packet(const struct qrtr_packet *p)
 			tftp_sessions[s].base = seek;
 			tftp_sessions[s].size = length - seek < rsize ? length - seek : rsize;
 			tftp_sessions[s].block = 1;
+			{
+				size_t plen = strlen(path);
+
+				tftp_sessions[s].is_dig = plen >= 10 && strcmp(path + plen - 10, "mbn_sw.dig") == 0;
+			}
 			tftp_served++;
 			if (f < 0) {
 				tftp_from_image++;
@@ -1857,6 +2053,12 @@ tftp_packet(const struct qrtr_packet *p)
 			if (wsize) {
 				n += snprintf((char *)o + n, sizeof(o) - (size_t)n, "wsize%c1%c", 0, 0);
 			}
+			if (has_rsize && opcode == 1 && rsize != UINT32_MAX) {
+				n += snprintf((char *)o + n, sizeof(o) - (size_t)n, "rsize%c%u%c", 0, rsize, 0);
+			}
+			if (has_seek && opcode == 1 && seek != 0) {
+				n += snprintf((char *)o + n, sizeof(o) - (size_t)n, "seek%c%u%c", 0, seek, 0);
+			}
 			return tftp_reply(p->src_node, p->src_port, o, (uint32_t)n);
 		}
 	}
@@ -1896,6 +2098,10 @@ tftp_packet(const struct qrtr_packet *p)
 			return 0;
 		}
 		if (block >= 1 && block == tftp_sessions[s].block && tftp_sessions[s].done_last) {
+			if (tftp_sessions[s].is_dig && !mcfg_dig_done) {
+				mcfg_dig_done = true;
+				say("mdm: cc: mbn_sw.dig TFTP done\n");
+			}
 			tftp_sessions[s].used = false;
 			return 0;
 		}
@@ -1905,8 +2111,13 @@ tftp_packet(const struct qrtr_packet *p)
 	if (opcode == 5) {
 		/* an ERROR from the client ends its session (ERROR 9 after a STAT read is normal) */
 		int s = tftp_session(p->src_node, p->src_port, false);
+		uint32_t errcode = p->size >= 4 ? (uint32_t)(d[2] << 8 | d[3]) : 0;
 
 		if (s >= 0) {
+			if (tftp_sessions[s].is_dig && errcode == 9 && !mcfg_dig_done) {
+				mcfg_dig_done = true;
+				say("mdm: cc: mbn_sw.dig TFTP finished (EOT)\n");
+			}
 			tftp_sessions[s].used = false;
 		}
 	}
@@ -2757,12 +2968,45 @@ loc_packet(const struct qrtr_packet *p)
 	return 0;
 }
 
+static struct {
+	bool active;
+	uint32_t dst_port;
+	uint16_t txn, msg;
+	uint8_t *rsp;
+	uint32_t room, got;
+} cc_wait;
+static uint64_t cc_bb_active_ms;
+
+static bool
+cc_handle_qmi_wait(const struct qrtr_packet *p)
+{
+	if (!cc_wait.active || p->dst_port != cc_wait.dst_port || p->size < 7) {
+		return false;
+	}
+	if ((p->payload[0] & 0x06) == 0x04) {
+		return false;                   /* indication: not our reply */
+	}
+	if (p->payload[0] != QMI_RESPONSE) {
+		return false;
+	}
+	uint16_t rx_txn = (uint16_t)(p->payload[1] | ((uint16_t)p->payload[2] << 8));
+	uint16_t rx_msg = (uint16_t)(p->payload[3] | ((uint16_t)p->payload[4] << 8));
+	if (rx_txn != cc_wait.txn || rx_msg != cc_wait.msg) {
+		return false;
+	}
+	uint32_t cp = p->size <= cc_wait.room ? p->size : cc_wait.room;
+	memcpy(cc_wait.rsp, p->payload, cp);
+	cc_wait.got = cp;
+	return true;
+}
+
 static int
 ipcr_handle(const uint8_t *bytes, uint32_t length)
 {
 	struct qrtr_packet p;
 	struct qrtr_server s;
 	uint8_t out[64];
+	static unsigned unknown_data_logs;
 
 	if (!qrtr_parse(bytes, length, &p)) {
 		say("mdm: 6: %u bytes that are no QRTR packet (%02x %02x %02x %02x)\n", length, length > 0 ? bytes[0] : 0,
@@ -2772,7 +3016,9 @@ ipcr_handle(const uint8_t *bytes, uint32_t length)
 	switch (p.type) {
 	case QRTR_TYPE_HELLO:
 		say("mdm: 6: HELLO from node %u (QRTR version %u)\n", p.src_node, p.version);
-		return tftp_announce();         /* (our one service, told again to a router that has just said hello) */
+		mdm_modem_node = p.src_node;
+		mdm_hello_heard = true;
+		return tftp_announce();
 	case QRTR_TYPE_NEW_SERVER:
 	case QRTR_TYPE_DEL_SERVER:
 		if (!qrtr_server_of(&p, &s)) {
@@ -2782,56 +3028,81 @@ ipcr_handle(const uint8_t *bytes, uint32_t length)
 			say("mdm: 6: (the end of a list of servers)\n");
 			return 0;
 		}
-		/* (the router sends its whole list again and again: each service said and kept once) */
-		if (p.type == QRTR_TYPE_NEW_SERVER) {
-			for (unsigned i = 0; i < server_count; i++) {
-				if (servers[i].service == s.service && servers[i].instance == s.instance && servers[i].node == s.node &&
-				    servers[i].port == s.port) {
-					return 0;
+		if (p.type == QRTR_TYPE_DEL_SERVER) {
+			for (unsigned i = 0; i < server_count; ) {
+				if (servers[i].service == s.service && servers[i].node == s.node && servers[i].port == s.port) {
+					servers[i] = servers[--server_count];
+				} else {
+					i++;
 				}
 			}
+			say("mdm: 6: GONE: service %u (%#x) version %u instance %u at node %u port %u\n",
+			    s.service, s.service, s.version, s.instance, s.node, s.port);
+			if (mdm_cc) {
+				umi_bb_del_server(s.service, s.node, s.port);
+			}
+			return 0;
 		}
-		say("mdm: 6: %s service %u (%#x) version %u instance %u at node %u port %u%s\n",
-		    p.type == QRTR_TYPE_NEW_SERVER ? "NEW" : "GONE:", s.service, s.service, s.version, s.instance, s.node, s.port,
+		/* (the router sends its whole list again and again: each service said and kept once) */
+		for (unsigned i = 0; i < server_count; i++) {
+			if (servers[i].service == s.service && servers[i].instance == s.instance && servers[i].node == s.node &&
+			    servers[i].port == s.port) {
+				return 0;
+			}
+		}
+		say("mdm: 6: NEW service %u (%#x) version %u instance %u at node %u port %u%s\n",
+		    s.service, s.service, s.version, s.instance, s.node, s.port,
 		    s.service == QRTR_SERVICE_LOC ? ": LOCATION (QMI LOC)" : "");
-		if (p.type == QRTR_TYPE_NEW_SERVER && server_count < MDM_SERVERS) {
+		if (server_count < MDM_SERVERS) {
 			servers[server_count++] = s;
 		}
-		if (p.type == QRTR_TYPE_NEW_SERVER && s.service == QRTR_SERVICE_LOC && !loc.found) {
+		if (mdm_cc) {
+			umi_bb_new_server(s.service, s.version | (s.instance << 8), s.node, s.port);
+		}
+		if ((!mdm_cc || loc.wanted) && s.service == QRTR_SERVICE_LOC && !loc.found) {
 			loc.found = true;
 			loc.node = s.node;
 			loc.port = s.port;
 		}
-		if (p.type == QRTR_TYPE_NEW_SERVER && s.service == DMS_SERVICE && !loc.dms_found) {
+		if (!mdm_cc && s.service == DMS_SERVICE && !loc.dms_found) {
 			loc.dms_found = true;
 			loc.dms_node = s.node;
 			loc.dms_port = s.port;
 		}
 		return 0;
-	case QRTR_TYPE_NEW_LOOKUP:
-		/* we serve nothing yet: the list's end straight away, to the client that asked (Linux qrtr-ns's answer) */
-		say("mdm: 6: node %u port %u looks for service %u instance %#x: we have none\n", p.src_node, p.src_port,
-		    p.size >= QRTR_CONTROL_SIZE ? qrtr_le32(p.payload + 4) : 0, p.size >= QRTR_CONTROL_SIZE ? qrtr_le32(p.payload + 8) : 0);
+	case QRTR_TYPE_NEW_LOOKUP: {
+		uint32_t wanted_svc = p.size >= QRTR_CONTROL_SIZE ? qrtr_le32(p.payload + 4) : 0;
+		uint32_t wanted_inst = p.size >= QRTR_CONTROL_SIZE ? qrtr_le32(p.payload + 8) : 0;
+
+		say("mdm: 6: node %u port %u looks for service %u instance %#x\n", p.src_node, p.src_port,
+		    wanted_svc, wanted_inst);
+		if (mdm_cc) {
+			(void)host_announce_to(p.src_node, p.src_port, wanted_svc == 0 ? ~0u : wanted_svc);
+		}
 		return ipcr_send(out, qrtr_make(out, sizeof(out), QRTR_TYPE_NEW_SERVER, QRTR_OUR_NODE, QRTR_PORT_CTRL, p.src_node,
 		    p.src_port, (const uint8_t[QRTR_CONTROL_SIZE]){ QRTR_TYPE_NEW_SERVER }, QRTR_CONTROL_SIZE, false));
-	case QRTR_TYPE_DATA:
-		if (p.dst_port == TFTP_PORT || p.dst_port == LOC_PORT) {
-			int error = p.dst_port == TFTP_PORT ? tftp_packet(&p) : loc_packet(&p);
+	}
+	case QRTR_TYPE_DATA: {
+		int err = 0;
 
-			if (error != 0 || !p.confirm_rx) {
-				return error;
-			}
-		} else {
-			say("mdm: 6: data from %u:%u to port %#x, %u bytes (nobody listens there yet)%s\n", p.src_node, p.src_port,
+		if (p.dst_port == TFTP_PORT) {
+			err = tftp_packet(&p);
+		} else if (mdm_cc && p.dst_port == SERVREG_PORT) {
+			err = servreg_packet(&p);
+		} else if (p.dst_port == LOC_PORT) {
+			err = loc_packet(&p);
+		} else if (mdm_cc && cc_handle_qmi_wait(&p)) {
+			err = 0;
+		} else if (mdm_cc && umi_bb_qrtr(p.dst_port, p.src_node, p.src_port, p.payload, p.size)) {
+			cc_bb_active_ms = since_reset_ms();
+			err = 0;
+		} else if (unknown_data_logs++ < 32) {
+			say("mdm: 6: data from %u:%u to port %#x, %u bytes (no listener)%s\n", p.src_node, p.src_port,
 			    p.dst_port, p.size, p.confirm_rx ? "; RESUME_TX sent" : "");
 		}
-		/*
-		 * (2026-11-13) A sender that asks for it (confirm_rx) waits for RESUME_TX once it has sent its flow limit (10
-		 * datagrams) to a port: Linux's qrtr_send_resume_tx(), from the port it reached, to the sender, a control
-		 * message of the whole 20 bytes (cmd 7, our node, the port, two zero words). The OnePlus 8 Pro port found the
-		 * SDX55 ignoring a 12-byte one ("control message too short") and every QMI reply and TFTP request stopping
-		 * after ~13 s (dekefake/hackios-op8pro, docs/research/modem-sdx55.md).
-		 */
+		if (err != 0 || !p.confirm_rx) {
+			return err;
+		}
 		if (p.confirm_rx) {
 			uint8_t resume[QRTR_CONTROL_SIZE] = { 0 };
 
@@ -2842,6 +3113,7 @@ ipcr_handle(const uint8_t *bytes, uint32_t length)
 			    p.src_port, resume, QRTR_CONTROL_SIZE, false));
 		}
 		return 0;
+	}
 	default:
 		say("mdm: 6: control %u from %u:%u (%u bytes)\n", p.type, p.src_node, p.src_port, p.size);
 		return 0;
@@ -3032,6 +3304,1083 @@ efs_packet(const uint8_t *p, uint32_t length)
 	default:
 		return 0;
 	}
+}
+
+/* ---- mdm_cc: CommCenter AppleBaseband + QMAP (IP_HW0) bridge (ported from hakios-thyme) ---------------- */
+
+#define IPHW_TO_DEVICE          100u
+#define IPHW_FROM_DEVICE        101u
+#define IPHW_TX_ER              4u
+#define IPHW_RX_ER              5u
+#define IPHW_ELEMENTS           32u
+#define IPHW_PACKET             32768u
+
+static bool iphw_open, iphw_tx_open, iphw_rx_open;
+static uint64_t iphw_tx_count, iphw_rx_count, iphw_drop_count;
+static uint8_t iphw_rx_buf[IPHW_PACKET], iphw_tx_buf[IPHW_PACKET];
+static uint32_t iphw_rx_partial;
+static bool iphw_rx_skip;
+
+static struct {
+	uint16_t primary_gw, secondary_gw;
+	unsigned card_present;
+	unsigned ready_slot, logical_aid_len;
+	uint8_t logical_aid[32];
+} cc_uim_state;
+static bool cc_dms_warmed, cc_uim_dig_switched;
+
+void
+umi_modem_wake(void)
+{
+	os_atomic_inc(&mdm_wake_seq, relaxed);
+	thread_wakeup((event_t)&mdm_irqs);
+}
+
+int
+umi_modem_state(void)
+{
+	return __atomic_load_n(&mdm_link_state, __ATOMIC_ACQUIRE);
+}
+
+int
+umi_modem_restart(void)
+{
+	if (!mdm_cc || umi_modem_state() != 2 || mdm_restart_count >= 4 || mdm_quiescing) {
+		return 0;
+	}
+	__atomic_store_n(&mdm_restart_req, 1, __ATOMIC_RELEASE);
+	umi_modem_wake();
+	return 1;
+}
+
+unsigned
+umi_modem_restarts(void)
+{
+	return mdm_restart_count;
+}
+
+int
+umi_bb_announce(uint32_t service, uint32_t version, uint32_t instance, uint32_t port)
+{
+	uint32_t vi = (version & 0xffu) | (instance << 8);
+	int slot = -1;
+
+	for (int i = 0; i < BB_HOST_SVCS_MAX; i++) {
+		if (bb_host_svcs[i].used && bb_host_svcs[i].service == service &&
+		    bb_host_svcs[i].version_instance == vi && bb_host_svcs[i].port == port) {
+			slot = i;
+			break;
+		}
+		if (!bb_host_svcs[i].used && slot < 0) {
+			slot = i;
+		}
+	}
+	if (slot < 0) {
+		return ENOSPC;
+	}
+	bb_host_svcs[slot].used = true;
+	bb_host_svcs[slot].service = service;
+	bb_host_svcs[slot].version_instance = vi;
+	bb_host_svcs[slot].port = port;
+	if (mhi.ready && mdm_hello_heard) {
+		return host_announce_one(mdm_modem_node, QRTR_PORT_CTRL, service, vi, port);
+	}
+	return 0;
+}
+
+static void
+iphw_received(__unused void *context, __unused unsigned channel, const uint8_t *bytes, uint32_t length, bool end)
+{
+	if (iphw_rx_partial == 0 && !iphw_rx_skip && length > IPHW_PACKET) {
+		iphw_rx_skip = true;
+	}
+	if (!iphw_rx_skip) {
+		if (iphw_rx_partial + length <= IPHW_PACKET) {
+			memcpy(iphw_rx_buf + iphw_rx_partial, bytes, length);
+			iphw_rx_partial += length;
+		} else {
+			iphw_rx_skip = true;
+		}
+	}
+	if (!end) {
+		return;
+	}
+	if (iphw_rx_skip) {
+		iphw_drop_count++;
+		iphw_rx_partial = 0;
+		iphw_rx_skip = false;
+		return;
+	}
+	uint32_t rx_len = iphw_rx_partial, at = 0;
+
+	iphw_rx_partial = 0;
+	while (at + 4 <= rx_len) {
+		uint32_t pad = iphw_rx_buf[at] & 0x3fu;
+		bool cmd = (iphw_rx_buf[at] & 0xc0u) != 0;
+		uint8_t mux = iphw_rx_buf[at + 1];
+		uint32_t pkt = ((uint32_t)iphw_rx_buf[at + 2] << 8) | iphw_rx_buf[at + 3];
+
+		if (pkt == 0 || pad > pkt || at + 4 + pkt > rx_len) {
+			iphw_drop_count++;
+			break;
+		}
+		if (!cmd) {
+			if (umi_bb_data_input(mux, iphw_rx_buf + at + 4, pkt - pad)) {
+				iphw_rx_count++;
+			} else {
+				iphw_drop_count++;
+			}
+			cc_bb_active_ms = since_reset_ms();
+		}
+		at += 4 + pkt;
+	}
+}
+
+static int
+cc_service_drain(unsigned *handled_out)
+{
+	int err = alioth_mhi_poll(&mhi);
+	unsigned n = 0;
+
+	while (err == 0 && ipcr.head != ipcr.tail) {
+		unsigned slot = ipcr.head++ % IPCR_QUEUE;
+
+		err = ipcr_handle(ipcr.packet[slot], ipcr.length[slot]);
+		n++;
+	}
+	while (err == 0 && efsq.head != efsq.tail) {
+		unsigned slot = efsq.head++ % EFS_QUEUE;
+
+		err = efs_packet(efsq.packet[slot], efsq.length[slot]);
+		n++;
+	}
+	if (handled_out != NULL) {
+		*handled_out = n;
+	}
+	return err;
+}
+
+static unsigned
+cc_qrtr_pump(unsigned ms)
+{
+	uint64_t end = since_reset_ms() + ms;
+	unsigned total = 0;
+
+	while (!mdm_quiescing && !mhi.poisoned) {
+		unsigned n = 0;
+
+		if (cc_service_drain(&n) != 0) {
+			break;
+		}
+		total += n;
+		if (since_reset_ms() >= end) {
+			break;
+		}
+		if (n == 0) {
+			delay(1000);
+		}
+	}
+	return total;
+}
+
+static bool
+cc_find_service(uint32_t svc, uint32_t *node_out, uint32_t *port_out)
+{
+	int best = -1;
+
+	for (unsigned i = 0; i < server_count; i++) {
+		if (servers[i].service == svc && (best < 0 || servers[i].instance < servers[best].instance)) {
+			best = (int)i;
+		}
+	}
+	if (best < 0) {
+		return false;
+	}
+	*node_out = servers[best].node;
+	*port_out = servers[best].port;
+	return true;
+}
+
+static uint32_t
+cc_qmi_call(uint32_t src_port, uint32_t node, uint32_t port, const uint8_t *req, uint32_t req_len,
+    const char *what, uint8_t *rsp, uint32_t rsp_room)
+{
+	uint8_t frame[QRTR_V1_HEADER + 128];
+
+	if (req_len < 7 || QRTR_V1_HEADER + req_len > sizeof(frame)) {
+		return 0;
+	}
+	cc_wait.active = true;
+	cc_wait.dst_port = src_port;
+	cc_wait.txn = (uint16_t)(req[1] | ((uint16_t)req[2] << 8));
+	cc_wait.msg = (uint16_t)(req[3] | ((uint16_t)req[4] << 8));
+	cc_wait.rsp = rsp;
+	cc_wait.room = rsp_room;
+	cc_wait.got = 0;
+
+	if (ipcr_send(frame, qrtr_make(frame, sizeof(frame), QRTR_TYPE_DATA, QRTR_OUR_NODE, src_port, node, port,
+	    req, req_len, false)) != 0) {
+		cc_wait.active = false;
+		return 0;
+	}
+	uint64_t deadline = since_reset_ms() + 5000;
+	while (cc_wait.got == 0 && !mdm_quiescing && !mhi.poisoned && since_reset_ms() < deadline) {
+		unsigned n = 0;
+
+		if (cc_service_drain(&n) != 0) {
+			break;
+		}
+		if (cc_wait.got == 0 && n == 0) {
+			delay(1000);
+		}
+	}
+	uint32_t got = cc_wait.got;
+
+	cc_wait.active = false;
+	if (got == 0) {
+		say("mdm: cc: %s: timed out\n", what);
+	}
+	return got;
+}
+
+static void
+cc_qmi_outcome(const uint8_t *qmi, uint32_t len, unsigned *result_out, unsigned *err_out)
+{
+	unsigned at = 7;
+
+	*result_out = ~0u;
+	*err_out = ~0u;
+	if (len < 7) {
+		return;
+	}
+	while (at + 3 <= len) {
+		unsigned t = qmi[at], l = (unsigned)(qmi[at + 1] | (qmi[at + 2] << 8));
+
+		if (at + 3 + l > len) {
+			break;
+		}
+		if (t == 0x02 && l >= 4) {
+			*result_out = (unsigned)(qmi[at + 3] | (qmi[at + 4] << 8));
+			*err_out = (unsigned)(qmi[at + 5] | (qmi[at + 6] << 8));
+			return;
+		}
+		at += 3 + l;
+	}
+}
+
+static const uint8_t *
+cc_qmi_rsp_tlv(const uint8_t *qmi, uint32_t len, unsigned type, uint32_t *size_out)
+{
+	unsigned at = 7;
+
+	if (len < 7) {
+		return NULL;
+	}
+	while (at + 3 <= len) {
+		unsigned t = qmi[at], l = (unsigned)(qmi[at + 1] | (qmi[at + 2] << 8));
+
+		if (at + 3 + l > len) {
+			break;
+		}
+		if (t == type) {
+			*size_out = l;
+			return qmi + at + 3;
+		}
+		at += 3 + l;
+	}
+	return NULL;
+}
+
+static unsigned
+cc_dms_mode(const uint8_t *qmi, uint32_t len)
+{
+	uint32_t sz = 0;
+	const uint8_t *v = cc_qmi_rsp_tlv(qmi, len, 0x01, &sz);
+
+	return (v != NULL && sz >= 1) ? v[0] : ~0u;
+}
+
+static unsigned
+cc_dms_warmup(uint32_t node, uint32_t port, uint8_t *ans, uint32_t room)
+{
+	static const uint8_t event_report[] = { 0x00, 0x90, 0x00, 0x01, 0x00, 0x0c, 0x00, 0x14, 0x01, 0x00, 0x01, 0x17, 0x01, 0x00, 0x01, 0x19, 0x01, 0x00, 0x01 };
+	static const uint8_t vendor_0003_pin[] = { 0x00, 0x91, 0x00, 0x03, 0x00, 0x04, 0x00, 0x12, 0x01, 0x00, 0x01 };
+	static const uint8_t capabilities[] = { 0x00, 0x92, 0x00, 0x20, 0x00, 0x00, 0x00 };
+	static const uint8_t vendor_005e[] = { 0x00, 0x93, 0x00, 0x5e, 0x00, 0x04, 0x00, 0x10, 0x01, 0x00, 0x01 };
+	static const uint8_t ap_version[] = {
+		0x00, 0x94, 0x00, 0x69, 0x00, 0x19, 0x00, 0x11, 0x16, 0x00,
+		'M', 'I', 'U', 'I', 'O', 'S', '3', '.', '0', '.', '1', '0', '.', '0', '.', 'W', 'P', 'A', 'C', 'N', 'X', 'M'
+	};
+	static const uint8_t get_mode[] = { 0x00, 0x95, 0x00, 0x2d, 0x00, 0x00, 0x00 };
+	static const uint8_t get_mfg[] = { 0x00, 0x96, 0x00, 0x21, 0x00, 0x00, 0x00 };
+	static const uint8_t vendor_0003_rep[] = { 0x00, 0x97, 0x00, 0x03, 0x00, 0x08, 0x00, 0x14, 0x01, 0x00, 0x01, 0x15, 0x01, 0x00, 0x01 };
+	static const struct {
+		const uint8_t *msg;
+		uint32_t sz;
+		const char *what;
+	} steps[] = {
+		{ event_report, sizeof(event_report), "DMS set event report" },
+		{ vendor_0003_pin, sizeof(vendor_0003_pin), "DMS vendor 0x0003 pin" },
+		{ capabilities, sizeof(capabilities), "DMS get capabilities" },
+		{ vendor_005e, sizeof(vendor_005e), "DMS vendor 0x005e" },
+		{ ap_version, sizeof(ap_version), "DMS set AP version" },
+		{ get_mode, sizeof(get_mode), "DMS get mode (warmup)" },
+		{ get_mfg, sizeof(get_mfg), "DMS get mfg" },
+		{ vendor_0003_rep, sizeof(vendor_0003_rep), "DMS vendor 0x0003 reports" },
+	};
+	unsigned mode = ~0u;
+
+	for (unsigned i = 0; i < sizeof(steps) / sizeof(steps[0]); i++) {
+		uint32_t got = cc_qmi_call(CC_QMI_PORT, node, port, steps[i].msg, steps[i].sz, steps[i].what, ans, room);
+
+		if (got != 0 && steps[i].msg == get_mode) {
+			mode = cc_dms_mode(ans, got);
+		}
+	}
+	return mode;
+}
+
+static bool
+cc_dms_online(uint32_t node, uint32_t port, unsigned txn, uint8_t *ans, uint32_t room)
+{
+	uint8_t low[11] = { 0x00, (uint8_t)(txn + 0x10), 0x00, 0x2e, 0x00, 0x04, 0x00, 0x01, 0x01, 0x00, 0x01 };
+	uint8_t set[11] = { 0x00, (uint8_t)(txn + 0x20), 0x00, 0x2e, 0x00, 0x04, 0x00, 0x01, 0x01, 0x00, 0x00 };
+	unsigned res = ~0u, err = ~0u;
+	uint32_t got = cc_qmi_call(CC_QMI_PORT, node, port, low, sizeof(low), "DMS LOW POWER", ans, room);
+
+	cc_qmi_outcome(ans, got, &res, &err);
+	if (got != 0 && res == 0) {
+		(void)cc_qrtr_pump(2000);
+	}
+	got = cc_qmi_call(CC_QMI_PORT, node, port, set, sizeof(set), "DMS ONLINE", ans, room);
+	cc_qmi_outcome(ans, got, &res, &err);
+	return got != 0 && res == 0;
+}
+
+static void
+cc_dms_early(uint32_t node, uint32_t port, uint8_t *ans, uint32_t room)
+{
+	uint8_t get_mode[7] = { 0x00, 0x20, 0x00, 0x2d, 0x00, 0x00, 0x00 };
+	unsigned mode = ~0u;
+	bool lowered = false;
+	uint32_t got = cc_qmi_call(CC_QMI_PORT, node, port, get_mode, sizeof(get_mode), "DMS early get mode", ans, room);
+
+	if (got != 0) {
+		mode = cc_dms_mode(ans, got);
+	}
+	if (mode == 5 && !cc_dms_warmed) {
+		uint8_t low[11] = { 0x00, 0x31, 0x00, 0x2e, 0x00, 0x04, 0x00, 0x01, 0x01, 0x00, 0x01 };
+		unsigned res = ~0u, err = ~0u;
+
+		got = cc_qmi_call(CC_QMI_PORT, node, port, low, sizeof(low), "DMS shutdown-window low power", ans, room);
+		cc_qmi_outcome(ans, got, &res, &err);
+		lowered = (got != 0 && res == 0);
+	}
+	if (mode != 0 && !cc_dms_warmed) {
+		cc_dms_warmed = true;
+		mode = cc_dms_warmup(node, port, ans, room);
+	}
+	if (mode == 0) {
+		return;
+	}
+	if (lowered) {
+		uint8_t set[11] = { 0x00, 0x41, 0x00, 0x2e, 0x00, 0x04, 0x00, 0x01, 0x01, 0x00, 0x00 };
+		unsigned res = ~0u, err = ~0u;
+
+		got = cc_qmi_call(CC_QMI_PORT, node, port, set, sizeof(set), "DMS online after shutdown low power", ans, room);
+		cc_qmi_outcome(ans, got, &res, &err);
+		if (got != 0 && res == 0) {
+			return;
+		}
+	}
+	(void)cc_dms_online(node, port, 0x21, ans, room);
+}
+
+static bool
+cc_uim_parse_card_status(const uint8_t *qmi, uint32_t len)
+{
+	struct uim_inventory inv;
+	unsigned res = ~0u, err = ~0u;
+	uint32_t st_len = 0, at = 9;
+	const uint8_t *st;
+
+	memset(&cc_uim_state, 0, sizeof(cc_uim_state));
+	cc_uim_state.primary_gw = UIM_NO_SESSION;
+	cc_uim_state.secondary_gw = UIM_NO_SESSION;
+	cc_qmi_outcome(qmi, len, &res, &err);
+	if (res != 0) {
+		return false;
+	}
+	st = cc_qmi_rsp_tlv(qmi, len, 0x10, &st_len);
+	if (st == NULL || !uim_status_inventory(st, st_len, &inv)) {
+		return false;
+	}
+	cc_uim_state.primary_gw = (uint16_t)inv.primary_gw;
+	cc_uim_state.secondary_gw = (uint16_t)inv.secondary_gw;
+	cc_uim_state.card_present = inv.present;
+	for (unsigned slot = 0; slot < inv.slots && at + 6 <= st_len; slot++) {
+		unsigned card = st[at], apps = st[at + 5];
+
+		at += 6;
+		for (unsigned a = 0; a < apps && at + 7 <= st_len; a++) {
+			unsigned type = st[at], state = st[at + 1], aid = st[at + 6];
+			bool complete = at + 7 + aid <= st_len;
+			bool ready = complete && card == 1 && (state == 7 || state == 1) && (type == 1 || type == 2) && aid <= 32;
+
+			if (ready) {
+				if (cc_uim_state.ready_slot == 0) {
+					cc_uim_state.ready_slot = slot + 1;
+				}
+				if (slot == 0 && cc_uim_state.logical_aid_len == 0) {
+					cc_uim_state.logical_aid_len = aid;
+					memcpy(cc_uim_state.logical_aid, st + at + 7, aid);
+				}
+			}
+			at += 7 + aid + 7;
+		}
+	}
+	say("mdm: cc: UIM slots=%u present=%u ready=%u gw=%#x ready_slot=%u aid=%u\n",
+	    inv.slots, inv.present, inv.ready, cc_uim_state.primary_gw, cc_uim_state.ready_slot, cc_uim_state.logical_aid_len);
+	return true;
+}
+
+static bool
+cc_uim_ask_status(uint32_t node, uint32_t port, unsigned txn, unsigned tries, uint8_t *ans, uint32_t room)
+{
+	for (unsigned t = 0; t < tries; t++) {
+		uint8_t req[7] = { 0x00, (uint8_t)(txn + t), 0x00, 0x2f, 0x00, 0x00, 0x00 };
+		uint32_t got = cc_qmi_call(CC_QMI_PORT, node, port, req, sizeof(req), "UIM get card status", ans, room);
+
+		if (got != 0 && cc_uim_parse_card_status(ans, got)) {
+			return true;
+		}
+		if (t + 1 < tries) {
+			(void)cc_qrtr_pump(3000);
+		}
+	}
+	return false;
+}
+
+static bool
+cc_uim_switch_allowed(void)
+{
+	int on = 1;
+
+	PE_parse_boot_argn("pcie2_uiswitch", &on, sizeof(on));
+	return on != 0 && cc_uim_state.card_present <= 1;
+}
+
+static bool
+cc_uim_switch_slot(uint32_t node, uint32_t port, unsigned txn, unsigned physical, uint8_t *ans, uint32_t room)
+{
+	uint8_t sw[18] = { 0x00, (uint8_t)txn, 0x00, 0x46, 0x00, 0x0b, 0x00, 0x01, 0x01, 0x00, 0x01, 0x02, 0x04, 0x00, (uint8_t)physical, 0, 0, 0 };
+
+	if (!cc_uim_switch_allowed()) {
+		return false;
+	}
+	say("mdm: cc: UIM switching logical slot 1 -> physical slot %u\n", physical);
+	return cc_qmi_call(CC_QMI_PORT, node, port, sw, sizeof(sw), "UIM switch slot", ans, room) != 0;
+}
+
+static bool
+cc_uim_provision(uint32_t node, uint32_t port, unsigned txn, uint8_t *ans, uint32_t room)
+{
+	uint8_t pr[17 + 32];
+	unsigned aid = cc_uim_state.logical_aid_len;
+
+	if (!cc_uim_switch_allowed() || aid == 0 || aid > 32) {
+		return false;
+	}
+	memset(pr, 0, sizeof(pr));
+	pr[0] = 0x00; pr[1] = (uint8_t)txn; pr[2] = 0x00;
+	pr[3] = 0x38; pr[4] = 0x00;
+	pr[5] = (uint8_t)(10 + aid); pr[6] = 0x00;
+	pr[7] = 0x01; pr[8] = 0x02; pr[9] = 0x00; pr[10] = 0x00; pr[11] = 0x01;
+	pr[12] = 0x10; pr[13] = (uint8_t)(2 + aid); pr[14] = 0x00; pr[15] = 0x01; pr[16] = (uint8_t)aid;
+	memcpy(pr + 17, cc_uim_state.logical_aid, aid);
+	say("mdm: cc: UIM provisioning primary GW session (%u-byte AID)\n", aid);
+	return cc_qmi_call(CC_QMI_PORT, node, port, pr, 17 + aid, "UIM provision", ans, room) != 0;
+}
+
+static bool
+cc_uim_wait_ready(uint32_t node, uint32_t port, unsigned txn, unsigned tries, uint8_t *ans, uint32_t room)
+{
+	bool described = false;
+	unsigned switches = 0;
+
+	for (unsigned t = 0; t < tries; t++) {
+		(void)cc_qrtr_pump(5000);
+		described = cc_uim_ask_status(node, port, txn + t, 1, ans, room);
+		if (described && (cc_uim_state.logical_aid_len != 0 || cc_uim_state.primary_gw != UIM_NO_SESSION)) {
+			break;
+		}
+		if (described && cc_uim_state.primary_gw == UIM_NO_SESSION && cc_uim_state.logical_aid_len == 0 &&
+		    cc_uim_state.ready_slot > 1 && switches < 2) {
+			(void)cc_uim_switch_slot(node, port, txn + 0x10, cc_uim_state.ready_slot, ans, room);
+			switches++;
+		}
+	}
+	return described;
+}
+
+static uint32_t
+cc_qmi_open(uint8_t *req, uint16_t txn, uint16_t msg)
+{
+	req[0] = 0x00;
+	req[1] = (uint8_t)txn;
+	req[2] = (uint8_t)(txn >> 8);
+	req[3] = (uint8_t)msg;
+	req[4] = (uint8_t)(msg >> 8);
+	req[5] = 0;
+	req[6] = 0;
+	return 7;
+}
+
+static uint32_t
+cc_qmi_put(uint8_t *req, uint32_t at, uint8_t type, const void *val, uint16_t sz)
+{
+	req[at] = type;
+	req[at + 1] = (uint8_t)sz;
+	req[at + 2] = (uint8_t)(sz >> 8);
+	memcpy(req + at + 3, val, sz);
+	return at + 3u + sz;
+}
+
+static void
+cc_qmi_seal(uint8_t *req, uint32_t at)
+{
+	uint32_t b = at - 7;
+
+	req[5] = (uint8_t)b;
+	req[6] = (uint8_t)(b >> 8);
+}
+
+static void
+cc_dsd_settings_client(uint8_t *ans, uint32_t room)
+{
+	static const struct {
+		uint16_t message;
+		uint8_t length;
+		uint8_t tlvs[20];
+	} cfg[] = {
+		{ 0x0027, 7, { 0x01, 0x04, 0x00, 0x01, 0x00, 0x00, 0x00 } },
+		{ 0x0027, 7, { 0x01, 0x04, 0x00, 0x01, 0x00, 0x00, 0x00 } },
+		{ 0x0027, 7, { 0x01, 0x04, 0x00, 0x01, 0x00, 0x00, 0x00 } },
+		{ 0x0034, 7, { 0x12, 0x04, 0x00, 0x01, 0x00, 0x00, 0x00 } },
+		{ 0x0065, 14, { 0x11, 0x04, 0x00, 0x02, 0x00, 0x00, 0x00, 0x12, 0x04, 0x00, 0x02, 0x00, 0x00, 0x00 } },
+		{ 0x006d, 0, { 0 } },
+		{ 0x0025, 4, { 0x13, 0x01, 0x00, 0x01 } },
+		{ 0x0038, 4, { 0x15, 0x01, 0x00, 0x01 } },
+		{ 0x0047, 0, { 0 } },
+		{ 0x004f, 0, { 0 } },
+		{ 0x0038, 4, { 0x18, 0x01, 0x00, 0x01 } },
+		{ 0x0065, 7, { 0x10, 0x04, 0x00, 0x01, 0x00, 0x00, 0x00 } },
+		{ 0x0069, 12, { 0x10, 0x01, 0x00, 0x01, 0x11, 0x01, 0x00, 0x01, 0x12, 0x01, 0x00, 0x01 } },
+		{ 0x0068, 0, { 0 } },
+		{ 0x0068, 0, { 0 } },
+		{ 0x0038, 8, { 0x1e, 0x01, 0x00, 0x01, 0x1f, 0x01, 0x00, 0x01 } },
+		{ 0x0068, 0, { 0 } },
+	}, sta[] = {
+		{ 0x0027, 7, { 0x01, 0x04, 0x00, 0x01, 0x00, 0x00, 0x00 } },
+		{ 0x0038, 12, { 0x15, 0x01, 0x00, 0x01, 0x18, 0x01, 0x00, 0x01, 0x1a, 0x01, 0x00, 0x01 } },
+		{ 0x0024, 0, { 0 } },
+		{ 0x0025, 0, { 0 } },
+		{ 0x0047, 0, { 0 } },
+		{ 0x0025, 4, { 0x10, 0x01, 0x00, 0x00 } },
+		{ 0x0024, 0, { 0 } },
+		{ 0x0025, 4, { 0x10, 0x01, 0x00, 0x01 } },
+		{ 0x0024, 0, { 0 } },
+	};
+	uint32_t node = 0, port = 0;
+
+	if (!cc_find_service(0x2au, &node, &port)) {
+		uint8_t lframe[QRTR_V1_HEADER + QRTR_CONTROL_SIZE];
+		const uint32_t lmsg[5] = { QRTR_TYPE_NEW_LOOKUP, 0x2au, 1u, 0u, 0u };
+
+		(void)ipcr_send(lframe, qrtr_make(lframe, sizeof(lframe), QRTR_TYPE_NEW_LOOKUP, QRTR_OUR_NODE, CC_DSD_CFG_PORT,
+		    QRTR_NODE_BCAST, QRTR_PORT_CTRL, lmsg, sizeof(lmsg), false));
+		(void)cc_qrtr_pump(800);
+		if (!cc_find_service(0x2au, &node, &port)) {
+			return;
+		}
+	}
+	for (unsigned i = 0, silent = 0; i < sizeof(cfg) / sizeof(cfg[0]); i++) {
+		uint8_t req[64];
+		uint32_t at = cc_qmi_open(req, (uint16_t)(0x1600 + i), cfg[i].message);
+
+		if (cfg[i].length != 0) {
+			memcpy(req + at, cfg[i].tlvs, cfg[i].length);
+			at += cfg[i].length;
+		}
+		cc_qmi_seal(req, at);
+		if (cc_qmi_call(CC_DSD_CFG_PORT, node, port, req, at, "DSD settings cfg", ans, room) != 0) {
+			silent = 0;
+		} else if (++silent >= 3) {
+			break;
+		}
+	}
+	for (unsigned i = 0, silent = 0; i < sizeof(sta) / sizeof(sta[0]); i++) {
+		uint8_t req[64];
+		uint32_t at = cc_qmi_open(req, (uint16_t)(0x1700 + i), sta[i].message);
+
+		if (sta[i].length != 0) {
+			memcpy(req + at, sta[i].tlvs, sta[i].length);
+			at += sta[i].length;
+		}
+		cc_qmi_seal(req, at);
+		if (cc_qmi_call(CC_DSD_STA_PORT, node, port, req, at, "DSD settings sta", ans, room) != 0) {
+			silent = 0;
+		} else if (++silent >= 3) {
+			break;
+		}
+	}
+}
+
+static void
+cc_dsd_arm(uint8_t *ans, uint32_t room)
+{
+	uint32_t node = 0, port = 0, at;
+	uint8_t req[32];
+	static const uint8_t on = 1, off = 0;
+
+	if (!cc_find_service(0x2au, &node, &port)) {
+		return;
+	}
+	at = cc_qmi_open(req, 0x1df, 0x0025);
+	at = cc_qmi_put(req, at, 0x10, &on, 1);
+	cc_qmi_seal(req, at);
+	(void)cc_qmi_call(CC_DSD_ARM_PORT, node, port, req, at, "DSD status change 1", ans, room);
+
+	at = cc_qmi_open(req, 0x1e0, 0x0069);
+	at = cc_qmi_put(req, at, 0x10, &off, 1);
+	cc_qmi_seal(req, at);
+	(void)cc_qmi_call(CC_DSD_ARM_PORT, node, port, req, at, "DSD 0x0069 zero", ans, room);
+
+	at = cc_qmi_open(req, 0x1e1, 0x0025);
+	at = cc_qmi_put(req, at, 0x10, &off, 1);
+	cc_qmi_seal(req, at);
+	(void)cc_qmi_call(CC_DSD_ARM_PORT, node, port, req, at, "DSD status change 0", ans, room);
+
+	at = cc_qmi_open(req, 0x1e2, 0x0024);
+	cc_qmi_seal(req, at);
+	(void)cc_qmi_call(CC_DSD_ARM_PORT, node, port, req, at, "DSD get system status", ans, room);
+
+	at = cc_qmi_open(req, 0x1e3, 0x0069);
+	at = cc_qmi_put(req, at, 0x10, &on, 1);
+	at = cc_qmi_put(req, at, 0x11, &on, 1);
+	at = cc_qmi_put(req, at, 0x12, &on, 1);
+	cc_qmi_seal(req, at);
+	(void)cc_qmi_call(CC_DSD_ARM_PORT, node, port, req, at, "DSD 0x0069 ones", ans, room);
+
+	at = cc_qmi_open(req, 0x1e4, 0x0068);
+	cc_qmi_seal(req, at);
+	(void)cc_qmi_call(CC_DSD_ARM_PORT, node, port, req, at, "DSD get 0x0068", ans, room);
+}
+
+static int
+cc_data_link(uint32_t wda_node, uint32_t wda_port, uint32_t *dl_max_out)
+{
+	static const uint8_t wda_req[] = {
+		0x00, 0x01, 0x00, 0x20, 0x00, 0x2e, 0x00,
+		0x11, 0x04, 0x00, 0x02, 0x00, 0x00, 0x00,
+		0x12, 0x04, 0x00, 0x05, 0x00, 0x00, 0x00,
+		0x13, 0x04, 0x00, 0x05, 0x00, 0x00, 0x00,
+		0x15, 0x04, 0x00, 0x20, 0x00, 0x00, 0x00,
+		0x16, 0x04, 0x00, 0x00, 0x80, 0x00, 0x00,
+		0x17, 0x08, 0x00, 0x03, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00,
+	};
+	uint8_t ans[256];
+	uint32_t got, proto = 0, ul = 0, dl = 0, dl_max = 0;
+	unsigned res = ~0u, qerr = ~0u;
+	int err;
+
+	if (!iphw_open) {
+		err = alioth_mhi_enable_hw_events(&mhi);
+		if (err != 0) {
+			say("mdm: cc: IP_HW0 enable_hw_events failed (%d)\n", err);
+			return err;
+		}
+		if (!iphw_tx_open) {
+			err = alioth_mhi_open(&mhi, IPHW_TO_DEVICE, ALIOTH_MHI_TO_DEVICE, IPHW_TX_ER, IPHW_ELEMENTS,
+			    IPHW_PACKET, NULL, NULL);
+			if (err != 0) {
+				say("mdm: cc: IP_HW0 ch 100 failed (%d)\n", err);
+				return err;
+			}
+			iphw_tx_open = true;
+		}
+		if (!iphw_rx_open) {
+			err = alioth_mhi_open(&mhi, IPHW_FROM_DEVICE, ALIOTH_MHI_FROM_DEVICE, IPHW_RX_ER, IPHW_ELEMENTS,
+			    IPHW_PACKET, iphw_received, NULL);
+			if (err != 0) {
+				say("mdm: cc: IP_HW0 ch 101 failed (%d)\n", err);
+				return err;
+			}
+			iphw_rx_open = true;
+		}
+		iphw_open = true;
+	}
+	got = cc_qmi_call(CC_WDA_PORT, wda_node, wda_port, wda_req, sizeof(wda_req), "WDA set data format", ans, sizeof(ans));
+	if (got == 0) {
+		return ETIMEDOUT;
+	}
+	cc_qmi_outcome(ans, got, &res, &qerr);
+	if (res != 0 || qerr != 0) {
+		say("mdm: cc: WDA format refused res=%u err=%u\n", res, qerr);
+		return EIO;
+	}
+	for (uint32_t at = 7; at + 3 <= got; ) {
+		uint32_t t = ans[at], l = (uint32_t)ans[at + 1] | ((uint32_t)ans[at + 2] << 8);
+
+		if (at + 3 + l > got) {
+			break;
+		}
+		if (l == 4) {
+			uint32_t v = qrtr_le32(ans + at + 3);
+
+			if (t == 0x11) proto = v;
+			else if (t == 0x12) ul = v;
+			else if (t == 0x13) dl = v;
+			else if (t == 0x16) dl_max = v;
+		}
+		at += 3 + l;
+	}
+	say("mdm: cc: WDA format proto=%u ul=%u dl=%u dl_max=%u\n", proto, ul, dl, dl_max);
+	if (proto != 2 || ul != 5 || dl != 5 || dl_max == 0 || dl_max > IPHW_PACKET) {
+		return EPROTONOSUPPORT;
+	}
+	*dl_max_out = dl_max;
+	return 0;
+}
+
+static void
+cc_bb_send(uint32_t local_port, uint32_t node, uint32_t port, const void *message, uint32_t length)
+{
+	static uint8_t frame[QRTR_V1_HEADER + IPCR_PACKET_MAX + 8];
+	uint32_t sp = local_port == 0xfffe ? QRTR_PORT_CTRL : local_port;
+	uint32_t dn = node == 0xffff ? QRTR_NODE_BCAST : node;
+	uint32_t dp = port == 0xfffe ? QRTR_PORT_CTRL : port;
+
+	if (length > IPCR_PACKET_MAX - 64) {
+		say("mdm: cc: tx port %#x dropped (%u bytes)\n", local_port, length);
+		return;
+	}
+	size_t n = qrtr_make(frame, sizeof(frame), QRTR_TYPE_DATA, QRTR_OUR_NODE, sp, dn, dp, message, length, false);
+
+	if (n == 0 || ipcr_send(frame, n) != 0) {
+		say("mdm: cc: tx port %#x send failed\n", local_port);
+	}
+}
+
+static void
+cc_bb_release(uint32_t local_port)
+{
+	uint8_t frame[QRTR_V1_HEADER + QRTR_CONTROL_SIZE];
+	const uint32_t del[5] = { QRTR_TYPE_DEL_CLIENT, QRTR_OUR_NODE, local_port, 0, 0 };
+
+	(void)ipcr_send(frame, qrtr_make(frame, sizeof(frame), QRTR_TYPE_DEL_CLIENT, QRTR_OUR_NODE, local_port,
+	    QRTR_NODE_BCAST, QRTR_PORT_CTRL, del, sizeof(del), false));
+}
+
+static bool
+step_cc(void)
+{
+	static uint8_t ans[1024], hello[64], lookup[64];
+	uint32_t uim_node = 0, uim_port = 0, dms_node = 0, dms_port = 0, wda_node = 0, wda_port = 0, tmp_n, tmp_p;
+	bool dms_early_done = false, announced = false;
+	unsigned data_retries = 0;
+	uint64_t data_retry_ms = 0;
+	int err;
+
+	memset(&ipcr, 0, sizeof(ipcr));
+	memset(&efsq, 0, sizeof(efsq));
+	memset(&cc_wait, 0, sizeof(cc_wait));
+	memset(&cc_uim_state, 0, sizeof(cc_uim_state));
+	cc_uim_state.primary_gw = UIM_NO_SESSION;
+	cc_uim_state.secondary_gw = UIM_NO_SESSION;
+	server_count = 0;
+	mdm_modem_node = 2;
+	mdm_hello_heard = false;
+	mcfg_dig_done = false;
+	cc_dms_warmed = false;
+	cc_uim_dig_switched = false;
+	iphw_open = false;
+	iphw_tx_open = false;
+	iphw_rx_open = false;
+	iphw_rx_partial = 0;
+	iphw_rx_skip = false;
+
+	err = alioth_mhi_open(&mhi, IPCR_TO_DEVICE, ALIOTH_MHI_TO_DEVICE, IPCR_EVENT_RING, IPCR_ELEMENTS, IPCR_SLOT, NULL, NULL);
+	if (err == 0) {
+		err = alioth_mhi_open(&mhi, IPCR_FROM_DEVICE, ALIOTH_MHI_FROM_DEVICE, IPCR_EVENT_RING, IPCR_ELEMENTS, IPCR_SLOT,
+		    ipcr_received, NULL);
+	}
+	if (err != 0) {
+		say("mdm: cc: IPCR open failed (%d)\n", err);
+		return false;
+	}
+	(void)alioth_mhi_open(&mhi, EFS_TO_DEVICE, ALIOTH_MHI_TO_DEVICE, EFS_EVENT_RING, EFS_ELEMENTS, EFS_SLOT, NULL, NULL);
+	efs.open = alioth_mhi_open(&mhi, EFS_FROM_DEVICE, ALIOTH_MHI_FROM_DEVICE, EFS_EVENT_RING, EFS_ELEMENTS, EFS_SLOT,
+	    efs_received, NULL) == 0;
+
+	/* Hello + wildcard lookup + early announcement */
+	for (unsigned r = 0; r < 12 && !mdm_quiescing && !mhi.poisoned && !cc_find_service(0x0bu, &uim_node, &uim_port); r++) {
+		unsigned quiet = 0, heard = 0;
+		size_t hlen = qrtr_make_control(hello, sizeof(hello), QRTR_TYPE_HELLO, QRTR_OUR_NODE,
+		    r == 0 ? QRTR_NODE_BCAST : mdm_modem_node, NULL);
+
+		if (ipcr_send(hello, hlen) != 0) {
+			break;
+		}
+		if (r == 0) {
+			const uint32_t lwords[4] = { 0, 0, 0, 0 };
+			size_t llen = qrtr_make_control(lookup, sizeof(lookup), QRTR_TYPE_NEW_LOOKUP, QRTR_OUR_NODE,
+			    QRTR_NODE_BCAST, lwords);
+
+			(void)ipcr_send(lookup, llen);
+		}
+		while (quiet < 2 && heard < 240 && !mdm_quiescing && !mhi.poisoned) {
+			unsigned n = 0;
+			int derr = cc_service_drain(&n);
+
+			if (derr != 0) {
+				break;
+			}
+			if (n == 0) {
+				uint32_t wait_ms = (r == 0 && heard == 0) ? 3000u : 1200u;
+				uint64_t deadline = since_reset_ms() + wait_ms;
+
+				while (n == 0 && !mdm_quiescing && !mhi.poisoned) {
+					derr = cc_service_drain(&n);
+					if (derr != 0 || n != 0 || since_reset_ms() >= deadline) {
+						break;
+					}
+					delay(1000);
+				}
+				if (derr != 0) {
+					break;
+				}
+				if (n == 0) {
+					quiet++;
+					continue;
+				}
+			}
+			quiet = 0;
+			heard += n;
+			if (!announced && mdm_hello_heard) {
+				(void)tftp_announce();
+				announced = true;
+			}
+			if (!dms_early_done && cc_find_service(0x02u, &dms_node, &dms_port)) {
+				dms_early_done = true;
+				say("mdm: cc: early DMS contact at %u:%u (round %u)\n", dms_node, dms_port, r);
+				cc_dms_early(dms_node, dms_port, ans, sizeof(ans));
+			}
+		}
+		if (!announced) {
+			(void)tftp_announce();
+			announced = true;
+		}
+		(void)cc_find_service(0x02u, &dms_node, &dms_port);
+		(void)cc_find_service(0x0bu, &uim_node, &uim_port);
+		say("mdm: cc: round %u: %u msgs, %u svcs, dms=%u uim=%u\n", r, heard, server_count, dms_port, uim_port);
+		if (dms_early_done) {
+			(void)cc_qrtr_pump(800);
+		}
+	}
+
+	/* Wait for mbn_sw.dig TFTP window, switch UIM at dig, and move DMS ONLINE */
+	if (cc_find_service(0x02u, &dms_node, &dms_port)) {
+		uint8_t get_mode[7] = { 0x00, 0x50, 0x00, 0x2d, 0x00, 0x00, 0x00 };
+		unsigned mode = ~0u;
+		uint32_t got = cc_qmi_call(CC_QMI_PORT, dms_node, dms_port, get_mode, sizeof(get_mode), "DMS pre-card mode",
+		    ans, sizeof(ans));
+		bool online;
+
+		if (got != 0) {
+			mode = cc_dms_mode(ans, got);
+		}
+		online = (mode == 0);
+		if (!online && !cc_dms_warmed) {
+			cc_dms_warmed = true;
+			mode = cc_dms_warmup(dms_node, dms_port, ans, sizeof(ans));
+			online = (mode == 0);
+		}
+		(void)cc_find_service(0x0bu, &uim_node, &uim_port);
+		for (unsigned slice = 0; slice < 80; slice++) {
+			if (mcfg_dig_done) {
+				if (uim_port != 0) {
+					bool desc = cc_uim_ask_status(uim_node, uim_port, 0x70, 1, ans, sizeof(ans));
+
+					if (desc && cc_uim_state.primary_gw == UIM_NO_SESSION && cc_uim_state.logical_aid_len == 0 &&
+					    cc_uim_state.ready_slot > 1 && cc_uim_switch_slot(uim_node, uim_port, 0x71,
+					    cc_uim_state.ready_slot, ans, sizeof(ans))) {
+						cc_uim_dig_switched = true;
+						for (unsigned p = 0; p < 8; p++) {
+							(void)cc_qrtr_pump(700);
+							(void)cc_uim_ask_status(uim_node, uim_port, 0x72 + p, 1, ans, sizeof(ans));
+							if (cc_uim_state.card_present == 0 && cc_uim_state.logical_aid_len == 0) {
+								break;
+							}
+						}
+					} else {
+						(void)cc_uim_ask_status(uim_node, uim_port, 0x72, 1, ans, sizeof(ans));
+					}
+				}
+				if (!online) {
+					uint8_t set_on[11] = { 0x00, 0x58, 0x00, 0x2e, 0x00, 0x04, 0x00, 0x01, 0x01, 0x00, 0x00 };
+
+					(void)cc_qmi_call(CC_QMI_PORT, dms_node, dms_port, set_on, sizeof(set_on),
+					    "DMS ONLINE at dig", ans, sizeof(ans));
+					online = cc_dms_online(dms_node, dms_port, 0x59, ans, sizeof(ans));
+				}
+				break;
+			}
+			(void)cc_qrtr_pump(250);
+		}
+	}
+
+	/* Ensure UIM logical slot 1 & primary GW provisioning before handing off to CommCenter */
+	if (cc_find_service(0x0bu, &uim_node, &uim_port)) {
+		bool desc = cc_uim_ask_status(uim_node, uim_port, 0x40, 3, ans, sizeof(ans));
+
+		if (desc) {
+			if (cc_uim_state.primary_gw == UIM_NO_SESSION && cc_uim_state.logical_aid_len == 0 &&
+			    cc_uim_state.ready_slot > 1 && !cc_uim_dig_switched) {
+				if (cc_uim_switch_slot(uim_node, uim_port, 0x43, cc_uim_state.ready_slot, ans, sizeof(ans)) &&
+				    cc_uim_switch_allowed()) {
+					desc = cc_uim_wait_ready(uim_node, uim_port, 0x44, 6, ans, sizeof(ans));
+				}
+			} else if (cc_uim_state.logical_aid_len == 0 && cc_uim_dig_switched) {
+				desc = cc_uim_wait_ready(uim_node, uim_port, 0x45, 6, ans, sizeof(ans));
+			}
+			if (desc && cc_uim_state.primary_gw == UIM_NO_SESSION && cc_uim_state.logical_aid_len != 0) {
+				if (cc_uim_provision(uim_node, uim_port, 0x4b, ans, sizeof(ans))) {
+					(void)cc_qrtr_pump(2000);
+					(void)cc_uim_ask_status(uim_node, uim_port, 0x4c, 2, ans, sizeof(ans));
+				}
+			}
+		}
+	}
+
+	/* Wait briefly for NAS (0x03), WDS (0x01), WDA (0x1a) */
+	for (unsigned w = 0; w < 20 && !mdm_quiescing && !mhi.poisoned && (!cc_find_service(0x03u, &tmp_n, &tmp_p) ||
+	    !cc_find_service(0x01u, &tmp_n, &tmp_p) || !cc_find_service(0x1au, &tmp_n, &tmp_p)); w++) {
+		(void)cc_qrtr_pump(500);
+	}
+	if (mdm_quiescing || mhi.poisoned) {
+		__atomic_store_n(&mdm_link_state, 2, __ATOMIC_RELEASE);
+		umi_bb_modem_lost();
+		return false;
+	}
+	if (cc_find_service(0x1au, &wda_node, &wda_port)) {
+		uint32_t dl_max = 0;
+		int derr;
+
+		derr = cc_data_link(wda_node, wda_port, &dl_max);
+		umi_bb_link(derr == 0 ? dl_max : 0);
+		if (derr != 0) {
+			data_retries = 1;
+			data_retry_ms = since_reset_ms() + 2000;
+			say("mdm: cc: IP_HW0 deferred (err %d); retry scheduled\n", derr);
+		}
+	}
+	cc_dsd_settings_client(ans, sizeof(ans));
+	cc_dsd_arm(ans, sizeof(ans));
+
+	mdm_irq_on = mdm_irq_attach();
+	__atomic_store_n(&mdm_link_state, 1, __ATOMIC_RELEASE);
+	umi_bb_modem_ready();
+	(void)cc_find_service(0x02u, &dms_node, &dms_port);
+	(void)cc_find_service(0x0bu, &uim_node, &uim_port);
+	(void)cc_find_service(0x1au, &wda_node, &wda_port);
+	say("mdm: cc: CommCenter bridge live (%u services, dms=%u uim=%u wda=%u dig=%u sim=%u gw=%#x, IP_HW0 %s)\n",
+	    server_count, dms_port, uim_port, wda_port, mcfg_dig_done ? 1u : 0u, cc_uim_state.card_present,
+	    cc_uim_state.primary_gw, iphw_open ? "up" : "deferred");
+
+	uint64_t quiet_ms = since_reset_ms(), report_ms = quiet_ms + 60000;
+	cc_bb_active_ms = quiet_ms;
+	mhi.event_budget = mdm_irq_on ? IPCR_QUEUE / 2 : 0;
+
+	while (!mdm_quiescing) {
+		unsigned did = 0;
+		uint32_t ev_before = mhi.events;
+		uint32_t ev_delta;
+		bool hit_budget;
+
+		err = cc_service_drain(&did);
+		if (err != 0) {
+			say("mdm: cc: MHI fault (%d); stopping link\n", err);
+			break;
+		}
+		ev_delta = mhi.events - ev_before;
+		hit_budget = mhi.event_budget != 0 && ev_delta >= mhi.event_budget;
+		if (did != 0 || ev_delta != 0) {
+			quiet_ms = cc_bb_active_ms = since_reset_ms();
+		}
+		if (!iphw_open && data_retries < 8 && since_reset_ms() >= data_retry_ms &&
+		    cc_find_service(0x1au, &wda_node, &wda_port)) {
+			uint32_t dl_max = 0;
+			int derr = cc_data_link(wda_node, wda_port, &dl_max);
+
+			umi_bb_link(derr == 0 ? dl_max : 0);
+			if (derr == 0) {
+				say("mdm: cc: IP_HW0 up on retry #%u (dl_max=%u)\n", data_retries, dl_max);
+			} else {
+				data_retries++;
+				data_retry_ms = since_reset_ms() + 2000;
+			}
+		}
+		while (iphw_open && alioth_mhi_tx_room(&mhi, IPHW_TO_DEVICE) > 0) {
+			uint8_t mux = 1;
+			uint32_t n = umi_bb_data_take(&mux, iphw_tx_buf + 4, IPHW_PACKET - 4);
+
+			if (n == 0) {
+				break;
+			}
+			iphw_tx_buf[0] = 0;
+			iphw_tx_buf[1] = mux;
+			iphw_tx_buf[2] = (uint8_t)(n >> 8);
+			iphw_tx_buf[3] = (uint8_t)n;
+			if (alioth_mhi_send(&mhi, IPHW_TO_DEVICE, iphw_tx_buf, n + 4, true, 0) != 0) {
+				break;
+			}
+			iphw_tx_count++;
+			cc_bb_active_ms = since_reset_ms();
+		}
+		if (umi_bb_poll(cc_bb_send, cc_bb_release) != 0) {
+			cc_bb_active_ms = since_reset_ms();
+		}
+		if (loc.wanted) {
+			(void)loc_tick();
+		}
+		uint64_t now = since_reset_ms();
+		if (now >= report_ms) {
+			say("mdm: cc: IP_HW0 tx=%llu rx=%llu drop=%llu\n",
+			    (unsigned long long)iphw_tx_count, (unsigned long long)iphw_rx_count, (unsigned long long)iphw_drop_count);
+			umi_bb_report((unsigned)(now / 1000));
+			report_ms = now + 60000;
+		}
+		if (!hit_budget && did == 0 && ipcr.head == ipcr.tail && efsq.head == efsq.tail) {
+			uint64_t sq = now - quiet_ms, sa = now - cc_bb_active_ms;
+			uint32_t hold_ms = (sq < 50 || sa < 50) ? 1 : (sq < 200 || sa < 200) ? 10 :
+			    (sq < 500 || sa < 500) ? 50 : mdm_irq_on ? 1000 : 100;
+			uint32_t irqs_before = os_atomic_load(&mdm_irqs, relaxed);
+			uint32_t wake_before = os_atomic_load(&mdm_wake_seq, relaxed);
+
+			assert_wait_timeout((event_t)&mdm_irqs, THREAD_UNINT, hold_ms, NSEC_PER_MSEC);
+			if (os_atomic_load(&mdm_irqs, relaxed) != irqs_before ||
+			    os_atomic_load(&mdm_wake_seq, relaxed) != wake_before) {
+				clear_wait(current_thread(), THREAD_AWAKENED);
+			} else {
+				(void)thread_block(THREAD_CONTINUE_NULL);
+			}
+		}
+	}
+	mhi.event_budget = 0;
+	__atomic_store_n(&mdm_link_state, 2, __ATOMIC_RELEASE);
+	umi_bb_modem_lost();
+	return false;
 }
 
 static bool
@@ -3258,6 +4607,8 @@ void alioth_mdm_quiesce(void);
 void
 alioth_mdm_quiesce(void)
 {
+	mdm_quiescing = true;
+	thread_wakeup((event_t)&mdm_irqs);
 	if (dma_on || smmu_match != ~0u) {
 		mdm_stop(true);
 	}
@@ -3310,24 +4661,49 @@ mdm_thread(__unused void *arg, __unused wait_result_t wr_result)
 	if (ok && mdm_step >= 4) {
 		ok = images_ready();
 	}
-	if (ok && mdm_step >= 2) {
-		ok = step_power();
+	for (;;) {
+		__atomic_store_n(&mdm_link_state, 2, __ATOMIC_RELEASE);
+		if (ok && mdm_step >= 2) {
+			ok = step_power();
+		}
+		if (ok && mdm_step >= 3) {
+			ok = step_pcie2();
+		}
+		if (ok && mdm_step >= 4) {
+			ok = step_mhi();
+		}
+		if (ok && mdm_step >= 5) {
+			ok = step_sahara();
+		}
+		if (ok && mdm_step >= 6) {
+			ok = mdm_cc ? step_cc() : step_qrtr();
+		}
+		if (mdm_step >= 3 && (!ok || mdm_step < 5 || !mdm_keep || mdm_cc)) {
+			mdm_stop(false);
+		}
+		if (!mdm_cc || mdm_quiescing || mdm_restart_count >= 4) {
+			break;
+		}
+		__atomic_store_n(&mdm_link_state, 2, __ATOMIC_RELEASE);
+		say("mdm: cc: waiting for restart request (restarts %u/4)\n", mdm_restart_count);
+		while (!mdm_quiescing && __atomic_load_n(&mdm_restart_req, __ATOMIC_ACQUIRE) == 0) {
+			uint32_t wake_before = os_atomic_load(&mdm_wake_seq, relaxed);
+
+			assert_wait_timeout((event_t)&mdm_irqs, THREAD_UNINT, 1000, NSEC_PER_MSEC);
+			if (os_atomic_load(&mdm_wake_seq, relaxed) != wake_before) {
+				clear_wait(current_thread(), THREAD_AWAKENED);
+			} else {
+				(void)thread_block(THREAD_CONTINUE_NULL);
+			}
+		}
+		if (mdm_quiescing) {
+			break;
+		}
+		__atomic_store_n(&mdm_restart_req, 0, __ATOMIC_RELEASE);
+		mdm_restart_count++;
+		ok = step_pon_find() && images_ready();
 	}
-	if (ok && mdm_step >= 3) {
-		ok = step_pcie2();
-	}
-	if (ok && mdm_step >= 4) {
-		ok = step_mhi();
-	}
-	if (ok && mdm_step >= 5) {
-		ok = step_sahara();
-	}
-	if (ok && mdm_step >= 6) {
-		ok = step_qrtr();
-	}
-	if (mdm_step >= 3 && (!ok || mdm_step < 5 || !mdm_keep)) {
-		mdm_stop(false);                                /* (held in reset again; a modem in mission mode stays) */
-	}
+	__atomic_store_n(&mdm_link_state, 0, __ATOMIC_RELEASE);
 	say("mdm: steps 1..%u %s\n", mdm_step, ok ? "done" : "STOPPED (see above)");
 	thread_terminate(current_thread());
 }
@@ -3339,14 +4715,22 @@ void
 alioth_mdm_init(void)
 {
 	thread_t thread;
+	uint32_t cc_arg = 0, mhi_mode = 0;
 
-	if (!PE_parse_boot_argn("mdm_step", &mdm_step, sizeof(mdm_step)) || mdm_step == 0) {
+	if ((PE_parse_boot_argn("mdm_cc", &cc_arg, sizeof(cc_arg)) && cc_arg != 0) ||
+	    (PE_parse_boot_argn("pcie2_mhi", &mhi_mode, sizeof(mhi_mode)) && mhi_mode == 2)) {
+		mdm_cc = true;
+		mdm_step = 6;
+	} else if (!PE_parse_boot_argn("mdm_step", &mdm_step, sizeof(mdm_step)) || mdm_step == 0) {
 		return;
 	}
 	if (mdm_step > 6) {
 		mdm_step = 6;
 	}
 	PE_parse_boot_argn("mdm_keep", &mdm_keep, sizeof(mdm_keep));
+	if (mdm_cc) {
+		umi_bb_publish();
+	}
 	if (kernel_thread_start(mdm_thread, NULL, &thread) == KERN_SUCCESS) {
 		thread_set_thread_name(thread, "alioth_mdm:mdm_thread");
 		thread_deallocate(thread);
