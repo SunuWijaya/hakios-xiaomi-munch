@@ -119,6 +119,9 @@ About are blacked out.
 <p>
   <img src="docs/alioth/screenshots/nfc/bank.png" width="200" alt="NFC Reader: a bank card with two payment applications, eftpos and Visa Debit, its number masked">
   <img src="docs/alioth/screenshots/nfc/unionpay.png" width="200" alt="NFC Reader: a UnionPay card and the transaction log the card keeps, masked">
+  <img src="docs/alioth/screenshots/nfc/amex.png" width="200" alt="NFC Reader: an American Express card from China, two applications, masked">
+  <img src="docs/alioth/screenshots/nfc/jcb.png" width="200" alt="NFC Reader: a JCB credit card, masked">
+  <img src="docs/alioth/screenshots/nfc/mastercard.png" width="200" alt="NFC Reader: a Mastercard with two applications, masked">
   <img src="docs/alioth/screenshots/nfc/t-union.png" width="200" alt="NFC Reader: a China T-Union card, its balance and rides">
   <img src="docs/alioth/screenshots/nfc/icoca.png" width="200" alt="NFC Reader: an ICOCA, its balance and rides with their fares">
   <img src="docs/alioth/screenshots/nfc/opal.png" width="200" alt="NFC Reader: an Opal card, its balance and the last tap">
@@ -126,7 +129,7 @@ About are blacked out.
 </p>
 
 [NFC Reader](https://github.com/xiongnemo/ios-nfc-reader) reading real cards on the phone (2026-12-05): a bank card (both of its payment
-applications), a UnionPay card (with the transaction log it keeps), a China T-Union card, an ICOCA, an Opal and a Myki. The phone's NFC chip, an NXP SN100, is driven by
+applications), a UnionPay card (with the transaction log it keeps), American Express, JCB and Mastercard cards, a China T-Union card, an ICOCA, an Opal and a Myki. The phone's NFC chip, an NXP SN100, is driven by
 this port's own NCI driver (`/dev/hakios-nfc`, on by default); the app only reads what a card shows to any reader.
 Card numbers and ids, stations, terminals and dates are pixelated.
 
