@@ -29,12 +29,16 @@
 
 #include <dlfcn.h>
 #include <errno.h>
+#include <execinfo.h>
 #include <fcntl.h>
+#include <pthread.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/sysctl.h>
+#include <sys/ucontext.h>
 #include <unistd.h>
 
 #include "hakios.nfc.h"
@@ -73,6 +77,79 @@ say(const char *format, ...)
 	}
 }
 
+/* ---- a crash's own record (no ReportCrash here: run 060316's second fault left only "Corpse allowed" in the kernel
+   log). Into the log file: the signal, the fault address, pc / lr as image + offset, and the stack. ---------------- */
+
+static void
+crash_frame(int fd, const char *what, uintptr_t a)
+{
+	Dl_info d;
+	char line[400];
+
+	if (a != 0 && dladdr((void *)a, &d) != 0 && d.dli_fname != NULL) {
+		const char *image = strrchr(d.dli_fname, '/');
+
+		snprintf(line, sizeof(line), "  %s %#lx = %s+%#lx (%s)\n", what, (unsigned long)a, image ? image + 1 : d.dli_fname,
+		    (unsigned long)(a - (uintptr_t)d.dli_fbase), d.dli_sname ? d.dli_sname : "?");
+	} else {
+		snprintf(line, sizeof(line), "  %s %#lx\n", what, (unsigned long)a);
+	}
+	write(fd, line, strlen(line));
+}
+
+static void
+crash_signal(int sig, siginfo_t *info, void *context)
+{
+	ucontext_t *uc = context;
+	int fd = logfile != NULL ? fileno(logfile) : 2;
+	char line[200];
+	void *frames[24];
+	int n;
+
+	snprintf(line, sizeof(line), "CRASH: signal %d (%s), fault address %p, thread %s\n", sig, strsignal(sig),
+	    info ? info->si_addr : NULL, pthread_main_np() ? "main" : "not main");
+	write(fd, line, strlen(line));
+	if (uc != NULL && uc->uc_mcontext != NULL) {
+#ifdef __darwin_arm_thread_state64_get_pc
+		crash_frame(fd, "pc", (uintptr_t)__darwin_arm_thread_state64_get_pc(uc->uc_mcontext->__ss));
+		crash_frame(fd, "lr", (uintptr_t)__darwin_arm_thread_state64_get_lr(uc->uc_mcontext->__ss));
+#else
+		crash_frame(fd, "pc", (uintptr_t)uc->uc_mcontext->__ss.__pc);
+		crash_frame(fd, "lr", (uintptr_t)uc->uc_mcontext->__ss.__lr);
+#endif
+	}
+	n = backtrace(frames, 24);
+	for (int i = 0; i < n; i++) {
+		crash_frame(fd, "frame", (uintptr_t)frames[i]);
+	}
+	signal(sig, SIG_DFL);
+	raise(sig);
+}
+
+static void
+crash_exception(NSException *e)
+{
+	say("CRASH: an Objective-C exception, %s: %s", e.name.UTF8String, e.reason.UTF8String);
+	for (NSString *s in [e.callStackSymbols subarrayWithRange:NSMakeRange(0, MIN(e.callStackSymbols.count, 16u))]) {
+		say("  %s", s.UTF8String);
+	}
+}
+
+static void
+crash_record_on(void)
+{
+	static const int sigs[] = { SIGSEGV, SIGBUS, SIGILL, SIGABRT, SIGTRAP, SIGFPE };
+	struct sigaction sa;
+
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_sigaction = crash_signal;
+	sa.sa_flags = SA_SIGINFO | SA_RESETHAND;
+	for (size_t i = 0; i < sizeof(sigs) / sizeof(sigs[0]); i++) {
+		sigaction(sigs[i], &sa, NULL);
+	}
+	NSSetUncaughtExceptionHandler(crash_exception);
+}
+
 static BOOL
 boot_arg_on(void)
 {
@@ -95,14 +172,38 @@ boot_arg_on(void)
 static BOOL
 block_takes(id block, const char *what, const char *const *types, int count)
 {
-	const char *sig = _Block_signature((__bridge void *)block);
+	const char *sig;
 	NSMethodSignature *m;
 
-	if (sig == NULL) {
-		say("%s: the reply block has no signature: called as expected", what);
-		return YES;
+	/* (run 054825, 12-05: endSession:'s argument had no block signature, was called all the same, and the process jumped
+	   into data -- "Data/Stack execution not permitted". Only a block with a signature is ever called.) */
+	if (block == nil || ![block isKindOfClass:NSClassFromString(@"NSBlock")]) {
+		say("%s: the reply is not a block (%s): NOT called", what, block ? object_getClassName(block) : "nil");
+		return NO;
 	}
-	m = [NSMethodSignature signatureWithObjCTypes:sig];
+	sig = _Block_signature((__bridge void *)block);
+	if (sig == NULL) {
+		say("%s: the reply block has no signature: NOT called", what);
+		return NO;
+	}
+	/* (each reply's signature once in the log: what CoreNFC's interface made of it) */
+	@synchronized (NSNull.null) {
+		static NSMutableSet *seen;
+
+		if (seen == nil) {
+			seen = [NSMutableSet set];
+		}
+		if (![seen containsObject:@(what)]) {
+			[seen addObject:@(what)];
+			say("%s: the reply block is %s (%s)", what, sig, object_getClassName(block));
+		}
+	}
+	@try {
+		m = [NSMethodSignature signatureWithObjCTypes:sig];
+	} @catch (NSException *e) {
+		say("%s: the reply block's signature %s does not parse (%s): NOT called", what, sig, e.reason.UTF8String);
+		return NO;
+	}
 	if ((int)m.numberOfArguments != count + 1) {
 		say("%s: the reply block is %s -- %d arguments, %d expected: NOT called", what, sig,
 		    (int)m.numberOfArguments - 1, count);
@@ -117,6 +218,15 @@ block_takes(id block, const char *what, const char *const *types, int count)
 		}
 	}
 	return YES;
+}
+
+/* a reply kept past the method's return (dispatch_async): copied first. NSXPC hands endSession: an __NSStackBlock__
+   (run 061819's log), and ARC only retains an `id` it captures -- a stack block called later runs a dead frame (runs
+   054825 and 060316: the process died, the first time with "Data/Stack execution not permitted"). */
+static id
+reply_kept(id block)
+{
+	return [block isKindOfClass:NSClassFromString(@"NSBlock")] ? [block copy] : block;
 }
 
 static NSError *
@@ -327,6 +437,10 @@ historical_bytes(const struct hakios_nfc_card *c)
 			self.polling = NO;
 			self.tech = w.card.tech;
 			self.tag = [self makeTag:&w.card];
+			if (self.ended) {
+				say("a card, but the session has ended: not told");
+				break;
+			}
 			say("a card: telling the client (didDetectTags:)");
 			[self.callbacks didDetectTags:@[ self.tag ] connectedTagIndex:0];
 		}
@@ -364,6 +478,7 @@ historical_bytes(const struct hakios_nfc_card *c)
 
 - (void)stopPollingWithCompletion:(id)completion
 {
+	completion = reply_kept(completion);
 	self.polling = NO;
 	dispatch_async(nfc_queue, ^{
 		if (nfc_fd >= 0) {
@@ -375,6 +490,7 @@ historical_bytes(const struct hakios_nfc_card *c)
 
 - (void)restartPollingWithCompletion:(id)completion
 {
+	completion = reply_kept(completion);
 	self.polling = YES;
 	dispatch_async(nfc_queue, ^{
 		if (nfc_fd >= 0) {
@@ -394,6 +510,7 @@ historical_bytes(const struct hakios_nfc_card *c)
 
 - (void)disconnectWithCardRemoval:(BOOL)removal completion:(id)completion
 {
+	completion = reply_kept(completion);
 	dispatch_async(nfc_queue, ^{
 		if (nfc_fd >= 0) {
 			ioctl(nfc_fd, HAKIOS_NFC_RELEASE);
@@ -407,6 +524,7 @@ historical_bytes(const struct hakios_nfc_card *c)
 {
 	static const char *const types[] = { "@", "@", "@" };
 
+	completion = reply_kept(completion);
 	dispatch_async(nfc_queue, ^{
 		BOOL felica = self.tech == HAKIOS_NFC_FELICA;
 		NSData *command = data, *answer;
@@ -502,12 +620,19 @@ historical_bytes(const struct hakios_nfc_card *c)
 	say("endSession");
 	self.polling = NO;
 	self.ended = YES;
+	/* (the reply at once: it is an __NSStackBlock__ -- called later from nfc_queue, as runs 054825 and 060316 did, it
+	   ran a dead stack frame and the process died; see reply_kept) */
+	if (completion != nil && block_takes(completion, "endSession", none, 0)) {
+		@try {
+			((void (^)(void))completion)();
+		} @catch (NSException *e) {
+			say("endSession: the reply raised %s", e.reason.UTF8String);
+		}
+		say("endSession: replied");
+	}
 	dispatch_async(nfc_queue, ^{
 		device_close();
 		self.tag = nil;
-		if (completion != nil && block_takes(completion, "endSession", none, 0)) {
-			((void (^)(void))completion)();
-		}
 	});
 }
 
@@ -636,6 +761,7 @@ main(void)
 			say("corenfc=1 is not on the boot line: not serving (Core NFC: reading not available)");
 			return 0;
 		}
+		crash_record_on();
 		if (dlopen("/System/Library/Frameworks/CoreNFC.framework/CoreNFC", RTLD_NOW) == NULL ||
 		    dlopen("/usr/lib/libnfshared.dylib", RTLD_NOW) == NULL) {
 			say("CoreNFC / libnfshared: %s", dlerror());
