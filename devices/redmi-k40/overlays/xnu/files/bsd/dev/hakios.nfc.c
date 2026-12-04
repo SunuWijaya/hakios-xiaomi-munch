@@ -32,6 +32,9 @@
  *              off when it is let go. Control packets are logged; of the card's data only the lengths (a bank
  *              card's number is in it).
  *
+ *   nfc_poll_v=1  (with nfc=2; off by default) NFC-V (ISO 15693) polled too, only to show such a card in the
+ *              log ("an NFC-V card"): it is not read, and a program waiting for a card is not told.
+ *
  * Volatile only, whatever asks: no firmware download (FIRM stays low), no CORE_SET_CONFIG or proprietary writes,
  * no NFCEE or secure element, no card emulation (poll mode only). At the run's end (and on a panic's way out)
  * VEN goes low: the chip off (the bootloader leaves it on; Android's driver switches it itself after the reboot).
@@ -61,6 +64,7 @@ void hakios_nfc_quiesce(void);
 
 static vm_offset_t tlmm;
 static uint32_t level;
+static uint32_t poll_v;                 /* nfc_poll_v=1: NFC-V polled too, only to be seen in the log */
 static bool powered, leaving;
 static struct hakios_nfc_info chip_info;        /* what CORE_RESET_NTF said (HAKIOS_NFC_INFO) */
 
@@ -675,6 +679,9 @@ parse_activation(const uint8_t *p, unsigned length)
 			}
 		}
 		break;
+	case 0x06:                      /* NFC-V poll (nfc_poll_v=1): RES_FLAG, DSFID, UID (8) */
+		say("nfc: an NFC-V (ISO 15693) card is in the field: protocol %#x, interface %#x (%s), %u bytes of parameters -- not read here (nfc_poll_v=1 only shows it)\n", c.protocol, c.interface, rf_interface_name(c.interface), l1);
+		break;
 	default:
 		say("nfc: activated in RF mode %#x: not one this reader polls for\n", a[3]);
 		break;
@@ -808,7 +815,7 @@ rf_off(void)
 static int
 reader_wait(struct hakios_nfc_wait *w)
 {
-	uint8_t discover[3 + 1 + 2 * 3];
+	uint8_t discover[3 + 1 + 2 * 4];
 	unsigned n = 4, techs = w->techs != 0 ? w->techs : 7, timeout = w->timeout_ms;
 	uint64_t until;
 
@@ -829,6 +836,9 @@ reader_wait(struct hakios_nfc_wait *w)
 		}
 		if (techs & HAKIOS_NFC_FELICA) {
 			discover[n++] = 0x02, discover[n++] = 0x01, discover[3]++;
+		}
+		if (poll_v) {
+			discover[n++] = 0x06, discover[n++] = 0x01, discover[3]++;     /* NFC-V passive poll: to be seen only */
 		}
 		discover[2] = (uint8_t)(n - 3);
 		rd_state.select_id = 0;
@@ -1118,6 +1128,11 @@ hakios_nfc_init(void)
 	}
 	if (level > 2) {
 		level = 2;
+	}
+	if (PE_parse_boot_argn("nfc_poll_v", &poll_v, sizeof(poll_v)) && poll_v != 0 && level == 2) {
+		say("nfc: nfc_poll_v=1: NFC-V (ISO 15693) cards polled too, to be seen in the log only\n");
+	} else {
+		poll_v = 0;
 	}
 	if (level == 1) {
 		say("nfc: nfc=1: the NFC chip's handshake (CORE_RESET, CORE_INIT; nothing written that lasts), then off\n");
