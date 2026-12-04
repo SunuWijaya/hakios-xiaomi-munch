@@ -280,6 +280,11 @@ if [ -d $IOS/rootfs/usr/lib ]; then
 		$DYN -fobjc-arc -framework Foundation -o obj/livefs_probe src/livefs_probe.m &&
 			{ ${LDID:-ldid} -Ssrc/livefs_probe.entitlements obj/livefs_probe 2>/dev/null ||
 			  echo "build.sh: no ldid: livefs_probe is unsigned, and userfsd will not answer it"; }
+		# ... and usbmount's helper for usb_live=1, a partition in / out of Files as a Location (src/livefs_auto.m;
+		# the same entitlements)
+		$DYN -fobjc-arc -framework Foundation -o obj/livefs_auto src/livefs_auto.m &&
+			{ ${LDID:-ldid} -Ssrc/livefs_probe.entitlements obj/livefs_auto 2>/dev/null ||
+			  echo "build.sh: no ldid: livefs_auto is unsigned, and userfsd will not answer it"; }
 		# ... and the stand-in for livefileproviderd (LIVEFS=1 images use it: src/livefs_mounter.m)
 		$DYN -fobjc-arc -framework Foundation -o obj/livefs_mounter src/livefs_mounter.m &&
 			{ ${LDID:-ldid} -Ssrc/livefs_mounter.entitlements obj/livefs_mounter 2>/dev/null ||
@@ -467,6 +472,7 @@ if [ -d $IOS/rootfs/usr/lib ]; then
 	[ -f obj/net_test ] && cp obj/net_test root/bin/
 	[ -f obj/store_test ] && cp obj/store_test root/bin/
 	[ -f obj/livefs_probe ] && cp obj/livefs_probe root/bin/
+	[ -f obj/livefs_auto ] && cp obj/livefs_auto root/bin/
 	[ -f obj/livefs_mounter ] && cp obj/livefs_mounter root/bin/
 	[ -f obj/battery_test ] && cp obj/battery_test root/bin/
 	[ -f obj/keychain_test ] && cp obj/keychain_test root/bin/

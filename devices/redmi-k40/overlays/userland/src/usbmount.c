@@ -16,6 +16,8 @@
  */
 #include <dirent.h>
 #include <errno.h>
+#include <spawn.h>
+#include <sys/wait.h>
 #include <fcntl.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -176,6 +178,59 @@ fs_of(const char *raw, int *writable)
 #define LIVE_PARENT     "/private/var/mobile/Library/LiveFiles"
 #define LIVE_ROOT       LIVE_PARENT "/hakios"
 
+/*
+ * (12-04) and each partition into the Files app as a Location of its own -- iOS's LiveFS chain, which on an iPhone
+ * diskarbitrationd drives: src/livefs_auto.m attach DISK TYPE at an attach (after our own mounts, so the stand-in
+ * livefileproviderd finds the one to link), detach DISK before they go. DISK is the kernel's second name of the
+ * partition, disk9 / disk9sN (hakios.usbmsc.c MSC_LIVE_DISK, usb_live=1). TYPE is the UserFS plug-in's name.
+ */
+extern char **environ;
+
+#define LIVE_AUTO       "/redwood/bin/livefs_auto"
+#define LIVE_DISK       9
+
+static char live_disk[MAX_PARTS][16], live_type[MAX_PARTS][8];
+
+static void
+live_run(const char *verb, const char *disk, const char *type)
+{
+	char *argv[] = { (char *)LIVE_AUTO, (char *)verb, (char *)disk, (char *)type, NULL };
+	pid_t pid;
+	int status = 0, error;
+
+	if (type == NULL) {
+		argv[3] = NULL;
+	}
+	if ((error = posix_spawn(&pid, LIVE_AUTO, NULL, NULL, argv, environ)) != 0) {
+		say("%s %s %s: %s\n", LIVE_AUTO, verb, disk, strerror(error));
+		return;
+	}
+	(void)waitpid(pid, &status, 0);
+	say("livefs_auto %s %s%s%s: %s (status %d)\n", verb, disk, type ? " " : "", type ? type : "",
+	    WIFEXITED(status) && WEXITSTATUS(status) == 0 ? "done" : "NOT done", WIFEXITED(status) ? WEXITSTATUS(status) : -1);
+}
+
+static void
+live_attach_all(void)
+{
+	for (int p = 0; p < MAX_PARTS; p++) {
+		if (live_disk[p][0] != 0) {
+			live_run("attach", live_disk[p], live_type[p]);
+		}
+	}
+}
+
+static void
+live_detach_all(void)
+{
+	for (int p = 0; p < MAX_PARTS; p++) {
+		if (live_disk[p][0] != 0) {
+			live_run("detach", live_disk[p], NULL);
+			live_disk[p][0] = 0;
+		}
+	}
+}
+
 static const char *
 live_root(void)
 {
@@ -189,7 +244,8 @@ live_root(void)
 static void
 mount_all(void)
 {
-	const char *root = boot_word("usb_live=1") ? live_root() : storage_root();
+	int live = boot_word("usb_live=1");
+	const char *root = live ? live_root() : storage_root();
 	int found = 0;
 
 	for (int p = 0; p < MAX_PARTS; p++) {
@@ -220,6 +276,15 @@ mount_all(void)
 		if (fs == NULL) {
 			say("%s cannot be read\n", raw);
 			continue;
+		}
+		/* (usb_live=1: any file system UserFS has a plug-in for goes to Files, our kernel's or not) */
+		if (live && fs[0] != 0) {
+			if (p == 0) {
+				snprintf(live_disk[p], sizeof(live_disk[p]), "disk%d", LIVE_DISK);
+			} else {
+				snprintf(live_disk[p], sizeof(live_disk[p]), "disk%ds%d", LIVE_DISK, p);
+			}
+			snprintf(live_type[p], sizeof(live_type[p]), "%s", fs);
 		}
 		struct vfsconf vfc;
 
@@ -320,11 +385,15 @@ mount_all(void)
 	if (found == 0) {
 		say("a disk is there but no /dev/usbdisk0 yet\n");
 	}
+	if (live) {
+		live_attach_all();
+	}
 }
 
 static void
 unmount_all(void)
 {
+	live_detach_all();              /* (usb_live=1: out of Files first, while our mounts are still there) */
 	for (int p = 0; p < MAX_PARTS; p++) {
 		if (mounted[p][0] == 0) {
 			continue;
