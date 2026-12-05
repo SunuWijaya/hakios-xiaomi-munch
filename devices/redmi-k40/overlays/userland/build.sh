@@ -268,7 +268,7 @@ if [ -d $IOS/rootfs/usr/lib ]; then
 		# (12-02) a USB disk's partitions in the Files app, with usbmsc=1 (bsd/dev/hakios.usbmsc.c)
 		$DYN -o obj/usbmount src/usbmount.c
 		# (12-03) the whole console kept in files on the data volume (the kernel's kern.hakios.conslog; logsave=0 off)
-		$DYN -o obj/logsave src/logsave.c
+		$DYN -o obj/logsave src/logsave.c -lz
 		# (12-02) the package manager's prefix unpacked from this image's jb.tar.xz (src/init.c runs it, JB_ROOT=1)
 		$DYN -lcompression -o obj/jbunpack src/jbunpack.c
 		$DYN -framework CoreFoundation -framework CoreGraphics -framework ImageIO -o obj/snap_test src/snap_test.c
