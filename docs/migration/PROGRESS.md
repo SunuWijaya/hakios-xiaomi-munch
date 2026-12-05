@@ -4,7 +4,7 @@ Aturan: satu slice aktif. Status: TODO | IN-PROGRESS | DONE | BLOCKED
 | Slice | Status | Commit | Catatan singkat |
 |---|---|---|---|
 | S0 | DONE | 8943bec0 | inventaris dijalankan, data di docs/migration/data |
-| A1 | TODO | | klasifikasi commit munch |
+| A1 | DONE | ef6e85d7 | 55 commit terlabel dari subjek (A=26, B=9, C=20); asal belum terverifikasi |
 | A2 | TODO | | peta gerbang board |
 | A3 | TODO | | peta file munch -> alioth |
 | A4 | TODO | | cek charger K40 |
@@ -42,12 +42,12 @@ Urutan: S0 -> A1,A2,A3 -> B1..B5 -> C1..C8 -> E1..E5 -> F1..F3.
 A4..A7 -> D1..D4 berdiri sendiri (butuh ponsel K40). A8 sebelum C3 dan E2.
 
 ## Slice aktif
-- ID: S0
-- Sudah dikerjakan: tools/migration/inventory.sh, docs/migration/{CONTEXT,PROGRESS,NEXT}.md dibuat
-- Belum: jalankan inventory.sh, commit docs/migration/data/
-- File tersentuh: tools/migration/inventory.sh, docs/migration/*
-- Pertanyaan terbuka: -
-- Langkah berikut (satu, konkret): jalankan inventory.sh dan commit datanya
+- ID: A1 selesai; berikutnya A2
+- Sudah dikerjakan: docs/migration/COMMITS.md (A=26, B=9, C=20)
+- Belum: -
+- File tersentuh: docs/migration/{COMMITS,PROGRESS,NEXT}.md
+- Pertanyaan terbuka: (1) asal AL/MU/HK hanya dari subjek; (2) munch-vs-alioth-names.txt belum dilihat; (3) 00d121e0, 613e6736, d1f70fc2 mungkin menyentuh partisi vs aturan RAM-only
+- Langkah berikut (satu, konkret): buka chat baru untuk A2 (prompt di NEXT.md)
 
 ## Keputusan (jangan dibuka ulang tanpa alasan)
 - Paket baru: devices/redmi-k40s, board id: munch
