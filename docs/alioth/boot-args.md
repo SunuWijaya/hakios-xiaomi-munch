@@ -74,6 +74,7 @@ own event, or for N ms at most, and wakes at once when work arrives.
 | boot-arg | values | what it does | measured |
 |---|---|---|---|
 | `touch_report_len=N` | bytes, 8–63 (default: 62, and other lengths tried by themselves when every read fails) | the FocalTech touch report is read as N bytes from the start. Without it: when the first 16 reads all fail, the kernel logs the firmware version and vendor, then tries 63 bytes (ten touches and one byte more, which the CRC covers: issue #3's replacement screen, found by jiesenx), then 32, 26, 20, 14 and 8 (fewer touches), and keeps the first length that reads -- the round again every 500 ms for as long as no report has ever been read (issue #3's part answers with frames of zeros for about 49 s after the start). The `focaltech:` lines of the kernel log say which (round 1 and every 20th in full) | this phone's part: 62 bytes, the fallback never runs. Issue #3's part: 63 bytes, touch works (jiesenx, with their own build reading 63) |
+| `touch_wake=N` | 0–2 (0, since 2026-12-05) | what a touch does while the panel sleeps. 0: nothing, the side button wakes the phone (as an iPhone with Tap to Wake off); 1: every touch goes to iOS, whose Tap to Wake lights the screen -- in a pocket too, as there is no proximity sensor yet (the behaviour before); 2: a double tap wakes it, other touches are kept from iOS. A finger that was down before the panel slept goes on as it was | a battery run on 12-05: with 1 the screen came on about 4 s after most blankings |
 
 ## Sound
 
