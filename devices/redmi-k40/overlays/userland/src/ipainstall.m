@@ -23,6 +23,8 @@
 // keeps there too (a messenger's login, say). Its STATE -- its data container and its app group containers, as a zip
 // (data/..., group/<GROUP-ID>/...) -- can go to the computer (SAVE over the computer's connection, or -S) and come
 // back with the IPA at the next boot (STATE, or -s): the computer keeps it (start.ps1's apps\state\BUNDLE-ID.zip).
+#include <limits.h>
+#include <stdlib.h>
 #import <Foundation/Foundation.h>
 #include <arpa/inet.h>
 #include <dlfcn.h>
@@ -485,6 +487,16 @@ register_app(NSString *app)
 	    [info[@"CFBundleDisplayName"] ?: info[@"CFBundleName"] ?: @"?" UTF8String],
 	    ok && proxy.bundleURL != nil ? "INSTALLED" : "NOT REGISTERED");
 	return ok && proxy.bundleURL != nil;
+}
+
+// PATH with every symlink resolved, as the kernel has it (realpath keeps /private: NSString's
+// stringByResolvingSymlinksInPath drops it -- one directory, two strings), or PATH if it is not there
+static NSString *
+real_path(NSString *path)
+{
+	char buf[PATH_MAX];
+
+	return path != nil && realpath(path.fileSystemRepresentation, buf) != NULL ? @(buf) : path;
 }
 
 // the bundle directory of ours that BUNDLE-ID was installed into, if any
@@ -960,9 +972,13 @@ install_ipa_once(NSString *ipa)
 		return NO;
 	}
 	last_installed_id = bundle_id;
-	if (old != nil && ![old isEqualToString:dir] && [fm fileExistsAtPath:old]) {
+	/* (12-05, battery run 113330: `old` "/var/containers/..." and `dir` "/private/var/containers/..." were the
+	   same container, and the new install went with "the earlier copy") real paths compared; the container just
+	   installed into is never removed */
+	if (old != nil && [fm fileExistsAtPath:old] && ![real_path(old) isEqualToString:real_path(dir)] &&
+	    (home == nil || ![real_path(old) isEqualToString:real_path(home)])) {
 		[fm removeItemAtPath:old error:NULL];
-		say("ipainstall: the earlier copy removed\n");
+		say("ipainstall: the earlier copy removed (%s)\n", old.UTF8String);
 	}
 	return YES;
 }
