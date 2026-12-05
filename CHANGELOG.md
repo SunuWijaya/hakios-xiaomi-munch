@@ -19,6 +19,14 @@ changes to it; the scripts named fetch the release and put the changes on.
 - the build tools: Apple's [libdispatch](https://github.com/apple-oss-distributions/libdispatch), [libpthread](https://github.com/apple-oss-distributions/libpthread) and [AvailabilityVersions](https://github.com/apple-oss-distributions/AvailabilityVersions), [bootstrap_cmds](https://github.com/markmentovai/bootstrap_cmds), [unifdef](https://github.com/fanf2/unifdef), the [macOS 13.3 SDK](https://github.com/joseluisq/macosx-sdks) and the [iPhoneOS 16.5 SDK](https://github.com/theos/sdks) -- `xnu-deps/setup.sh`
 - not fetched by anything here: the Darwin 16.5 user space, which you lay out from your own IPSW (`sysimage/`), and the phone's own firmware, pulled from its Android (`fw-*`)
 
+## 2026-12-05
+
+Ported from [xiongnemo/hakios-alioth](https://github.com/xiongnemo/hakios-alioth) at `46612618109f`, the Redmi K40 (alioth) port of the same SoC family. Checked so far: the patches apply to Apple's `xnu-8796.121.2` and `hfs-627.100.6`, and the docs checks pass. Not yet built or run on the phone.
+
+- hfs: HFS+ answers APFS's sync-root fsctls (`_IOW/_IOR('J', 72)`, `_IOR('J', 74)`), kept as an extended attribute on the directory, as alioth does for iOS's file provider sync engine, which took ENOTTY for a failure of every item on the home volume; every other `'J'` request answers ENOTSUP. `hfs_fpfs=0` gives ENOTTY as before (`xnu/hfs/hfs.patch`)
+- vfs: on a volume that is not HFS+, the two sync-root reads of those fsctls answer "no sync root" instead of ENOTTY; every other `'J'` request keeps the file system's own answer, as launchd's query of the root volume needs. `hfs_fpfs=0` turns it off
+- iokit: `iokit_miss` census: one log line for each different IOKit lookup of user space that finds nothing (its matching keys and the program), 256 at most, on by default; `iokit_miss=0` turns it off. Shows what iOS wants from a kernel that has only our stand-ins
+
 ## 2026-11-05: 2.3.4
 
 - metal: a pipeline CoreAnimation makes at run time, which its library does not hold, gets the nearest variant of the same kind and not one that draws something else. That was the red at the top of the default wallpaper (its head was not drawn), the white band behind the status bar (`darkenSourceOver`), and materials like the Weather widget's

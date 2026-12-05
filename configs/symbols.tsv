@@ -260,8 +260,10 @@ HAPTIC_IDLE	arg	haptic_idle	Haptics and torch	k	hakios.haptic.c
 HAPTIC_TAP_FLOOR	arg	haptic_tap_floor	Haptics and torch	k	hakios.haptic.c	Sets the minimum service gain to P percent of the stock cap (1..100, 0: five eighths)
 HAPTIC_TAP_WAVE	arg	haptic_tap_wave	Haptics and torch	k	hakios.haptic.c	Selects a short RAM waveform (1..10, default 1)
 HAPTIC_WARM	arg	haptic_warm	Haptics and torch	k	hakios.haptic.c	Plays waveform 11 once at low gain before serving requests (default off)
+HFS_FPFS	arg	hfs_fpfs	CPU, memory and boot	k	(patch),hfs.patch	
 HW	arg	hw	USB	ku	hakios.usb.c,inject_sb.c	
 IDLE_SET	arg	idle_set	User space	k	hakios.idle.h	
+IOKIT_MISS	arg	iokit_miss	CPU, memory and boot	k	(patch)	
 IPA_SIGN	arg	ipa_sign	User space	u	ipainstall.m	
 JB	arg	jb	User space	u	init.c	an image with the prefix boots without it (the kit's start.bat asks at each boot)
 LAYERCHECK	arg	layercheck	User space	u	inject_ui.c	

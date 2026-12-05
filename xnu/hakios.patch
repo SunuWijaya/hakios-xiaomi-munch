@@ -1508,7 +1508,7 @@ index f64d8c647365..f2e13c1aa7f3 100644
  	void *dir_pos;
  	void *dir_end;
 diff --git a/bsd/vfs/vfs_syscalls.c b/bsd/vfs/vfs_syscalls.c
-index 2bbba037c2dd..ee65d5943196 100644
+index 2bbba037c2dd..721da0604e9c 100644
 --- a/bsd/vfs/vfs_syscalls.c
 +++ b/bsd/vfs/vfs_syscalls.c
 @@ -7261,7 +7261,7 @@ readlinkat_internal(vfs_context_t ctx, int fd, vnode_t lnk_vp, user_addr_t path,
@@ -1547,7 +1547,54 @@ index 2bbba037c2dd..ee65d5943196 100644
  
  	/* Start by copying in fsearchblock parameter list */
  	if (IS_64BIT_PROCESS(p)) {
-@@ -12906,7 +12906,7 @@ getxattr(proc_t p, struct getxattr_args *uap, user_ssize_t *retval)
+@@ -12526,6 +12526,22 @@ handle_auth(vnode_t vp, u_long cmd, caddr_t data, u_long options, vfs_context_t
+  * Make a filesystem-specific control call:
+  */
+ /* ARGSUSED */
++/* Ported from xiongnemo/hakios-alioth 46612618109f (devices/redmi-k40/xnu-device.patch), APSL 2.0.
++ * (port, 12-03) boot-arg hfs_fpfs (default on): fsctl_internal's neutral answers to APFS's 'J' fsctls elsewhere */
++static int
++fsctl_apfs_neutral(void)
++{
++	static int enabled = -1;
++
++	if (enabled < 0) {
++		int value = 1;
++
++		(void)PE_parse_boot_argn("hfs_fpfs", &value, sizeof(value));
++		enabled = value != 0;
++	}
++	return enabled;
++}
++
+ static int
+ fsctl_internal(proc_t p, vnode_t *arg_vp, u_long cmd, user_addr_t udata, u_long options, vfs_context_t ctx)
+ {
+@@ -12754,6 +12770,23 @@ unlock:
+ 		}
+ 		/* Invoke the filesystem-specific code */
+ 		error = VNOP_IOCTL(vp, cmd, data, (int)options, ctx);
++		/*
++		 * (port, 2026-12-03) APFS's 'J' fsctls asked of a volume that is not APFS -- this port's USB disks put under
++		 * the Files app's "On My iPhone" (msdosfs, ntfs, exfat; HFS+ answers them itself, hfs_apfs_fsctl): the file
++		 * provider sync engine takes ENOTTY as a failure of the item. The neutral answer to its two sync-root reads
++		 * instead: no sync root (_IOR('J', 72) and _IOR('J', 74) = 0). Every other 'J' request keeps the file
++		 * system's own answer: launchd asks the root volume one at its start and takes ENOTSUP as fatal (run 221033:
++		 * "failed to query root device status: 45", panic). hfs_fpfs=0: as before.
++		 */
++		if (error == ENOTTY && fsctl_apfs_neutral()) {
++			if (cmd == _IOR('J', 72, uint32_t)) {
++				*(uint32_t *)data = 0;
++				error = 0;
++			} else if (cmd == _IOR('J', 74, uint64_t)) {
++				*(uint64_t *)data = 0;
++				error = 0;
++			}
++		}
+ 	}
+ 	} /* end switch stmt */
+ 
+@@ -12906,7 +12939,7 @@ getxattr(proc_t p, struct getxattr_args *uap, user_ssize_t *retval)
  	size_t namelen;
  	u_int32_t nameiflags;
  	int error;
@@ -1556,7 +1603,7 @@ index 2bbba037c2dd..ee65d5943196 100644
  
  	if (uap->options & (XATTR_NOSECURITY | XATTR_NODEFAULT)) {
  		return EINVAL;
-@@ -12990,7 +12990,7 @@ fgetxattr(proc_t p, struct fgetxattr_args *uap, user_ssize_t *retval)
+@@ -12990,7 +13023,7 @@ fgetxattr(proc_t p, struct fgetxattr_args *uap, user_ssize_t *retval)
  	size_t attrsize = 0;
  	size_t namelen;
  	int error;
@@ -1565,7 +1612,7 @@ index 2bbba037c2dd..ee65d5943196 100644
  
  	if (uap->options & (XATTR_NOFOLLOW | XATTR_NOSECURITY | XATTR_NODEFAULT)) {
  		return EINVAL;
-@@ -13038,7 +13038,7 @@ out:
+@@ -13038,7 +13071,7 @@ out:
  struct setxattr_ctx {
  	struct nameidata nd;
  	char attrname[XATTR_MAXNAMELEN + 1];
@@ -1574,7 +1621,7 @@ index 2bbba037c2dd..ee65d5943196 100644
  };
  
  /*
-@@ -13134,7 +13134,7 @@ fsetxattr(proc_t p, struct fsetxattr_args *uap, int *retval)
+@@ -13134,7 +13167,7 @@ fsetxattr(proc_t p, struct fsetxattr_args *uap, int *retval)
  	int spacetype = IS_64BIT_PROCESS(p) ? UIO_USERSPACE64 : UIO_USERSPACE32;
  	size_t namelen;
  	int error;
@@ -1583,7 +1630,7 @@ index 2bbba037c2dd..ee65d5943196 100644
  
  	if (uap->options & (XATTR_NOFOLLOW | XATTR_NOSECURITY | XATTR_NODEFAULT)) {
  		return EINVAL;
-@@ -13311,7 +13311,7 @@ listxattr(proc_t p, struct listxattr_args *uap, user_ssize_t *retval)
+@@ -13311,7 +13344,7 @@ listxattr(proc_t p, struct listxattr_args *uap, user_ssize_t *retval)
  	size_t attrsize = 0;
  	u_int32_t nameiflags;
  	int error;
@@ -1592,7 +1639,7 @@ index 2bbba037c2dd..ee65d5943196 100644
  
  	if (uap->options & (XATTR_NOSECURITY | XATTR_NODEFAULT)) {
  		return EINVAL;
-@@ -13353,7 +13353,7 @@ flistxattr(proc_t p, struct flistxattr_args *uap, user_ssize_t *retval)
+@@ -13353,7 +13386,7 @@ flistxattr(proc_t p, struct flistxattr_args *uap, user_ssize_t *retval)
  	int spacetype = proc_is64bit(p) ? UIO_USERSPACE64 : UIO_USERSPACE32;
  	size_t attrsize = 0;
  	int error;
@@ -1785,10 +1832,116 @@ index d2442944e5f0..e90ba6738516 100644
  	while (root) {
  		if (root->metaCast(ioblockstoragedriverClass)) {
 diff --git a/iokit/Kernel/IOUserClient.cpp b/iokit/Kernel/IOUserClient.cpp
-index 07aa0be4a0ca..3832eaff2184 100644
+index 07aa0be4a0ca..db6cca97c5ee 100644
 --- a/iokit/Kernel/IOUserClient.cpp
 +++ b/iokit/Kernel/IOUserClient.cpp
-@@ -3536,6 +3536,25 @@ IOCopyPropertyCompatible(IORegistryEntry * regEntry, const char * name)
+@@ -2599,6 +2599,81 @@ is_io_service_match_property_table_bin(
+ 	return internal_io_service_match_property_table(service, matching, matchingCnt, matches);
+ }
+ 
++/*
++ * Ported from xiongnemo/hakios-alioth 46612618109f (devices/redmi-k40/xnu-device.patch), APSL 2.0.
++ *
++ * hakios (2026-12-04): what user space looks for in IOKit and does not find -- one line per different lookup (its
++ * matching keys, the program), 256 at most, for the census of what iOS wants from a kernel that has only our
++ * stand-ins (alioth's work/notes/kernel-gaps-1204.md, not kept here): a daemon that finds nothing often says nothing. Diagnostic, so on by
++ * default; boot-arg iokit_miss=0: off.
++ */
++static volatile UInt32 hakios_miss_seen[256];
++static int hakios_miss_on = -1;
++
++static void
++hakios_iokit_miss(OSDictionary * dict, const char * how)
++{
++	char key[200], name[32];
++	size_t at = 0;
++	UInt32 hash;
++	unsigned slot;
++
++	if (hakios_miss_on < 0) {
++		int on = 1;
++
++		(void) PE_parse_boot_argn("iokit_miss", &on, sizeof(on));
++		hakios_miss_on = on != 0;
++	}
++	if (!hakios_miss_on || dict == NULL) {
++		return;
++	}
++	key[0] = 0;
++	OSCollectionIterator * keys = OSCollectionIterator::withCollection(dict);
++	const OSSymbol * k;
++
++	while (keys != NULL && (k = OSDynamicCast(OSSymbol, keys->getNextObject())) != NULL && at < sizeof(key) - 8) {
++		OSObject * v = dict->getObject(k);
++		OSString * s = OSDynamicCast(OSString, v);
++		OSNumber * n = OSDynamicCast(OSNumber, v);
++		int wrote;
++
++		if (s != NULL) {
++			wrote = snprintf(key + at, sizeof(key) - at, "%s%s=%s", at ? ", " : "", k->getCStringNoCopy(), s->getCStringNoCopy());
++		} else if (n != NULL) {
++			wrote = snprintf(key + at, sizeof(key) - at, "%s%s=%llu", at ? ", " : "", k->getCStringNoCopy(),
++			    n->unsigned64BitValue());
++		} else {
++			wrote = snprintf(key + at, sizeof(key) - at, "%s%s=(%s)", at ? ", " : "", k->getCStringNoCopy(),
++			    v != NULL ? v->getMetaClass()->getClassName() : "null");
++		}
++		at = wrote > 0 ? at + (size_t)wrote : at;
++		if (at >= sizeof(key)) {
++			at = sizeof(key) - 1;
++		}
++	}
++	if (keys != NULL) {
++		keys->release();
++	}
++	proc_selfname(name, sizeof(name));
++	hash = os_hash_jenkins(key, strlen(key)) ^ os_hash_jenkins(name, strlen(name));
++	if (hash == 0) {
++		hash = 1;
++	}
++	for (slot = 0; slot < 256; slot++) {
++		if (hakios_miss_seen[slot] == hash) {
++			return;                                 /* (said once already) */
++		}
++		if (hakios_miss_seen[slot] == 0 && OSCompareAndSwap(0, hash, &hakios_miss_seen[slot])) {
++			break;
++		}
++	}
++	if (slot == 256) {
++		return;                                         /* (256 said: no more) */
++	}
++	IOLog("iokit_miss: %s[%d] %s: nothing matches {%s}%s\n", name, proc_selfpid(), how, key,
++	    slot == 255 ? " (the 256th: no more are said)" : "");
++}
++
+ static kern_return_t
+ internal_io_service_get_matching_services(
+ 	mach_port_t main_port,
+@@ -2619,7 +2694,12 @@ internal_io_service_get_matching_services(
+ 
+ 	if ((dict = OSDynamicCast( OSDictionary, obj))) {
+ 		IOTaskRegistryCompatibilityMatching(current_task(), dict);
+-		*existing = IOUserIterator::withIterator(IOService::getMatchingServices( dict ));
++		OSIterator * found = IOService::getMatchingServices( dict );
++
++		if (found == NULL) {
++			hakios_iokit_miss(dict, "IOServiceGetMatchingServices");
++		}
++		*existing = IOUserIterator::withIterator(found);
+ 		kr = kIOReturnSuccess;
+ 	} else {
+ 		kr = kIOReturnBadArgument;
+@@ -2704,6 +2784,9 @@ internal_io_service_get_matching_service(
+ 		IOTaskRegistryCompatibilityMatching(current_task(), dict);
+ 		*service = IOService::copyMatchingService( dict );
+ 		kr = *service ? kIOReturnSuccess : kIOReturnNotFound;
++		if (*service == NULL) {
++			hakios_iokit_miss(dict, "IOServiceGetMatchingService");
++		}
+ 	} else {
+ 		kr = kIOReturnBadArgument;
+ 	}
+@@ -3536,6 +3619,25 @@ IOCopyPropertyCompatible(IORegistryEntry * regEntry, const char * name)
  	return obj;
  }
  
@@ -1814,7 +1967,7 @@ index 07aa0be4a0ca..3832eaff2184 100644
  /* Routine io_registry_entry_get_property */
  kern_return_t
  is_io_registry_entry_get_property_bytes(
-@@ -3563,6 +3582,7 @@ is_io_registry_entry_get_property_bytes(
+@@ -3563,6 +3665,7 @@ is_io_registry_entry_get_property_bytes(
  #endif
  
  	obj = IOCopyPropertyCompatible(entry, property_name);
@@ -1822,7 +1975,7 @@ index 07aa0be4a0ca..3832eaff2184 100644
  	if (!obj) {
  		return kIOReturnNoResources;
  	}
-@@ -3631,6 +3651,7 @@ is_io_registry_entry_get_property(
+@@ -3631,6 +3734,7 @@ is_io_registry_entry_get_property(
  #endif
  
  	obj = IOCopyPropertyCompatible(entry, property_name);
@@ -1830,7 +1983,7 @@ index 07aa0be4a0ca..3832eaff2184 100644
  	if (!obj) {
  		return kIOReturnNotFound;
  	}
-@@ -3679,6 +3700,7 @@ is_io_registry_entry_get_property_recursively(
+@@ -3679,6 +3783,7 @@ is_io_registry_entry_get_property_recursively(
  
  	obj = entry->copyProperty( property_name,
  	    IORegistryEntry::getPlane( plane ), options );
@@ -1838,7 +1991,7 @@ index 07aa0be4a0ca..3832eaff2184 100644
  	if (!obj) {
  		return kIOReturnNotFound;
  	}
-@@ -3873,6 +3895,7 @@ is_io_registry_entry_get_property_bin_buf(
+@@ -3873,6 +3978,7 @@ is_io_registry_entry_get_property_bin_buf(
  	}
  
  	err = kIOReturnNotFound;
@@ -1846,7 +1999,7 @@ index 07aa0be4a0ca..3832eaff2184 100644
  	if (gIORegistryEntryPropertyKeysKey == sym) {
  		obj = entry->copyPropertyKeys();
  	} else {
-@@ -3905,6 +3928,7 @@ is_io_registry_entry_get_property_bin_buf(
+@@ -3905,6 +4011,7 @@ is_io_registry_entry_get_property_bin_buf(
  	}
  
  	sym->release();
