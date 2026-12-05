@@ -195,6 +195,74 @@ detach(NSString *disk)
 	return failed;
 }
 
+/*
+ * (2026-12-05) livefs_auto reconcile: every Files domain of the external-drive provider removed. A disk's Location
+ * outlived its disk (Files > Browse showed OPENCORE with no disk in): fileproviderd keeps the domains on the kept data
+ * volume, and a domain of an earlier boot cannot be valid -- userfsd registers volumes anew at every boot. usbmount runs
+ * this at its start, before any attach. FileProvider's own calls (as the stand-in livefileproviderd uses them), signed
+ * with that daemon's identity; fileproviderd may still be starting: three tries of 20 s.
+ */
+#define USERFS_PROVIDER @"com.apple.filesystems.UserFS.FileProvider"
+
+static int
+reconcile(void)
+{
+	Class manager;
+	__block NSArray *domains = nil;
+	__block NSError *error = nil;
+	int failed = 0;
+
+	dlopen("/System/Library/Frameworks/FileProvider.framework/FileProvider", RTLD_NOW);
+	manager = NSClassFromString(@"NSFileProviderManager");
+	if (manager == Nil) {
+		printf("reconcile: no FileProvider classes\n");
+		return 1;
+	}
+	for (int attempt = 1; attempt <= 3 && domains == nil; attempt++) {
+		dispatch_semaphore_t done = dispatch_semaphore_create(0);
+
+		((void (*)(id, SEL, id, id))objc_msgSend)(manager,
+		    NSSelectorFromString(@"getDomainsForProviderIdentifier:completionHandler:"), USERFS_PROVIDER,
+		    ^(NSArray *list, NSError *e) {
+			domains = list;
+			error = e;
+			dispatch_semaphore_signal(done);
+		});
+		if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 20 * (int64_t)NSEC_PER_SEC)) != 0) {
+			printf("reconcile: try %d: no answer from FileProvider in 20 s\n", attempt);
+		} else if (domains == nil) {
+			printf("reconcile: try %d: %s\n", attempt, error.description.UTF8String);
+			sleep(5);
+		}
+	}
+	if (domains == nil) {
+		return 1;
+	}
+	printf("reconcile: %lu domain(s) of %s\n", (unsigned long)domains.count, USERFS_PROVIDER.UTF8String);
+	for (id d in domains) {
+		dispatch_semaphore_t done = dispatch_semaphore_create(0);
+		__block NSError *e2 = nil;
+		NSString *ident = [d respondsToSelector:@selector(identifier)] ? [d performSelector:@selector(identifier)] : @"?";
+		NSString *shown = [d respondsToSelector:@selector(displayName)] ? [d performSelector:@selector(displayName)] : @"?";
+
+		((void (*)(id, SEL, id, id, id))objc_msgSend)(manager,
+		    NSSelectorFromString(@"removeDomain:forProviderIdentifier:completionHandler:"), d, USERFS_PROVIDER,
+		    ^(NSError *e) {
+			e2 = e;
+			dispatch_semaphore_signal(done);
+		});
+		if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 20 * (int64_t)NSEC_PER_SEC)) != 0) {
+			printf("reconcile: domain %s (\"%s\"): no answer in 20 s\n", ident.UTF8String, shown.UTF8String);
+			failed++;
+		} else {
+			printf("reconcile: domain %s (\"%s\"): %s\n", ident.UTF8String, shown.UTF8String,
+			    e2 != nil ? e2.description.UTF8String : "removed (its disk is not here: an earlier boot's)");
+			failed += e2 != nil;
+		}
+	}
+	return failed != 0;
+}
+
 int
 main(int argc, char **argv)
 {
@@ -206,7 +274,10 @@ main(int argc, char **argv)
 		if (argc == 3 && strcmp(argv[1], "detach") == 0) {
 			return detach(@(argv[2]));
 		}
-		fprintf(stderr, "usage: livefs_auto attach DISK TYPE | detach DISK\n");
+		if (argc == 2 && strcmp(argv[1], "reconcile") == 0) {
+			return reconcile();
+		}
+		fprintf(stderr, "usage: livefs_auto attach DISK TYPE | detach DISK | reconcile\n");
 		return 2;
 	}
 }

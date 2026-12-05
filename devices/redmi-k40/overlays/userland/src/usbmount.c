@@ -412,7 +412,22 @@ int
 main(void)
 {
 	unsigned seen = 0;
+	struct statfs var;
 
+	/*
+	 * (12-05) Files Locations of disks of earlier boots out first, before any attach, whatever the boot-args: they
+	 * stay on the kept data volume (Files > Browse showed a disk that was not there) -- livefs_auto reconcile.
+	 */
+	if (statfs("/private/var", &var) == 0 && strcmp(var.f_fstypename, "hfs") == 0 && access(LIVE_AUTO, X_OK) == 0) {
+		char *argv[] = { (char *)LIVE_AUTO, (char *)"reconcile", NULL };
+		pid_t pid;
+		int status = 0;
+
+		if (posix_spawn(&pid, LIVE_AUTO, NULL, NULL, argv, environ) == 0) {
+			(void)waitpid(pid, &status, 0);
+			say("livefs_auto reconcile: %s\n", WIFEXITED(status) && WEXITSTATUS(status) == 0 ? "done" : "NOT done");
+		}
+	}
 	if (!boot_word("usbmsc=1")) {
 		return 0;               /* (no USB disks this run: launchd leaves it ended) */
 	}

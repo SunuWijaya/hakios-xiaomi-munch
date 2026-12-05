@@ -286,7 +286,7 @@ if [ -d $IOS/rootfs/usr/lib ]; then
 		# ... and usbmount's helper for usb_live=1, a partition in / out of Files as a Location (src/livefs_auto.m;
 		# the same entitlements)
 		$DYN -fobjc-arc -framework Foundation -o obj/livefs_auto src/livefs_auto.m &&
-			{ ${LDID:-ldid} -Ssrc/livefs_probe.entitlements obj/livefs_auto 2>/dev/null ||
+			{ ${LDID:-ldid} -Ssrc/livefs_auto.entitlements obj/livefs_auto 2>/dev/null ||
 			  echo "build.sh: no ldid: livefs_auto is unsigned, and userfsd will not answer it"; }
 		# ... and the stand-in for livefileproviderd (LIVEFS=1 images use it: src/livefs_mounter.m)
 		$DYN -fobjc-arc -framework Foundation -o obj/livefs_mounter src/livefs_mounter.m &&
