@@ -17,7 +17,7 @@ The boot-args added in November are listed in [boot-args.md](boot-args.md): the 
    (`bootcpu=7 cpus=7`). The eighth stays with the loader, which keeps its USB link during development runs:
    the kernel log, screenshots and the end of a run. In the release the USB controller goes to iOS instead.
 4. The root disk holds our programs, launchd jobs and the phone's firmware. The system image is the stock iOS 16.5
-   (20F66) file system for the iPhone X, built from the IPSW, mounted read-only. The data volume is a RAM disk.
+   (20F66) file system for the iPhone X, built from the IPSW, mounted read-only. The data volume is a RAM disk (or, with the DSU install and `var_hfs=`, an HFS+ volume on the storage).
 5. When a run ends the kernel hands the hardware back and returns to the loader; a reboot starts Android.
 
 The one-click release does all of this from a PC script; development runs do it step by step.
@@ -38,11 +38,11 @@ The one-click release does all of this from a PC script; development runs do it 
 | Battery | The fuel gauge: level and charging state | Works |
 | USB | DWC3 in device mode: a serial port for development, or an iPhone with Apple's usbmux for the PC (pairing, AFC; "Trust This Computer?" at every boot); in host mode (OTG) libpayload's xHCI stack with HID keyboards and mice, hubs, LEDs and media keys, the role chosen by what is on the port (`usb=2`/`usb=3`) | Works, the cable pulled and put back too |
 | CPU | Frequency scaling by load (every 20 ms, full speed at a touch) and thermal limits on seven cores | Works |
-| Modem | The external SDX55 over PCIe: powered on from the PMIC and GPIOs, its boot loader fed over MHI's BHI (MSI on first, or its PBL refuses the image), then Sahara (12 images), mission mode, QRTR (64 services), the AP's TFTP server for its configuration files, DMS (the IMEI, kept off every log) and online. A launchd job answers CoreTelephony in CommCenter's place, so About shows the IMEI and Settings its Cellular row. Boot-args `dt_baseband=1 mdm_step=6 mdm_msi=1 mdm_loc=1 mdm_opmode=0 mdm_listen=86400`; it needs the phone's modem partitions and the modem configuration from Xiaomi's ROM, which a kit package does not copy yet | Works without a SIM |
+| Modem | The external SDX55 over PCIe: powered on from the PMIC and GPIOs, its boot loader fed over MHI's BHI (MSI on first, or its PBL refuses the image), then Sahara (12 images), mission mode, QRTR (64 services), the AP's TFTP server for its configuration files, DMS (the IMEI, kept off every log) and online. A launchd job answers CoreTelephony in CommCenter's place, so About shows the IMEI and Settings its Cellular row. Boot-args `dt_baseband=1 mdm_step=6 mdm_msi=1 mdm_loc=1 mdm_opmode=0 mdm_listen=86400`; it needs the phone's modem partitions and the modem configuration from Xiaomi's ROM, which a kit package does not copy yet. Cellular (a community port, merged 2026-12-05, off by default): `dt_baseband=1 mdm_step=6 mdm_msi=1 mdm_irq=1 mdm_cc=1 sbx=2`; on our phone, without a SIM, the modem comes up and CommCenter connects | Works without a SIM |
 | GPS | QMI LOC: a GNSS session of our own (GPS, BeiDou, GLONASS, Galileo, QZSS), with the time, XTRA predicted orbits and a Wi-Fi position injected; the fixes go to iOS's location services (CoreLocation's simulation path), the satellites to apps through `sysctl kern.hakios.gnss`. First fix: 716 s with no help, 41–63 s with all of it | Works |
-| NFC | The NXP SN100 (NCI 2.0, firmware 10.36) on I2C, done by hand on its GPIOs at 100 kHz: the vendor's handshake, then polling for NFC-A, NFC-B and NFC-F only while a program waits, ISO-DEP and FeliCa frames with NCI credits; `/dev/hakios-nfc` for apps (`nfc=2`, on by default since 2026-12-05). The app: [NFC Reader](https://github.com/xiongnemo/ios-nfc-reader) | Works (reading cards) |
+| NFC | The NXP SN100 (NCI 2.0, firmware 10.36) on I2C, done by hand on its GPIOs at 100 kHz: the vendor's handshake, then polling for NFC-A, NFC-B and NFC-F only while a program waits, ISO-DEP and FeliCa frames with NCI credits; `/dev/hakios-nfc` for apps (`nfc=2`, on by default since 2026-12-05). The app: [NFC Reader](https://github.com/xiongnemo/ios-nfc-reader). Core NFC for other apps: `corenfc_server`, a stand-in for iOS's nfcd under the stock Mach service name, answers `NFCTagReaderSession` (ISO 7816 and FeliCa tags) over `/dev/hakios-nfc` (on by default since 2026-12-05; `corenfc=0` off) | Works (reading cards; Core NFC tag sessions) |
 | Fingerprint, proximity | — | Not started |
-| USB storage (OTG) | — | Not started (USB host mode itself works: keyboards, mice, hubs -- [issue #1](https://github.com/xiongnemo/hakios-alioth/issues/1)) |
+| USB storage (OTG) | Mass storage on the host stack, read only (`usbmsc=1`): FAT32 and NTFS (Apple's own drivers), exFAT (ours, read only), HFS+ and APFS, mounted when plugged in; Filza browses them. In the Files app a disk appears in "On My iPhone" and, with `usb_live=1` (by hand for now), under Locations as a drive of its own, through iOS's user-space file system service | Works read only (Filza); Files lists no items yet: the drive drops off USB under the reads of Files' extension |
 
 ## User space
 
@@ -58,6 +58,7 @@ The one-click release does all of this from a PC script; development runs do it 
   installer.
 - **Accessibility**: iOS's accessibility bundles are in the system image, so AssistiveTouch, Bold Text and the rest work; the display's colour settings (Invert, Color Filters, Night Shift) reach the display engine's colour correction through the framebuffer driver, as on an iPhone.
 - **USB as an iPhone**: our usbmux daemon carries the PC's connections to lockdownd and the services it starts.
+- **Core NFC**: `corenfc_server` stands in for iOS's nfcd under its Mach service name and answers apps' tag reader sessions with CoreNFC's own XPC interfaces, over the port's NFC driver (on by default; `corenfc=0` off).
 
 ## Measurements
 
@@ -81,7 +82,7 @@ The one-click release does all of this from a PC script; development runs do it 
 
 | Problem | Cause, as far as known |
 |---|---|
-| iOS's data between boots | The data volume is a RAM disk. With the DSU install and `ufs=2 ufs_write=1 var_store=1 var_save_ms=180000` it is packed into the DSU's `userdata_gsi` when a run ends in order and put back at the next boot (December 2: a screenshot came back byte for byte; 656 MB in about 165 s, through the loader at about 4 MB/s); not yet in the kit. Without it, settings, photos and apps are gone after a reboot. The release's start script installs its apps again at every boot, and an app's data (a login, say) can be kept on the computer: `保存应用状态.bat` saves it while iOS runs, and the next boot puts it back. |
+| iOS's data between boots | The data volume is a RAM disk by default. With the DSU install it can instead be an HFS+ volume on the phone's storage, kept as it is written (`var_hfs=`, since December 2; README, "Data on the phone"); an older way, with the DSU install and `ufs=2 ufs_write=1 var_store=1 var_save_ms=180000` it is packed into the DSU's `userdata_gsi` when a run ends in order and put back at the next boot (December 2: a screenshot came back byte for byte; 656 MB in about 165 s, through the loader at about 4 MB/s); not yet in the kit. Without it, settings, photos and apps are gone after a reboot. The release's start script installs its apps again at every boot, and an app's data (a login, say) can be kept on the computer: `保存应用状态.bat` saves it while iOS runs, and the next boot puts it back. |
 | A GPU hang | Detected and recovered (`gpu_recover=1`, the daily default): the GPU is reset and the screen carries on. |
 | Power with the screen off | The panel sleeps and the cores and the GPU drop to their lowest speed, but the GPU is not put to sleep and the display engine keeps its clocks. |
 | USB after re-plugging | Fixed: a race in select() panicked the kernel at the unplug; the controller's EP0 stayed dead or answered wrongly after a replug (the controller is now restarted when the computer resets it in vain); the old session's data and a waiting write leaked into the new one; and about half the time the first packet one way or the other was dropped as a repeat, because the data endpoints kept the DATA0/DATA1 sequence of the session before (they are initialized again at every configuration now). Verified with the cable pulled by hand, quick and slow, in test runs and the release: the computer lists the iPhone again about 10 s after it is back, still trusted. |
@@ -103,8 +104,8 @@ The one-click release does all of this from a PC script; development runs do it 
 - **Persistent install**: the system image is on the phone as an Android DSU image (December 2: installed with
   `gsi_tool` through a pipe -- SELinux lets gsid read a pipe of the root shell, not a file of `/data/local/tmp` --
   padded to 4 GiB, with a 48 GiB writable `userdata_gsi` beside it; unencrypted on the storage, as libfiemap writes it
-  beneath the encryption; one extent; no repartitioning). Next: the data volume on `userdata_gsi` (a writable path to
-  the storage and HFS+). Starting without a computer is not possible this way yet: the free boot partition is the other
+  beneath the encryption; one extent; no repartitioning). The data volume on `userdata_gsi` works since
+  then (HFS+, `var_hfs=`); next: on by default and in the kit. Starting without a computer is not possible this way yet: the free boot partition is the other
   A/B slot's, and on this phone's bootloader a slot switch also swaps every `_a`/`_b` pair's partition type GUIDs
   and the UFS boot LUN -- the boot firmware moves to slot b, which is not installed here. (A switch of the boot entries'
   flags alone was tried: the bootloader refused it, and its own switch back then swapped the GUIDs the wrong way round,

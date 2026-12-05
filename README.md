@@ -95,11 +95,14 @@ A Bluetooth LE keyboard and a Logitech MX Master 2S, paired in Settings: typing 
 
 <p>
   <img src="docs/alioth/screenshots/system/usb-disk-filza.png" width="260" alt="Filza: a USB SSD's FAT32 partition, 22 items, 28.8 GB free">
+  <img src="docs/alioth/screenshots/system/usb-disk-files-location.png" width="260" alt="Files, Browse: the USB SSD's FAT32 partition, OPENCORE, under Locations with the external-drive icon">
 </p>
 
 USB host (OTG) mass storage: a 128 GB SSD in a USB enclosure on a USB-C OTG adapter, its FAT32 partition mounted
 read only (`usbmsc=1`) and browsed in Filza, a file manager from its own repository (2026-12-03; the NTFS partition
-as well). The Files app does not list such a disk's items yet (What works, USB). One file name is hidden.
+as well). In the Files app the disk shows up under Locations as a drive of its own, the way an iPhone shows one
+(2026-12-04, right; `usb_live=1`, started by hand for now), but opening it does not list its items yet (Not yet).
+One file name is hidden.
 
 ### Cellular (a community port, work in progress)
 
@@ -110,9 +113,10 @@ as well). The Files app does not list such a disk's items yet (What works, USB).
 
 Cellular through the K40's external SDX55 modem -- a SIM, 4G and mobile data -- on a contributor's own K40, with
 their port built on kit-v1.7.2 (port and screenshots by `Otávio Henrique` (@otaviomoraiis on Telegram),
-2026-12-03). It is not in this
-repository's images yet: the code is being merged and has not been run on our phone. The device identifiers in
-About are blacked out.
+2026-12-03). Merged into this repository on 2026-12-05, off by default. On our phone, which has no SIM, its first
+run brought the modem up and connected iOS's CommCenter to it; a modem fault on the first data channel was
+recovered by restarting the modem. Calls, SMS and mobile data with a SIM are not tried here yet. The device
+identifiers in About are blacked out.
 
 ### NFC: reading cards
 
@@ -197,7 +201,7 @@ Each item has been checked on the phone.
 | Accessibility | AssistiveTouch (the button, its menu, Control Center from it); Bold Text; Smart and Classic Invert; Color Filters (grayscale, the colour-blindness filters, tint); Night Shift; Auto-Brightness from the ambient light sensor. The colour effects are made by the display engine's colour correction, as on an iPhone |
 | Graphics | The compositor and applications on the Adreno 650 through Mesa (freedreno): OpenGL ES 1, 2 and 3, GLKit, SceneKit, SpriteKit, Core Image; PVRTC textures decoded on the CPU; a GPU address space per process; a hung GPU is reset after about 2 s |
 | Metal | Installed apps get a Metal device (this port's own driver, on the Adreno 650): Map draws with Metal at about 60 fps; SceneKit, SpriteKit, Core Image and Flutter run on it; System Check passes 95 of its 98 Metal tests (the one failure: no Metal plug-in published on the accelerator service, by design) |
-| Modem and GPS | The external Snapdragon X55 modem is booted by the kernel over PCIe (MHI, Sahara, QRTR, QMI). GPS, BeiDou, GLONASS, Galileo and QZSS fixes go into iOS's location services, for every app; with assistance (network time, XTRA orbits, a Wi-Fi position) the first fix comes in 41–63 s. About shows the IMEI; Settings has its Cellular row. No SIM |
+| Modem and GPS | The external Snapdragon X55 modem is booted by the kernel over PCIe (MHI, Sahara, QRTR, QMI). GPS, BeiDou, GLONASS, Galileo and QZSS fixes go into iOS's location services, for every app; with assistance (network time, XTRA orbits, a Wi-Fi position) the first fix comes in 41–63 s. About shows the IMEI; Settings has its Cellular row. The cellular code (a community port, above) is merged, off by default; no SIM in our phone |
 | Input | Touch screen with multitouch, power and volume buttons, vibration |
 | Sound | Speakers (CS35L41), microphone (Voice Memos records) |
 | Wi-Fi | Joins the network configured at build time, 5 GHz preferred; networks can also be chosen and switched in Settings > Wi-Fi (scan, password, switch: SunStarJ's work), and a package can be built with no network in it (`wifi_file=0`) |
@@ -207,8 +211,8 @@ Each item has been checked on the phone.
 | Power | Battery level and charging; the cores' and the GPU's speed follow the load; the panel sleeps with the screen off |
 | Sensors | Ambient light, accelerometer, gyroscope, device motion, compass (true north with location) through the sensor DSP |
 | Location | The modem's GPS (above), and Wi-Fi positioning through Apple's location service |
-| NFC | Reading cards: the phone's NXP SN100 through this port's own NCI driver (`nfc=2`, on by default since 2026-12-05) and the [NFC Reader](https://github.com/xiongnemo/ios-nfc-reader) app -- bank cards (EMV, every payment application on the card), China T-Union, Japan's IC cards (Suica, ICOCA, PASMO ... with station names), Opal, and Myki's number; each read from a real card (screenshots above). Read only: no card emulation, no payments (no Apple Pay), no writing to tags, no Core NFC for other apps |
-| USB | The PC sees an iPhone: pairing ("Trust This Computer", asked again at every boot), files over AFC. USB host (OTG): wired keyboards and mice, through an adapter or a hub, plugged in and out while iOS runs -- typing, the pointer, Caps Lock's light, the volume keys; the phone switches between host and device by itself (`usb=3`). USB disks (`usbmsc=1`, read only): FAT32, NTFS, exFAT, HFS+ and APFS partitions mounted when plugged in -- a 128 GB SSD behind a hub, its FAT32 and NTFS read on 2026-12-03; they are put in the Files app's "On My iPhone", which shows the disks' folders but lists no items in them yet (below); a file manager such as Filza browses them (screenshot below) |
+| NFC | Reading cards: the phone's NXP SN100 through this port's own NCI driver (`nfc=2`, on by default since 2026-12-05) and the [NFC Reader](https://github.com/xiongnemo/ios-nfc-reader) app -- bank cards (EMV, every payment application on the card), China T-Union, Japan's IC cards (Suica, ICOCA, PASMO ... with station names), Opal, and Myki's number; each read from a real card (screenshots above). Read only: no card emulation, no payments (no Apple Pay), no writing to tags. Other apps read cards through Apple's Core NFC (`NFCTagReaderSession`: ISO 7816 and FeliCa tags), served by this port's stand-in for nfcd (on by default; `corenfc=0` turns it off) |
+| USB | The PC sees an iPhone: pairing ("Trust This Computer", asked again at every boot), files over AFC. USB host (OTG): wired keyboards and mice, through an adapter or a hub, plugged in and out while iOS runs -- typing, the pointer, Caps Lock's light, the volume keys; the phone switches between host and device by itself (`usb=3`). USB disks (`usbmsc=1`, read only): FAT32, NTFS, exFAT, HFS+ and APFS partitions mounted when plugged in -- a 128 GB SSD behind a hub, its FAT32 and NTFS read on 2026-12-03; a file manager such as Filza browses them (screenshots above); in the Files app a disk appears in "On My iPhone" (its folders) and, with `usb_live=1` started by hand, under Locations as a drive of its own, but neither lists its items yet (Not yet) |
 | Install | The system image on the phone's own storage as an Android DSU image: installed from Android (`gsi_tool`, root), unencrypted on the storage, no repartitioning, nothing of Android's moved, removed again with `gsi_tool wipe`; the loader reads it in 2.3 s instead of the 2.3 GB upload. The boot is still tethered: the loader itself goes in from the computer with `fastboot boot`. On the development phone with its tools; the kit's `start.bat` does not use it yet |
 | Apps | Unsigned, decrypted IPAs install from the PC at boot or with the on-phone installer; an app's data (a login, say) can be saved to the PC and is put back when it is installed at the next boot |
 | Terminal | [Term](https://github.com/xiongnemo/ios-terminal) (ours, Termux-like) or NewTerm, with bash and the Procursus packages in `/var/jb`: `apt update`, `apt install`, the usual command-line tools. With the HFS+ data volume below the prefix and what apt installs stay between boots. In images built with `JB_ROOT=1` (first run 2026-12-03) |
@@ -231,7 +235,8 @@ package manager's bash) and [NFC Reader](https://github.com/xiongnemo/ios-nfc-re
 - **Starting without a computer** (an untethered boot): not yet. The loader would have to start from the phone's own
   boot partition, and the one free for it is the other A/B slot's -- but on this phone a switch of slots also moves
   the boot firmware to the other slot, whose firmware is not installed here.
-- USB disks in the Files app: they are mounted into "On My iPhone", which opens and lists its folders since 2026-12-03 (new folders made in Files are written), but a disk's own items are not listed: Files' sync engine addresses files by IDs that the FAT and NTFS drivers here do not give, and while it tries the drive drops off USB (Filza browses them). Next: each disk as a Location of its own, the way an iPhone shows one. Writing to the disks (`usbmsc_write=1`) not tried. Cellular with a SIM (calls, SMS, mobile data), NFC beyond reading cards (card emulation, Apple Pay, Core NFC for other apps), fingerprint, the proximity sensor.
+- USB disks in the Files app: a disk shows up under Locations as a drive of its own (2026-12-04, `usb_live=1`, started by hand) and "On My iPhone" lists its folders, but a disk's items are not listed: under the reads of Files' extension the drive drops off USB, the blocker now; mounting it by itself when it is plugged in is still to do. Filza browses the disks. Writing to them (`usbmsc_write=1`) not tried.
+- Cellular with a SIM (calls, SMS, mobile data) on our phone: the code is merged (above), but there is no SIM here to try it. NFC beyond reading cards: card emulation, Apple Pay, NDEF and ISO 15693 in Core NFC. The fingerprint sensor, the proximity sensor.
 - Power: with the screen off the panel sleeps and the GPU is powered off, but the display engine stays powered.
 
 How each part works, what was measured and what comes next: [docs/alioth/status.md](docs/alioth/status.md).

@@ -90,11 +90,13 @@ The Sims 3 Ambitions（模拟人生 3 梦想大道，OpenGL ES 1，PVRTC 纹理�
 
 <p>
   <img src="docs/alioth/screenshots/system/usb-disk-filza.png" width="260" alt="Filza：USB 固态硬盘的 FAT32 分区，22 项，可用 28.8 GB">
+  <img src="docs/alioth/screenshots/system/usb-disk-files-location.png" width="260" alt="「文件」› 浏览：USB 固态硬盘的 FAT32 分区 OPENCORE，带外置硬盘图标出现在「位置」下面">
 </p>
 
 USB 主机模式（OTG）下的大容量存储：一块装在 USB 硬盘盒里的 128 GB SSD，经 USB-C OTG 转接头接上，FAT32 分区只读
-挂载（`usbmsc=1`），在 Filza（一个文件管理器，装自它自己的软件源）里浏览（2026-12-03；NTFS 分区也一样）。「文件」
-App 还列不出这种盘里的内容（见「能用的」里的 USB 一行）。有一个文件名已打码。
+挂载（`usbmsc=1`），在 Filza（一个文件管理器，装自它自己的软件源）里浏览（2026-12-03；NTFS 分区也一样）。在「文件」
+App 里，这块盘已经能像 iPhone 上那样，作为单独的一项出现在「位置」下面（2026-12-04，右图；要开 `usb_live=1`，目前还要手动挂上），
+但点进去还列不出里面的内容（见「还不能用的」）。有一个文件名已打码。
 
 ### 蜂窝网络（社区移植，进行中）
 
@@ -104,8 +106,9 @@ App 还列不出这种盘里的内容（见「能用的」里的 USB 一行）�
 </p>
 
 经 K40 外置的 SDX55 调制解调器上网：插 SIM 卡、4G、蜂窝数据。这是一位社区开发者在他自己的 K40 上，用基于
-kit-v1.7.2 做的移植跑出来的（移植和截图都来自 `Otávio Henrique` (@otaviomoraiis on Telegram)，2026-12-03）。本仓库的镜像里还没有这部分：代码正在合并，
-还没在我们的手机上跑过。关于本机里的设备标识已涂黑。
+kit-v1.7.2 做的移植跑出来的（移植和截图都来自 `Otávio Henrique` (@otaviomoraiis on Telegram)，2026-12-03）。2026-12-05 已经合并进本仓库，默认关闭。我们的手机没有 SIM 卡，
+第一次运行时基带正常启动，iOS 的 CommCenter 接上了它；第一次打开数据通道时基带出过一次错，重启基带后恢复。插 SIM 卡的
+通话、短信和蜂窝数据在我们这边还没测。关于本机里的设备标识已涂黑。
 
 ### NFC：读卡
 
@@ -185,7 +188,7 @@ GLONASS、Galileo、QZSS）和各自的信号强度、它的定位结果，以�
 | 辅助功能 | 辅助触控（悬浮按钮、菜单、从菜单打开控制中心）；粗体文本；智能反转和经典反转；色彩滤镜（灰度、色盲滤镜、色调）；夜览；根据环境光的自动亮度。颜色效果由显示引擎的颜色校正实现，和真 iPhone 一样 |
 | 图形 | 系统合成和 App 都通过 Mesa（freedreno）在 Adreno 650 上渲染：OpenGL ES 1、2、3，GLKit、SceneKit、SpriteKit、Core Image；PVRTC 纹理由处理器解码；每个进程独立的 GPU 地址空间；GPU 卡死约 2 秒后自动复位 |
 | Metal | 自己装的 App 可以用 Metal（这个移植自己的驱动，跑在 Adreno 650 上）：Map 用 Metal 约 60 帧，SceneKit、SpriteKit、Core Image、Flutter 都能走 Metal；System Check 的 98 项 Metal 测试通过 95 项（唯一失败的那项是系统里没有登记 Metal 驱动插件，这里有意这样做） |
-| 基带和 GPS | 外置的骁龙 X55 基带开机由内核通过 PCIe 启动（MHI、Sahara、QRTR、QMI）。GPS、北斗、GLONASS、Galileo、QZSS 定位交给 iOS 的定位服务，所有 App 都能用；辅助定位（网络时间、XTRA 星历、Wi-Fi 粗定位）下第一次定位 41–63 秒。「关于本机」显示 IMEI，设置里有「蜂窝网络」。不插 SIM 卡 |
+| 基带和 GPS | 外置的骁龙 X55 基带开机由内核通过 PCIe 启动（MHI、Sahara、QRTR、QMI）。GPS、北斗、GLONASS、Galileo、QZSS 定位交给 iOS 的定位服务，所有 App 都能用；辅助定位（网络时间、XTRA 星历、Wi-Fi 粗定位）下第一次定位 41–63 秒。「关于本机」显示 IMEI，设置里有「蜂窝网络」。蜂窝网络的代码（社区移植，见上）已合并，默认关闭；我们的手机没有 SIM 卡 |
 | 输入 | 多点触摸、电源键和音量键、振动 |
 | 声音 | 扬声器（CS35L41）、麦克风（语音备忘录能录音） |
 | Wi-Fi | 自动连接构建时写入的网络，优先 5 GHz；也可以在「设置 → Wi-Fi」里选网络、输入密码、切换（SunStarJ 做的），打包时也可以不写入任何网络（`wifi_file=0`） |
@@ -195,8 +198,8 @@ GLONASS、Galileo、QZSS）和各自的信号强度、它的定位结果，以�
 | 电源 | 电量显示和充电；处理器和 GPU 按负载调频；熄屏时面板睡眠 |
 | 传感器 | 通过传感器 DSP 提供环境光、加速度计、陀螺仪、姿态、指南针（有定位时为真北） |
 | 定位 | 基带的 GPS（见上），以及通过苹果定位服务的 Wi-Fi 定位 |
-| NFC | 读卡：手机的 NXP SN100，由这个移植自己的 NCI 驱动带起来（`nfc=2`，2026-12-05 起默认开启），配合 [NFC Reader](https://github.com/xiongnemo/ios-nfc-reader) 这个 App：银行卡（EMV，卡上的每个支付应用）、交通联合、日本交通 IC 卡（Suica、ICOCA、PASMO 等，带站名）、Opal，以及 Myki 的卡号；每一类都用真卡读过（截图见上）。只读：不能模拟卡、不能支付（没有 Apple Pay）、不能写标签，别的 App 也用不了 Core NFC |
-| USB | 电脑把手机识别为 iPhone：配对（「信任此电脑」，每次启动都会再问）、通过 AFC 传文件。USB 主机模式（OTG）：通过转接器或 Hub 接有线键盘和鼠标，iOS 运行中可以插拔：能打字、有指针、大写锁定灯、音量键；手机自己在主机和设备之间切换（`usb=3`）。USB 硬盘（`usbmsc=1`，只读）：插上就挂载 FAT32、NTFS、exFAT、HFS+ 和 APFS 分区——2026-12-03 读了一块接在 Hub 后面的 128 GB SSD 上的 FAT32 和 NTFS；盘放在「文件」的「我的 iPhone」里，那里能看到盘的文件夹，但还列不出里面的内容（见下）；用 Filza 这类文件管理器能浏览（见下面的截图） |
+| NFC | 读卡：手机的 NXP SN100，由这个移植自己的 NCI 驱动带起来（`nfc=2`，2026-12-05 起默认开启），配合 [NFC Reader](https://github.com/xiongnemo/ios-nfc-reader) 这个 App：银行卡（EMV，卡上的每个支付应用）、交通联合、日本交通 IC 卡（Suica、ICOCA、PASMO 等，带站名）、Opal，以及 Myki 的卡号；每一类都用真卡读过（截图见上）。只读：不能模拟卡、不能支付（没有 Apple Pay）、不能写标签。别的 App 可以通过苹果的 Core NFC 读卡（`NFCTagReaderSession`：ISO 7816 和 FeliCa 卡），由这个移植自己的 nfcd 替身提供（默认开启，`corenfc=0` 关闭） |
+| USB | 电脑把手机识别为 iPhone：配对（「信任此电脑」，每次启动都会再问）、通过 AFC 传文件。USB 主机模式（OTG）：通过转接器或 Hub 接有线键盘和鼠标，iOS 运行中可以插拔：能打字、有指针、大写锁定灯、音量键；手机自己在主机和设备之间切换（`usb=3`）。USB 硬盘（`usbmsc=1`，只读）：插上就挂载 FAT32、NTFS、exFAT、HFS+ 和 APFS 分区——2026-12-03 读了一块接在 Hub 后面的 128 GB SSD 上的 FAT32 和 NTFS；用 Filza 这类文件管理器能浏览（截图见上）；在「文件」里，盘出现在「我的 iPhone」里（能看到文件夹），开了 `usb_live=1` 并手动挂上后还会作为单独的位置出现，但两处都还列不出盘里的内容（见「还不能用的」） |
 | 安装 | 系统镜像放在手机自己的存储里，做成 Android 的 DSU 镜像：在 Android 里安装（`gsi_tool`，需要 root），在存储上不加密，不用重新分区，Android 的东西一样都不动，`gsi_tool wipe` 就能删掉；引导程序 2.3 秒读进来，不用再从电脑传 2.3 GB。启动仍然是 tethered 的：引导程序本身还是要从电脑 `fastboot boot` 进去。目前在开发用的手机上用开发工具完成，kit 的 `start.bat` 还没用上 |
 | App | 未签名、已解密的 IPA 可以在启动时由电脑安装，或用手机上的安装器安装；App 的数据（比如登录状态）可以存到电脑上，下次启动装好它以后放回去 |
 | 终端 | [Term](https://github.com/xiongnemo/ios-terminal)（我们自己的，仿 Termux）或 NewTerm，加上 `/var/jb` 里的 bash 和 Procursus 软件包：`apt update`、`apt install`、常用命令行工具。有 HFS+ 数据卷时，前缀和 apt 装的东西重启以后都在。用 `JB_ROOT=1` 构建的镜像（2026-12-03 第一次跑） |
@@ -218,7 +221,8 @@ IPA 在各个仓库的 Releases 页面。
 - **iOS 的数据默认存在存储上**：HFS+ 数据卷（「能用的」里的「数据存在手机上」）需要先装 DSU，现在还要手动打开（`var_hfs=`）；不开的话数据卷是内存盘，每次开机都是空的。kit 里还没有。
 - **不用电脑启动**（untethered）：还不行。引导程序得从手机自己的 boot 分区启动，空着能用的只有另一个 A/B 槽位的，
   但这台手机切换槽位时启动固件也会一起换到另一个槽位，而那个槽位的固件在这台手机上没有装。
-- 「文件」里看 USB 硬盘：盘挂在「我的 iPhone」里；从 2026-12-03 起「我的 iPhone」能打开、能列出文件夹（在「文件」里新建的文件夹也会写到存储上），但列不出硬盘里的内容：「文件」的同步引擎按文件 ID 访问文件，而这里的 FAT 和 NTFS 驱动给不出这种 ID；它尝试的时候硬盘还会从 USB 上掉下来（Filza 能正常浏览）。下一步：像 iPhone 那样，每块盘作为一个单独的位置显示。写盘（`usbmsc_write=1`）还没试。蜂窝网络（插 SIM 卡的通话、短信、移动数据）、读卡以外的 NFC（模拟卡、Apple Pay、给别的 App 用的 Core NFC）、指纹、距离传感器。
+- 「文件」里看 USB 硬盘：盘已经能作为单独的位置出现（2026-12-04，`usb_live=1`，目前要手动挂上），「我的 iPhone」里也能看到它的文件夹，但列不出盘里的内容：「文件」的扩展读盘时，硬盘会从 USB 上掉下来，这是现在的主要障碍；插上就自动挂上也还没做。Filza 能正常浏览。写盘（`usbmsc_write=1`）还没试。
+- 我们手机上插 SIM 卡的蜂窝网络（通话、短信、移动数据）：代码已经合并（见上），但没有 SIM 卡可试。读卡以外的 NFC：模拟卡、Apple Pay、Core NFC 里的 NDEF 和 ISO 15693。指纹、距离传感器。
 - 功耗：熄屏后面板睡眠、GPU 断电，但显示引擎还没有断电。
 
 各部分怎么实现、测到了什么、接下来做什么：[docs/alioth/status.zh.md](docs/alioth/status.zh.md)。
