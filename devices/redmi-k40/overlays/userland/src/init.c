@@ -1664,6 +1664,24 @@ configure_vnodes(void)
 	}
 }
 
+/*
+ * (2026-12-05) MobileGestalt keeps its answers in a cache on the data volume and computes them again only when the
+ * build changes. On the kept volume (var_hfs=) a changed device tree went unseen: after the loader's /buttons and
+ * /arm-io/multi-touch, DeviceSupportsTapToWake stayed 0 until the cache was moved aside, then 1. The cache goes at
+ * every boot on the kept volume, before anything asks; MobileGestalt makes it again from this boot's tree.
+ */
+#define GESTALT_CACHE "/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/" \
+	"Caches/com.apple.MobileGestalt.plist"
+
+static void
+fresh_gestalt_cache(void)
+{
+	/* (var_kept: the volume on the flash; a data volume in memory starts without one) */
+	if (var_kept && unlink(GESTALT_CACHE) == 0) {
+		printf("  MobileGestalt's answer cache removed: made again from this boot's device tree\n");
+	}
+}
+
 int
 main(int argc, char **argv, char **envp)
 {
@@ -1700,6 +1718,7 @@ main(int argc, char **argv, char **envp)
 	show_system();
 	mount_writable();
 	restore_var();
+	fresh_gestalt_cache();
 	test_files();
 	test_writable();
 	test_memory();
