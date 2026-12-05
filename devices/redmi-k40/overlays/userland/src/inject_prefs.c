@@ -151,10 +151,48 @@ hook_cell_page(id self)
 	say("hakios-prefs: hooked PSUICellularController -specifiers\n");
 }
 
+/*
+ * (2026-12-05) Settings > Accessibility > Touch shows its Tap to Wake row only if AXHasCapability("TapToWake"), i.e.
+ * -[AXCapabilityManager isCapabilityAvailable:], says yes; the capability comes from Apple's multitouch controller,
+ * which this port has not, so the row was missing. The port follows the switch (libhakios.dylib, inject.c: backboardd's
+ * TouchDetectionMode; the kernel's touch_wake=3), and it starts off (inject_sb.c): "TapToWake" is answered yes here.
+ * AccessibilityUtilities comes with the Accessibility pane: hooked lazily, as the capability override above.
+ */
+static IMP original_isCapabilityAvailable;
+
+static BOOL
+ax_isCapabilityAvailable(id self, SEL _cmd, id capability)
+{
+	if (capability != nil && CFGetTypeID((CFTypeRef)capability) == CFStringGetTypeID() &&
+	    CFEqual((CFStringRef)capability, CFSTR("TapToWake"))) {
+		return YES;
+	}
+	return original_isCapabilityAvailable != NULL ?
+	    ((BOOL (*)(id, SEL, id))original_isCapabilityAvailable)(self, _cmd, capability) : NO;
+}
+
+static void
+ensure_tap_to_wake_capability(void)
+{
+	Class cls;
+	Method method;
+
+	if (original_isCapabilityAvailable != NULL || (cls = objc_getClass("AXCapabilityManager")) == NULL) {
+		return;
+	}
+	method = class_getInstanceMethod(cls, sel_registerName("isCapabilityAvailable:"));
+	if (method != NULL) {
+		original_isCapabilityAvailable = method_setImplementation(method, (IMP)ax_isCapabilityAvailable);
+		say("hakios-prefs: AXCapabilityManager says TapToWake is available (Settings > Accessibility > Touch > Tap to "
+		    "Wake shown)\n");
+	}
+}
+
 static void
 prefs_viewDidLoad(id self, SEL _cmd)
 {
 	ensure_capability_override();
+	ensure_tap_to_wake_capability();
 	hook_cell_page(self);
 	if (original_viewDidLoad != NULL) {
 		((void (*)(id, SEL))original_viewDidLoad)(self, _cmd);
@@ -165,6 +203,7 @@ static void
 prefs_viewWillAppear(id self, SEL _cmd, BOOL animated)
 {
 	ensure_capability_override();
+	ensure_tap_to_wake_capability();
 	hook_cell_page(self);
 	if (original_viewWillAppear != NULL) {
 		((void (*)(id, SEL, BOOL))original_viewWillAppear)(self, _cmd, animated);
@@ -175,6 +214,7 @@ static void
 prefs_viewDidAppear(id self, SEL _cmd, BOOL animated)
 {
 	ensure_capability_override();
+	ensure_tap_to_wake_capability();
 	if (original_viewDidAppear != NULL) {
 		((void (*)(id, SEL, BOOL))original_viewDidAppear)(self, _cmd, animated);
 	}
@@ -184,6 +224,7 @@ static void
 prefs_reloadSpecifiers(id self, SEL _cmd)
 {
 	ensure_capability_override();
+	ensure_tap_to_wake_capability();
 	if (original_reloadSpecifiers != NULL) {
 		((void (*)(id, SEL))original_reloadSpecifiers)(self, _cmd);
 	}
@@ -196,6 +237,7 @@ prefs_init(void)
 	Method method;
 
 	ensure_capability_override();
+	ensure_tap_to_wake_capability();
 	if (cls == NULL) {
 		return;
 	}
