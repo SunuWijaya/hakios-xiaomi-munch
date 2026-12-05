@@ -208,6 +208,8 @@ BTLEServer；`BTLE=0` 不放进去，见 `devices/redmi-k40/overlays/userland/bu
 | boot-arg | 取值（默认） | 作用 | 实测 |
 |---|---|---|---|
 | `nfc=N` | 0–2（2） | 0：驱动什么都不做（芯片保持 bootloader 留下的样子：通电、空闲、不开射频）。1：只做握手：VEN 先拉低再拉高，FIRM 保持低电平（从不进固件下载模式），CORE_RESET（保留配置）、CORE_INIT，每个包都记日志，然后关掉芯片。2：握手之后开读卡器：ISO-DEP 映射到 ISO-DEP 接口（只做读卡端，不模拟卡），以及 `/dev/hakios-nfc`（等卡、一次收发、放开、芯片信息：`bsd/sys/hakios.nfc.h`）；只在程序轮询时开射频；运行结束时关掉芯片 | run 005753（`nfc=1`）：NCI 2.0、NXP、SN100 B、固件 10.36，RF 接口有 Frame、ISO-DEP、NFC-DEP 和 NXP 自己的。run 022248（`nfc=2`）：开始轮询 24 ms 后激活一张银行卡，15 次收发约 0.36 秒。12-05：用 NFC Reader 读了银行卡（EMV）、ICOCA（FeliCa）、Opal 和 Myki（DESFire）、交通联合卡，不加任何 boot-arg（默认值） |
+| `corenfc=0` | 0–1（1） | 给所有 App 用的 Core NFC：iOS nfcd 的替身（`corenfc_server`，任务 `com.hakios.corenfc`，用原来的 Mach 服务名按需启动）通过 `/dev/hakios-nfc` 应答 `NFCTagReaderSession`：ISO 7816 卡（选中 App 的 Info.plist 里卡片接受的第一个标识）和 FeliCa 卡，连接、发命令、结束。还没有：NDEF 会话、ISO 15693、读卡弹窗。`corenfc=0`：它直接退出，Core NFC 报告不能读卡 | 12-05：用 Core NFC 公开 API （`corenfc_probe`）读银行卡：拿到卡、SELECT PPSE（SW 9000），然后像 iPhone 上一样收到"Session invalidated by user"；FeliCa 卡：Read Without Encryption 读到 1 块。从此默认开启 |
+| `nfc_poll_v=1` | 0–1（0） | 诊断用：也轮询 NFC-V（ISO 15693），只为在内核日志里看到这种卡，不读它 | 12-05：芯片接受四种技术的轮询 |
 
 ## 系统
 

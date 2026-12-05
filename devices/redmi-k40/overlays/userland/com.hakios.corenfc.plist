@@ -3,8 +3,8 @@
 <plist version="1.0">
 <dict>
 	<!-- (12-05) the stand-in for nfcd's Core NFC service (src/corenfc_server.m) over the port's own NFC reader,
-	     /dev/hakios-nfc: started on demand by the first application that opens a reader session, serving only with
-	     boot-arg corenfc=1 (off by default: it exits, and Core NFC says reading is not available). A label of ours
+	     /dev/hakios-nfc: started on demand by the first application that opens a reader session; on by default
+	     since 12-05 (boot-arg corenfc=0: it exits, and Core NFC says reading is not available). A label of ours
 	     (launchd panics when a job with an Apple label execs a non-platform binary; and mkjobs.py denies "nfcd"):
 	     only the Mach service keeps the stock name, the one CoreNFC looks up. The stock nfcd is not started here. -->
 	<key>Label</key>

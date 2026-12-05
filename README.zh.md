@@ -125,6 +125,9 @@ kit-v1.7.2 做的移植跑出来的（移植和截图都来自 `Otávio Henrique
 一张 Opal 和一张 Myki。手机的 NFC 芯片是 NXP SN100，由这个移植自己的 NCI 驱动带起来（`/dev/hakios-nfc`，默认开启）；App 只读卡片对
 任何读卡器都公开的内容。卡号、卡片 ID、车站、终端号和日期已打码。
 
+别的 App 也能读卡：通过苹果的 Core NFC（`NFCTagReaderSession`：ISO 7816 和 FeliCa 卡）。移植里有自己的 nfcd
+替身，默认开启（`corenfc=0` 关闭）。NDEF 会话、ISO 15693 卡和读卡弹窗还没有。
+
 ### 辅助功能
 
 <p>

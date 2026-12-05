@@ -4,8 +4,10 @@
  * keeps only the stock Mach service's name, com.apple.nfcd.service.corenfc, which CoreNFC looks up; the stock nfcd
  * is not started here (mkjobs.py: it wants Apple's own NFC driver, firmware updates and the secure element).
  *
- * Boot-arg corenfc=1 (off by default): without it this exits at once, and Core NFC says reading is not available,
- * as before. What it serves (2026-12-05, from 20F66's CoreNFC and nfcd: work/notes/corenfc-standin.md):
+ * On by default since 2026-12-05 (the owner's word, after a bank card and a FeliCa card read through Core NFC);
+ * boot-arg corenfc=0 turns it off: it exits at once, and Core NFC says reading is not available. The job is started
+ * on demand (an app's first Core NFC look-up). What it serves (2026-12-05, from 20F66's CoreNFC and nfcd:
+ * work/notes/corenfc-standin.md):
  *
  *   NFCHardwareManagerInterface  areFeaturesSupported: (tags yes; ISO 15693 and VAS no), queueReaderSession: (a
  *                                session object back, then didStartSession:)
@@ -151,6 +153,9 @@ crash_record_on(void)
 	NSSetUncaughtExceptionHandler(crash_exception);
 }
 
+/* on unless the line has corenfc=0 (the owner, 2026-12-05, after a bank card and a FeliCa card read through Core NFC:
+   "CoreNFC 可以默认打开了"). kern.bootargs is the line as given, without the kernel's k40_defaults: a userland
+   program keeps its own default, as inject / eagl / alioth_metal do. */
 static BOOL
 boot_arg_on(void)
 {
@@ -158,15 +163,15 @@ boot_arg_on(void)
 	size_t n = sizeof(args) - 1;
 
 	if (sysctlbyname("kern.bootargs", args, &n, NULL, 0) != 0) {
-		return NO;
+		return YES;
 	}
 	args[n] = 0;
 	for (char *t = strtok(args, " "); t != NULL; t = strtok(NULL, " ")) {
-		if (strcmp(t, "corenfc=1") == 0) {
-			return YES;
+		if (strcmp(t, "corenfc=0") == 0) {
+			return NO;
 		}
 	}
-	return NO;
+	return YES;
 }
 
 /* whether a reply block takes what this file passes: "v" then the block, then the arguments' types in order */
@@ -765,7 +770,7 @@ main(void)
 	@autoreleasepool {
 		logfile = fopen("/private/var/tmp/corenfc.log", "a");
 		if (!boot_arg_on()) {
-			say("corenfc=1 is not on the boot line: not serving (Core NFC: reading not available)");
+			say("corenfc=0 is on the boot line: not serving (Core NFC: reading not available)");
 			return 0;
 		}
 		crash_record_on();

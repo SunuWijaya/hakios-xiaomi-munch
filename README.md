@@ -133,6 +133,10 @@ applications), a UnionPay card (with the transaction log it keeps), American Exp
 this port's own NCI driver (`/dev/hakios-nfc`, on by default); the app only reads what a card shows to any reader.
 Card numbers and ids, stations, terminals and dates are pixelated.
 
+Other apps can read cards too, through Apple's Core NFC (`NFCTagReaderSession`: ISO 7816 and FeliCa tags): the
+port has its own stand-in for iOS's nfcd, on by default (`corenfc=0` turns it off). NDEF sessions, ISO 15693
+tags and the scanning sheet are not there yet.
+
 ### Accessibility
 
 <p>

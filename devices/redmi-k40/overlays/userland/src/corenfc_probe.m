@@ -1,5 +1,5 @@
 /*
- * corenfc_probe.m -- an application's view of Core NFC, from a shell (tests of corenfc_server, boot-arg corenfc=1):
+ * corenfc_probe.m -- an application's view of Core NFC, from a shell (tests of corenfc_server, on by default; corenfc=0 off):
  * the public API only, as an App Store app uses it. NFCTagReaderSession for ISO 14443 and FeliCa; on a card:
  * connect, then an ISO 7816 SELECT of the PPSE (bank cards) or a FeliCa Request System Code / Read Without
  * Encryption of block 0 of service 0x090F (Japan IC). Prints what the session and the card did -- lengths and
