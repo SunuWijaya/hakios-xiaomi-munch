@@ -1263,6 +1263,34 @@ load_tweaks(void)
 	}
 }
 
+/*
+ * (2026-12-05, the owner: "设置里面轻点唤醒默认关闭") Settings > Accessibility > Touch > Tap to Wake starts off here.
+ * SpringBoard asks backboardd for TouchDetectionMode 0xfe (a tap wakes the display) or 0xff (nothing) by it, and
+ * libhakios.dylib (inject.c) follows that with the kernel's touch_wake=3 (the default). The K40 has no proximity
+ * sensor for iOS's pocket check, so a tap in a pocket would wake it. Written only while the key is absent: what is
+ * chosen in Settings stays. Boot-arg tap_to_wake=1: iOS's own default (on).
+ */
+static void
+tap_to_wake_default(void)
+{
+	char args[2048] = "";
+	size_t size = sizeof(args) - 1;
+	CFPropertyListRef value;
+
+	if (sysctlbyname("kern.bootargs", args, &size, NULL, 0) == 0 && strstr(args, "tap_to_wake=1") != NULL) {
+		return;
+	}
+	value = CFPreferencesCopyAppValue(CFSTR("SBSupportTapToWake"), CFSTR("com.apple.springboard"));
+	if (value != NULL) {
+		CFRelease(value);
+		return;
+	}
+	CFPreferencesSetAppValue(CFSTR("SBSupportTapToWake"), kCFBooleanFalse, CFSTR("com.apple.springboard"));
+	CFPreferencesAppSynchronize(CFSTR("com.apple.springboard"));
+	say("hakios: Tap to Wake off by default (SBSupportTapToWake was not set: written false; tap_to_wake=1 keeps "
+	    "iOS's own)\n");
+}
+
 __attribute__((constructor))
 static void
 hakios_springboard_init(void)
@@ -1289,6 +1317,7 @@ hakios_springboard_init(void)
 		});
 		return;
 	}
+	tap_to_wake_default();
 	/*
 	 * The tweaks of the package manager's prefix, if one is installed: ElleKit's loader
 	 * (/var/jb/usr/lib/TweakLoader.dylib) reads /var/jb/usr/lib/TweakInject and opens the tweaks

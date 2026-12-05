@@ -285,17 +285,21 @@ touch_enqueue(uint32_t type, uint32_t finger, uint32_t x, uint32_t y, bool from_
  * sleeps. iOS (the iPhone X's Tap to Wake) lights the screen at a touch, and checks for a pocket with the proximity
  * sensor, which the K40's port has not: in a pocket the screen came on again and again (run 113330: a wake about 4 s
  * after most blankings).
- *   0  (the default since 2026-12-05, the owner's word: "只认电源键") none goes while the panel sleeps: the side
+ *   0  none goes while the panel sleeps: the side
  *      button wakes it -- as an iPhone with Tap to Wake off, whose touch controller backboardd switches off
  *      ("digitizerEnabled: NO" in its log), a request this kernel does not take yet
  *   1  every touch goes to iOS (before 12-05)
+ *   3  (the default since 2026-12-05, the owner's pick, with Tap to Wake off by default: inject_sb.c) iOS
+ *      decides, as on an iPhone: every touch goes on to libhakios.dylib in backboardd (inject.c), which follows
+ *      backboardd's TouchDetectionMode -- Settings > Accessibility > Touch > Tap to Wake off: nothing while the
+ *      display is off; on: a tap (not any touch) wakes it
  *   2  a double tap wakes it: two short taps (each down and up within 300 ms, moved under 3 % of the screen), the
  *      second within 500 ms of the first and under 8 % from it; only that second tap goes to iOS (a down and an up)
  * A finger that was down before the panel slept goes on as it was (iOS saw it come); one that came while it slept
  * stays unseen to its end, even if the panel wakes meanwhile.
  */
 extern bool alioth_panel_is_asleep(void);       /* (alioth_dsi.c) */
-static uint32_t touch_wake = 0;
+static uint32_t touch_wake = 3;
 static struct { bool swallowed; uint64_t down_at; uint32_t x, y; } wake_finger[TOUCH_FINGERS];
 static uint64_t wake_tap_at;                    /* the last short tap's end, while the panel slept (0: none) */
 static uint32_t wake_tap_x, wake_tap_y;
@@ -316,7 +320,7 @@ touch_wake_gate(uint32_t type, uint32_t finger, uint32_t x, uint32_t y)
 	uint64_t now, ns;
 	bool tap;
 
-	if (touch_wake == 1 || finger >= TOUCH_FINGERS) {
+	if (touch_wake == 1 || touch_wake == 3 || finger >= TOUCH_FINGERS) {
 		return WAKE_PASS;
 	}
 	if (type == HAKIOS_TOUCH_DOWN) {
@@ -622,11 +626,12 @@ hakios_input_init(void)
 	}
 	PE_parse_boot_argn("touch_exit", &touch_exit, sizeof(touch_exit));
 	PE_parse_boot_argn("touch_wake", &touch_wake, sizeof(touch_wake));
-	if (touch_wake > 2) {
-		touch_wake = 0;
+	if (touch_wake > 3) {
+		touch_wake = 3;
 	}
 	printf("hakios-touch: touch_wake=%u: %s while the panel sleeps\n", touch_wake,
-	    touch_wake == 1 ? "every touch goes to iOS (it lights the screen)" : touch_wake == 2 ?
+	    touch_wake == 1 ? "every touch goes to iOS (it lights the screen)" : touch_wake == 3 ?
+	    "iOS decides (backboardd's TouchDetectionMode: Settings, Tap to Wake)" : touch_wake == 2 ?
 	    "a double tap wakes it, other touches are kept from iOS" : "touches are kept from iOS (the side button wakes it)");
 	if (touch_exit) {
 		exit_call = thread_call_allocate(exit_hold_elapsed, NULL);

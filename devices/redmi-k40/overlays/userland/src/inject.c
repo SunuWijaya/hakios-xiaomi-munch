@@ -1198,6 +1198,8 @@ service_copy_property(__unused void *target, void *refcon, __unused IOHIDService
 #define TOUCH_MODE_WAKE         0xfe
 #define TOUCH_MODE_OFF          0xff
 static volatile int touch_mode;
+/* (12-05) a finger kept from iOS while the display is off: where and when it came, whether a tap may wake */
+static struct { uint64_t time; uint32_t x, y; bool tap; } wake_down[32];
 
 /* What the event server tells a service of ours: said once per name, to learn what there is. */
 static Boolean
@@ -2104,20 +2106,42 @@ input_thread(__unused void *arg)
 			if (buttons != NULL) {
 				send_button(buttons, &t);
 			}
-		} else if (t.type == HAKIOS_TOUCH_DOWN && (touch_mode & 0xff) == TOUCH_MODE_WAKE && buttons != NULL) {
+		} else if (t.type == HAKIOS_TOUCH_DOWN && ((touch_mode & 0xff) == TOUCH_MODE_WAKE ||
+		    (touch_mode & 0xff) == TOUCH_MODE_OFF)) {
 			/*
-			 * The display is off and a tap is to wake it. The lock button is what wakes it here:
-			 * press it for the finger, and keep the rest of this touch to ourselves.
+			 * (12-05, the owner: "把那个请求真正接上") The display is off: this finger is kept from iOS to its end.
+			 * TOUCH_MODE_OFF (Tap to Wake off): nothing more. TOUCH_MODE_WAKE (Tap to Wake on): if it turns out a
+			 * tap -- up within 300 ms, moved under 3 % of the screen -- the lock button is pressed for it, as
+			 * Apple's controller wakes on a tap, not on any touch (before 12-05 any touch's down woke it: in a
+			 * pocket too, the K40 having no proximity sensor for iOS's pocket check).
 			 */
-			struct hakios_touch press = { .time = t.time, .type = HAKIOS_BUTTON_DOWN, .finger = HAKIOS_BUTTON_LOCK };
+			uint32_t f = t.finger & 31;
 
-			send_button(buttons, &press);
-			press.type = HAKIOS_BUTTON_UP;
-			send_button(buttons, &press);
-			waking |= 1u << (t.finger & 31);
+			waking |= 1u << f;
+			wake_down[f].time = t.time;
+			wake_down[f].x = t.x;
+			wake_down[f].y = t.y;
+			wake_down[f].tap = (touch_mode & 0xff) == TOUCH_MODE_WAKE;
 		} else if (waking & (1u << (t.finger & 31))) {
+			uint32_t f = t.finger & 31;
+
 			if (t.type == HAKIOS_TOUCH_UP) {
-				waking &= ~(1u << (t.finger & 31));
+				waking &= ~(1u << f);
+				if (wake_down[f].tap && buttons != NULL && micros(t.time) - micros(wake_down[f].time) <= 300000 &&
+				    (t.x > wake_down[f].x ? t.x - wake_down[f].x : wake_down[f].x - t.x) < 65535 * 3 / 100 &&
+				    (t.y > wake_down[f].y ? t.y - wake_down[f].y : wake_down[f].y - t.y) < 65535 * 3 / 100) {
+					struct hakios_touch press = { .time = t.time, .type = HAKIOS_BUTTON_DOWN,
+					    .finger = HAKIOS_BUTTON_LOCK };
+
+					say("hakios: input: a tap with the display off and Tap to Wake on: the lock button for it\n");
+					send_button(buttons, &press);
+					press.type = HAKIOS_BUTTON_UP;
+					send_button(buttons, &press);
+				}
+			} else if (t.type == HAKIOS_TOUCH_MOVE &&
+			    ((t.x > wake_down[f].x ? t.x - wake_down[f].x : wake_down[f].x - t.x) >= 65535 * 3 / 100 ||
+			    (t.y > wake_down[f].y ? t.y - wake_down[f].y : wake_down[f].y - t.y) >= 65535 * 3 / 100)) {
+				wake_down[f].tap = false;               /* (moved too far: a stroke, not a tap) */
 			}
 		} else {
 			send_touch(screen, &t);
