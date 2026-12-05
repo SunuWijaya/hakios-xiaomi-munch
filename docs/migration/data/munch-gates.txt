@@ -1,0 +1,59 @@
+devices/munch/drivers/audio/hakios.munch_amp.c:601:	if (PE_parse_boot_argn("sound", &wanted, sizeof(wanted)) && wanted >= 4 && hakios_soc_is("sm8250")) {
+devices/munch/drivers/camera/hakios.munch_camera.c:5: * device tree (munch-sm8250-camera-sensor-mtp.dtsi, munch-sm8250-camera-board.dtsi, pm8008.dtsi, kona.dtsi) and its
+devices/munch/drivers/camera/hakios.munch_camera.c:646: * and supplies are from e404's munch-sm8250-camera-sensor-mtp.dtsi; register
+devices/munch/drivers/camera/hakios.munch_camera.c:2504:	if (!hakios_soc_is("sm8250") || !PE_parse_boot_argn("munch_cam", &level, sizeof(level)) || level == 0) {
+devices/munch/drivers/camera/hakios.munch_torch.c:3: * pm8150l.dtsi flash_led, "qcom,qpnp-flash-led-v2"), its torch channel 0 (pm8150l_torch0, what munch-sm8250-camera-sensor-
+devices/munch/drivers/camera/hakios.munch_torch.c:687:	if (!hakios_soc_is("sm8250") || !PE_parse_boot_argn("munch_torch", &level, sizeof(level)) || level == 0) {
+devices/munch/drivers/display/hakios.munch_flip.c:254:	if (!hakios_soc_is("sm8250") || !maps() ||
+devices/munch/drivers/display/hakios.munch_flip.c:311:	if (!hakios_soc_is("sm8250") || !maps()) return 0;
+devices/munch/drivers/display/hakios.munch_flip.c:570:	if (!PE_parse_boot_argn("munch_flip", &on, sizeof(on)) || on == 0 || !hakios_soc_is("sm8250")) {
+devices/munch/drivers/display/munch_dsi.c:825:	if (panel_hz == 0 || panel_dcs == 0 || level == 1 || !hakios_soc_is("sm8250")) {
+devices/munch/drivers/display/munch_dsi.c:1279:	if (!hakios_soc_is("sm8250")) {
+devices/munch/drivers/modem/hakios.munch_modem.c:1898:	if (!hakios_soc_is("sm8250") || !PE_parse_boot_argn("munch_modem", &look_level, sizeof(look_level)) || look_level == 0) {
+devices/munch/drivers/sensors/hakios.munch_slpi.c:5268:	if (!hakios_soc_is("sm8250")) {
+devices/munch/kit/assemble.sh:392:# (kernel.ver: the loader hands it to the kernel as hakios_kver, where the drivers find the SoC: without -sm8250- none of
+drivers/audio/hakios.adsp.c:3767:		if (hakios_soc_is("sc7280")) {
+drivers/audio/hakios.adsp.c:3789:	if (hakios_soc_is("sm8250")) {
+drivers/audio/hakios.adsp.c:3807:	} else if (!hakios_soc_is("sc7280")) {
+drivers/audio/hakios.mic.c:1247:	if (bolero_version == 0 && hakios_soc_is("sm8250")) {
+drivers/audio/hakios.mic.c:2132:		if (hakios_soc_is("sm8250")) {
+drivers/audio/hakios.sound.c:2056:	if (hakios_soc_is("sm8250")) {
+drivers/audio/hakios.sound.c:2065:	} else if (!hakios_soc_is("sc7280")) {
+drivers/audio/hakios.sound.c:2073:	if (!PE_parse_boot_argn("sound_below", &below, sizeof(below)) && hakios_soc_is("sm8250")) {
+drivers/audio/hakios.speaker.c:1238:	if (!hakios_soc_is("sc7280")) {
+drivers/camera/hakios.camera.c:4436:	munch = hakios_soc_is("sm8250");
+drivers/camera/hakios.camera.c:4476:	if (hakios_munch_camera_quiesce != NULL && hakios_soc_is("sm8250")) {
+drivers/core/hakios.version.c:48:hakios_soc_is(const char *soc)
+drivers/gpu/hakios.adreno.c:4389:	if (hakios_soc_is("sm8250")) {
+drivers/gpu/hakios.adreno.c:5525:	if (hakios_soc_is("sm8250")) {
+drivers/gpu/hakios.adreno.c:5533:	} else if (!hakios_soc_is("sc7280")) {
+drivers/haptic/hakios.haptic.c:1095:	if (hakios_soc_is("sm8250")) {
+drivers/haptic/hakios.haptic.c:1100:	} else if (!hakios_soc_is("sc7280")) {
+drivers/input/hakios.buttons.c:545:	if (!hakios_soc_is("sm8250")) {
+drivers/input/hakios.buttons.c:898:	if (hakios_soc_is("sm8250")) {
+drivers/input/hakios.buttons.c:904:	} else if (!hakios_soc_is("sc7280")) {
+drivers/power/hakios.battery.c:217:	if (hakios_soc_is("sm8250")) return;     /* (munch's fuel gauge: hakios_munch_battery.c) */
+drivers/power/hakios.cpufreq.c:194:	if (!hakios_soc_is("sm8250")) {
+drivers/power/hakios.cpufreq.c:278:	gov_vote_words[domain] = hakios_soc_is("sm8250") &&
+drivers/power/hakios.cpufreq.c:299:	if (hakios_soc_is("sm8250") &&
+drivers/power/hakios.cpufreq.c:1138:	if (hakios_soc_is("sm8250")) {
+drivers/power/hakios.cpufreq.c:1148:	} else if (!hakios_soc_is("sc7280")) {
+drivers/power/hakios.cpufreq.c:1181:		uint32_t gov = hakios_soc_is("sm8250") ? 1 : 0;
+drivers/power/hakios.cpufreq.c:1186:		gov_input_policy = explicit && gov != 0 && hakios_soc_is("sm8250");
+drivers/power/hakios.thermal.c:477:	munch_thermal = hakios_soc_is("sm8250");
+drivers/power/hakios.thermal.c:492:	} else if (!hakios_soc_is("sc7280")) {
+drivers/wifi/hakios.lx.c:232:	if (hakios_soc_is("sm8250")) {
+drivers/wifi/hakios.lx.c:241:	return hakios_soc_is("sm8250");
+drivers/wifi/hakios.wifi.c:4218:	if (hakios_soc_is("sm8250")) {
+drivers/wifi/hakios.wifi.c:4404:	if (hakios_soc_is("sm8250")) {
+drivers/wifi/hakios.wifi.c:4455:	if (hakios_soc_is("sm8250")) {
+drivers/wifi/hakios.wifi.c:4679:	if (hakios_soc_is("sm8250")) {
+drivers/wifi/hakios.wifi.c:4683:	if (!hakios_soc_is("sc7280")) {
+tools/ufs-boot/make-ufs-boot.sh:28:case "$KVER" in *-sm8250-*) ;; *) die "the kernel version has no -sm8250- ($KVER): the phone's drivers would not start";; esac
+xnu/files/bsd/sys/hakios.version.h:15:bool hakios_soc_is(const char *soc);
+xnu/files/iokit/Kernel/MiniIOMobileFramebuffer.cpp:57:extern "C" bool hakios_soc_is(const char * soc);
+xnu/files/iokit/Kernel/MiniIOMobileFramebuffer.cpp:534:		} else if (strnstr(version, "-sm8250-", sizeof(version)) != NULL) {
+xnu/files/iokit/Kernel/MiniIOMobileFramebuffer.cpp:1019:	if (gScan != 0 && hakios_soc_is("sm8250") && kernel_thread_start(scanProbe, NULL, &thread) == KERN_SUCCESS) {
+xnu/files/iokit/Kernel/MiniIOMobileFramebuffer.cpp:1108:	if (gFBBack == 1 && hakios_soc_is("sm8250")) {
+xnu/files/iokit/Kernel/MiniIOMobileFramebuffer.cpp:1346:	if (!hakios_soc_is("sm8250") || hakios_munch_flip_probe == NULL || hakios_munch_scan_source == NULL ||
+xnu/files/iokit/Kernel/MiniIOMobileFramebuffer.cpp:4144:		const bool coordinated = gScreenPower == 1 && hakios_soc_is("sm8250") &&

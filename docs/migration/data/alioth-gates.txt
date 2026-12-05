@@ -1,0 +1,26 @@
+devices/redmi-k40/loader/loader.c:620:	.name = "alioth", .io_base = 0x00400000, .io_size = 0x3FC00000,
+devices/redmi-k40/overlays/xnu/files/bsd/dev/alioth_dsi.c:849:	if (!hakios_board_is_alioth()) return;
+devices/redmi-k40/overlays/xnu/files/bsd/dev/alioth_dsi.c:970:	if (!hakios_board_is_alioth() || !dsi_init()) return 0;
+devices/redmi-k40/overlays/xnu/files/bsd/dev/hakios.adreno.c:2536:	const bool alioth = umi_a650 && hakios_board_is_alioth();
+devices/redmi-k40/overlays/xnu/files/bsd/dev/hakios.board.c:79:hakios_board_kona_name(const void *board, unsigned size)
+devices/redmi-k40/overlays/xnu/files/bsd/dev/hakios.board.c:81:	return (size == 4 && memcmp(board, "umi", 4) == 0) || (size == 7 && memcmp(board, "alioth", 7) == 0);
+devices/redmi-k40/overlays/xnu/files/bsd/dev/hakios.board.c:84:/* The loader's /chosen hakios-board is "alioth": Redmi K40 / POCO F3. */
+devices/redmi-k40/overlays/xnu/files/bsd/dev/hakios.board.c:86:hakios_board_is_alioth(void)
+devices/redmi-k40/overlays/xnu/files/bsd/dev/hakios.board.c:94:	       size == 7 && memcmp(board, "alioth", 7) == 0;
+devices/redmi-k40/overlays/xnu/files/bsd/dev/hakios.board.c:99:hakios_board_panel_height(void)
+devices/redmi-k40/overlays/xnu/files/bsd/dev/hakios.board.c:101:	return hakios_board_is_alioth() ? 2400 : 2340;
+devices/redmi-k40/overlays/xnu/files/bsd/dev/hakios.display.c:231:	    refresh != 0x80000001 || te_initial != hakios_board_panel_height()) {
+devices/redmi-k40/overlays/xnu/files/bsd/dev/hakios.display.c:233:		    rd(intf, 0x284), config, refresh, te_initial, hakios_board_panel_height());
+devices/redmi-k40/overlays/xnu/files/bsd/dev/hakios.display.c:364:	    hakios_board_kona_name(board, board_size);
+devices/redmi-k40/overlays/xnu/files/bsd/dev/hakios.display.c:384:	    umi ? (hakios_board_is_alioth() ? "alioth/Kona" : "UMI/Kona") : "Yupik", (unsigned long)INTF1_PHYS,
+devices/redmi-k40/overlays/xnu/files/bsd/dev/hakios.mic.c:1843:	if (!hakios_board_is_alioth()) {
+devices/redmi-k40/overlays/xnu/files/bsd/dev/hakios.thermal.c:151:	    hakios_board_kona_name(board, size);
+devices/redmi-k40/overlays/xnu/files/bsd/dev/hakios.usb.c:1189:	if (!hakios_board_is_alioth()) {
+devices/redmi-k40/overlays/xnu/files/bsd/dev/umi_keys.c:193:	    !hakios_board_kona_name(board, size)) {
+devices/redmi-k40/overlays/xnu/files/bsd/dev/umi_wifi.c:533:	    hakios_board_kona_name(board, size);
+devices/redmi-k40/overlays/xnu/files/bsd/sys/hakios.board.h:25:bool hakios_board_kona_name(const void *board, unsigned size);
+devices/redmi-k40/overlays/xnu/files/bsd/sys/hakios.board.h:26:bool hakios_board_is_alioth(void);
+devices/redmi-k40/overlays/xnu/files/bsd/sys/hakios.board.h:27:uint32_t hakios_board_panel_height(void);
+devices/redmi-k40/overlays/xnu/files/iokit/Kernel/MiniIOMobileFramebuffer.cpp:3336:extern "C" bool hakios_board_is_alioth(void);
+devices/redmi-k40/overlays/xnu/files/iokit/Kernel/MiniIOMobileFramebuffer.cpp:3822:	if (!hakios_board_is_alioth() || !on || gBacklight != NULL) {
+devices/redmi-k40/tools/patch-mic-alioth.py:163:	if (!hakios_board_is_alioth()) {

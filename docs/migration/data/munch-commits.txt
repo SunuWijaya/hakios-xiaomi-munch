@@ -1,0 +1,55 @@
+9144f004 Akhdaa 2026-12-01 docs: munch: Metal works in installed apps, as the main README says
+f722c579 Akhdaa 2026-12-01 docs: munch: the Android build the phone runs now
+b7564e93 Akhdaa 2026-12-01 Update README.md
+ea23b417 Akhdaa 2026-12-01 Update README.md
+4353a1b7 Akhdaa 2026-12-01 docs: munch: shorten the main README and put the kit first
+e28d6857 Akhdaa 2026-12-01 kit: munch: tidy the assembly's questions
+4649b046 Akhdaa 2026-12-01 docs: munch: the kit 1.2 release and what munch-backups is
+384baaa0 Akhdaa 2026-11-30 kit: munch: let start.bat take the kit's own arguments
+bdf680ce Akhdaa 2026-11-30 docs: munch: what works, as of 30 November 2026
+00d121e0 Akhdaa 2026-11-30 kit: munch: questions first, what is there is kept, a partition backup
+bcc2e0a4 Akhdaa 2026-11-30 userland: munch: Bluetooth audio in prebuilt builds, a name, fewer icons
+994caa51 Akhdaa 2026-11-30 display, userland: munch: alioth's brightness, Auto-Brightness and Night Shift
+cdb05bb6 Akhdaa 2026-11-30 torch: munch: take alioth's switching sequence and no time limit
+23eb6c1e Akhdaa 2026-11-30 camera: munch: give back only the SMMU match registers it has
+4ee8ed1c Akhdaa 2026-11-30 tools: explain the installer's texts and mark scripts executable
+328810ed Akhdaa 2026-11-30 camera: munch: ask RPMh for the camera's rails
+aa78ddc9 Akhdaa 2026-11-30 xnuloader: munch: give iOS its own made-up serial number
+6b9b5134 Akhdaa 2026-11-30 tools, docs: boot-argument catalogue and what works
+99da4119 Akhdaa 2026-11-30 munch: kit and configuration
+661c3510 Akhdaa 2026-11-30 xnuloader: update the loader
+63636675 Akhdaa 2026-11-30 userland: Metal device, OpenGL ES in apps and the IPA installer
+df8b8f76 Akhdaa 2026-11-30 hakios-metal: uber-shader and label fixes
+fdfb3cb8 Akhdaa 2026-11-30 mesa: air: the Metal shader compiler and alioth's Mesa set
+6e0ea7f3 Akhdaa 2026-11-30 xnu: update IOSurface, the exec hooks and the APFS driver
+8d7ce45a Akhdaa 2026-11-30 gpu: adreno: update the A650 driver
+703e150b Akhdaa 2026-11-30 munch: camera, audio, sensors, Bluetooth and power drivers
+a064e9ce Akhdaa 2026-11-30 input: munch: touch synchronised to the panel
+21cbaaad Akhdaa 2026-11-30 wifi: munch: update the QCA6390 path and the lx layer
+913ee7c7 Akhdaa 2026-11-30 modem: munch: bring the X55 up further
+6488c2dc Akhdaa 2026-11-30 display: munch: run the panel at 120 Hz
+15014aa2 Akhdaa 2026-11-20 devices/munch: publish the device tree and Silicium build, as hakios-alioth does
+7b5d7737 Akhdaa 2026-11-20 tools: keep make-kit.sh out of the repository
+062adeb3 Akhdaa 2026-11-20 README: describe the phone the port is developed on
+fb409dc4 Akhdaa 2026-11-20 README: mark Bluetooth as working
+02a72287 Akhdaa 2026-11-20 display: Probe munch's display engine and add the page-flip primitives
+403d038f Akhdaa 2026-11-20 kit: Ask at each boot whether to use Sileo; five-finger exit off
+f4fd25aa Akhdaa 2026-11-20 README: Microphone, sensors, Bluetooth, Metal and the kit
+170da4bd Akhdaa 2026-11-20 kit: Optional Sileo (rootless jailbreak prefix)
+613e6736 Akhdaa 2026-11-20 tools/ufs-boot: Boot from a "darwin" partition (base design, not tested)
+d1f70fc2 Akhdaa 2026-11-20 tools/storage-boot: Add the storage boot tools (experimental, not tested)
+14ca05d2 Akhdaa 2026-11-20 kit: Add get-log.bat to the package
+278c3762 Akhdaa 2026-11-20 kit: Fix the crash at the Apple logo; Bluetooth on by default
+605c41d9 Akhdaa 2026-11-20 kit: Make the Wi-Fi step optional, reuse an IPSW extraction
+826f0ad7 Akhdaa 2026-11-20 xnuloader: Add filemap.h, which loader.c includes
+1074a4ec Akhdaa 2026-11-20 kit: Add the munch kit, modelled on hakios-alioth's
+91aa65c4 Akhdaa 2026-11-20 win-boot: Add the Windows launcher, in English
+f5946ca9 Akhdaa 2026-11-20 sensors: Bring up the POCO F4's sensor DSP and feed iOS
+3d70c34d Akhdaa 2026-11-20 audio: mic: Fix SoundWire offset1 field and use the kona main-mic path
+0534749b Akhdaa 2026-11-19 README: cellular status, the X55 reaches mission mode
+d4109b89 Akhdaa 2026-11-19 Fix modem BHI: the X55 takes its boot loader (munch_modem=5)
+43ba25de Akhdaa 2026-11-19 Fix charging on the POCO F4 (munch_charge=1)
+4b0e79c8 Akhda 2026-11-19 Update README.md
+2b357471 munch-port 2026-11-19 README: the port's documentation channel on Telegram
+ec2e96db munch-port 2026-11-19 devices/munch: device.conf status for every area
+f536ecc8 munch-port 2026-11-19 POCO F4 (munch, SM8250-AC) port
