@@ -1124,6 +1124,10 @@ static struct {
 } focaltech_why;
 
 static uint32_t focaltech_report_dummy = 3;            /* boot-arg touch_dummy (a report read only) */
+/* (issue #4, 12-05) what started the read under way, for the dump of a frame that is not one byte throughout */
+static const char *focaltech_read_trigger = "the start";
+static unsigned focaltech_mixed_dumps;                  /* such frames dumped so far (8 at most) */
+static void focaltech_dump_frame(const char *what);
 static uint32_t focaltech_report_ctrl = FOCALTECH_READ_CTRL;   /* boot-arg touch_read_ctrl (a report read only) */
 
 static bool
@@ -1176,6 +1180,26 @@ focaltech_read(uint8_t address, uint8_t *data, uint32_t length)
 		} else {
 			focaltech_why.kind = 2;
 			focaltech_why.status = focaltech_rx[3];
+		}
+		/*
+		 * (issue #4, 12-05, diagnostic, always on) A report read that failed with a frame NOT one byte throughout
+		 * -- the part answered something: the whole frame, what started the read and the interrupt line as it is
+		 * now (low: a report still waits), the first 8 of a boot. A replacement panel there answers a long read with
+		 * its first byte only, and real data came on a few reads alone.
+		 */
+		if (report && focaltech_mixed_dumps < 8) {
+			bool mixed = false;
+
+			for (uint32_t i = 1; i < transfer_length && !mixed; i++) {
+				mixed = focaltech_rx[i] != focaltech_rx[0];
+			}
+			if (mixed) {
+				focaltech_mixed_dumps++;
+				printf("focaltech: a report read (%u bytes, try %d) answered something but did not check out -- started by "
+				    "%s; the interrupt line now %s (%u of 8):\n", length, attempt + 1, focaltech_read_trigger,
+				    gpio_get(PIN_INT) ? "high" : "low", focaltech_mixed_dumps);
+				focaltech_dump_frame("read");
+			}
 		}
 		sleep_us(150);
 	}
@@ -1589,7 +1613,10 @@ focaltech_try_lengths(uint8_t *report, unsigned round)
 	}
 	for (size_t i = 0; i < sizeof(lengths) / sizeof(lengths[0]); i++) {
 		uint32_t len = lengths[i];
-		bool ok = focaltech_read(FOCALTECH_TOUCH_DATA, report, len);
+		bool ok;
+
+		focaltech_read_trigger = "a length round";
+		ok = focaltech_read(FOCALTECH_TOUCH_DATA, report, len);
 
 		if (talk || ok) {
 			printf("focaltech: round %u: a touch report of %u bytes (%u touches%s): %s\n", round, len, (len - 2) / 6,
@@ -1901,6 +1928,7 @@ goodix_thread(__unused void *parameter, __unused wait_result_t result)
 		if (low || edge_seen) {
 			idle = 0;
 			seen.latched += !low;
+			focaltech_read_trigger = low ? "the interrupt line low" : "an edge latched, the line high again";
 			chip_poll();
 			read_at = micros_now();
 			reads++;
@@ -1911,6 +1939,7 @@ goodix_thread(__unused void *parameter, __unused wait_result_t result)
 		} else if (++idle >= idle_looks) {
 			idle = 0;
 			reading_idle = true;
+			focaltech_read_trigger = "the 80 ms look, the line high";
 			chip_poll();
 			reading_idle = false;
 			reads++;
