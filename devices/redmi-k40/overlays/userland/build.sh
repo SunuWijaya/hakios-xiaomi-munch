@@ -739,6 +739,26 @@ PLIST
 		echo "  LIVEFS=1: com.apple.filesystems.livefileproviderd is /redwood/bin/livefs_mounter"
 	fi
 fi
+# (12-05) our long-running jobs kept alive under memory pressure: iOS gives every job EnablePressuredExit and
+# EnableTransactions, so a daemon with no transaction open counts as idle -- jetsam's JETSAM_REASON_MEMORY_IDLE_EXIT
+# took com.hakios.usbmux, logsave and bluetool in battery run 113330 (camera in use), and a pressured exit is a clean
+# one: KeepAlive does not bring it back (the PC lost the phone's usbmux, the console's file stopped). Each com.hakios.*
+# job that runs at load or is kept alive gets both false; jobs started on demand by a Mach service keep the default.
+python3 - root/LaunchDaemons <<'PYEOF'
+# (as text, before the last </dict>: our plists' comments hold "--", which launchd takes and an XML parser does not)
+import glob, os, re, sys
+for path in sorted(glob.glob(os.path.join(sys.argv[1], 'com.hakios.*.plist'))):
+    text = open(path, encoding='utf-8').read()
+    if not (re.search(r'<key>RunAtLoad</key>\s*<true/>', text) or re.search(r'<key>KeepAlive</key>\s*<(true/|dict)', text)):
+        continue
+    if '<key>EnablePressuredExit</key>' in text:
+        continue
+    at = text.rindex('</dict>')
+    text = (text[:at] + '\t<key>EnablePressuredExit</key>\n\t<false/>\n\t<key>EnableTransactions</key>\n\t<false/>\n'
+            + text[at:])
+    open(path, 'w', encoding='utf-8').write(text)
+    print('  %s: kept under memory pressure (EnablePressuredExit, EnableTransactions false)' % os.path.basename(path))
+PYEOF
 # firmware of the phone's own hardware, where somebody has pulled it from the phone's Android into ../fw-gpu
 # (it is the vendor's and never in the repository): the kernel's GPU bring-up, bsd/dev/hakios.adreno.c, finds it in fw/
 if [ -d ../fw-gpu ]; then
