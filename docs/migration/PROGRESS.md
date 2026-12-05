@@ -5,7 +5,7 @@ Aturan: satu slice aktif. Status: TODO | IN-PROGRESS | DONE | BLOCKED
 |---|---|---|---|
 | S0 | DONE | 8943bec0 | inventaris dijalankan, data di docs/migration/data |
 | A1 | DONE | ef6e85d7 | 55 commit terlabel dari subjek (A=26, B=9, C=20); asal belum terverifikasi |
-| A2 | TODO | | peta gerbang board |
+| A2 | DONE | c1e68a9b | GATES.md: munch 50 titik soc_is, alioth 58 baris board_ (K40 43, Mi 10 15); usulan U1-U6 belum diuji |
 | A3 | TODO | | peta file munch -> alioth |
 | A4 | TODO | | cek charger K40 |
 | A5 | TODO | | cek SMMU kamera K40 |
@@ -42,12 +42,12 @@ Urutan: S0 -> A1,A2,A3 -> B1..B5 -> C1..C8 -> E1..E5 -> F1..F3.
 A4..A7 -> D1..D4 berdiri sendiri (butuh ponsel K40). A8 sebelum C3 dan E2.
 
 ## Slice aktif
-- ID: A1 selesai; berikutnya A2
-- Sudah dikerjakan: docs/migration/COMMITS.md (A=26, B=9, C=20)
+- ID: A2 selesai; berikutnya A3
+- Sudah dikerjakan: docs/migration/GATES.md (gerbang munch dan alioth, usulan U1-U6, risiko R1-R4)
 - Belum: -
-- File tersentuh: docs/migration/{COMMITS,PROGRESS,NEXT}.md
-- Pertanyaan terbuka: (1) asal AL/MU/HK hanya dari subjek; (2) munch-vs-alioth-names.txt belum dilihat; (3) 00d121e0, 613e6736, d1f70fc2 mungkin menyentuh partisi vs aturan RAM-only
-- Langkah berikut (satu, konkret): buka chat baru untuk A2 (prompt di NEXT.md)
+- File tersentuh: docs/migration/{GATES,PROGRESS,NEXT}.md
+- Pertanyaan terbuka: (1) asal AL/MU/HK hanya dari subjek (A1); (2) munch-vs-alioth-names.txt belum dilihat; (3) 00d121e0, 613e6736, d1f70fc2 mungkin menyentuh partisi vs aturan RAM-only; (4) implementasi hakios_soc_is dan hakios_board_is_alioth/kona_name belum terlihat; (5) gerbang tersirat umi/umi_a650; (6) apakah soc_is("sm8250") juga benar pada build K40 (R1)
+- Langkah berikut (satu, konkret): buka chat baru untuk A3 (prompt di NEXT.md)
 
 ## Keputusan (jangan dibuka ulang tanpa alasan)
 - Paket baru: devices/redmi-k40s, board id: munch
@@ -58,3 +58,6 @@ A4..A7 -> D1..D4 berdiri sendiri (butuh ponsel K40). A8 sebelum C3 dan E2.
 - Repo alioth memakai overlay per perangkat dan menjaga file upstream lewat prepare.py verify (sumber: devices/xiaomi-mi-10/README.md di hakios-alioth)
 - Pemilihan board saat runtime lewat /chosen hakios-board (sumber: devices/redmi-k40/overlays/xnu/files/bsd/dev/hakios.board.c)
 - Patch munch di atas dasar HakiOS dimulai dari f536ecc, induknya 63fc2b4 (sumber: riwayat commit Akhdaa/hakios-xiaomi-munch)
+- hakios_soc_is tidak muncul di pohon redmi-k40s di luar docs/ dan tools/migration/ (sumber: git grep, A2)
+- hakios.board.c milik Mi 10 tidak punya is_alioth/kona_name/panel_height; paket saudara boleh punya board.c sendiri (sumber: git grep, A2)
+- hakios_board_panel_height() mengembalikan 2340 untuk non-alioth (sumber: hakios.board.c:101 di overlay K40)
