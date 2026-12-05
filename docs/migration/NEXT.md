@@ -1,7 +1,7 @@
 # NEXT
 Slice berikutnya: A1 — klasifikasi commit munch
 Prasyarat: S0 selesai (data inventaris sudah di-commit)
-Commit dasar: (diisi otomatis saat S0 ditandai selesai)
+Commit dasar: 8943bec0 (branch redmi-k40s)
 
 ## Yang sudah terjadi
 - S0: inventory.sh, CONTEXT.md, PROGRESS.md, NEXT.md dibuat dan inventaris dijalankan.

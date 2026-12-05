@@ -3,7 +3,7 @@ Aturan: satu slice aktif. Status: TODO | IN-PROGRESS | DONE | BLOCKED
 
 | Slice | Status | Commit | Catatan singkat |
 |---|---|---|---|
-| S0 | IN-PROGRESS | | file repo dibuat; langkah lokal (worktree, jalankan inventory.sh, commit data) belum |
+| S0 | DONE | 8943bec0 | inventaris dijalankan, data di docs/migration/data |
 | A1 | TODO | | klasifikasi commit munch |
 | A2 | TODO | | peta gerbang board |
 | A3 | TODO | | peta file munch -> alioth |
