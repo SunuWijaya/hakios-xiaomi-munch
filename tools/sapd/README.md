@@ -47,6 +47,11 @@ Go lets only the ipatool module itself import `internal/sap`, so the build copie
 temporary directory and adds the service to it as `cmd/sapd`. Nothing from ipatool is kept in this
 repository.
 
+**License note (GPL-2.0):** `build-ios.sh` statically links Unicorn 2.1.4 (GPL-2.0) into `sapd-ios`.
+If a built `sapd-ios` binary were ever redistributed, GPL-2.0 would require accompanying it with the
+corresponding source code (in addition to not redistributing Apple's SAP asset files). Building and
+keeping `sapd-ios` locally on your own machine for personal use avoids redistribution altogether.
+
 ## What the build needs
 
 On Linux:

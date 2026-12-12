@@ -8,8 +8,8 @@ This guide covers building and booting the opt-in `APPLEID=1` userland layer tog
 | --- | --- | --- |
 | `userland/src/appleid/munch_*16.m` | Ported from `buhuo666/xiaomi-pad5-nabu-ipad-os` (MIT) | iOS 16.5 hooks for `akd`, `accountsd`, `AppStore`, `appstored`, `amsaccountsd`, `amsengagementd`, `apsd`, `cloudd`, and Keychain |
 | `userland/src/munch_anisetted.mm` | Ported from `GIT-LINCC/nx789j-hakios-ios26` (MPL-2.0) | On-device Anisette daemon (`127.0.0.1:6969`, built over `mbedTLS` + `apple-auth`, `MUNCH_FAIRPLAY=1` by default) |
-| `userland/src/appleid/inject_fairplay.c` | Ported from `oosexgang/hakios-xnu-kernel` | `libhakios.fairplay.dylib` stand-in inside `fairplayd.H2` so FairPlay MIG calls fail fast instead of hanging App Store bootstrap |
-| `tools/sapd/` | Imported from `oosexgang/hakios-xnu-kernel` | Cross-build script for `sapd-ios` (`127.0.0.1:8099/sign`) using `ipatool` v2.7.0 + Unicorn 2.1.4 + Apple's SAP assets |
+| `userland/src/appleid/inject_fairplay.c` | MIT, from `oosexgang/hakios-xnu-kernel` | `libhakios.fairplay.dylib` stand-in inside `fairplayd.H2` so FairPlay MIG calls fail fast instead of hanging App Store bootstrap |
+| `tools/sapd/` | MIT, from `oosexgang/hakios-xnu-kernel` (builds against `ipatool` MIT + `Unicorn` GPL-2.0) | Cross-build script for `sapd-ios` (`127.0.0.1:8099/sign`) using `ipatool` v2.7.0 + Unicorn 2.1.4 + Apple's SAP assets |
 
 No prebuilt `sapd` binaries, Apple SAP assets, credentials, EFS, or system images are stored in this repository. Build them locally on your Linux/WSL host.
 

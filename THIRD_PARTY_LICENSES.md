@@ -26,6 +26,9 @@ This supersedes the summary in `NOTICE`, which stays as the short, canonical lis
 | FocalTech touch firmware header | `drivers/input/hakios.focaltech_fw.h` | FocalTech (device firmware blob) | vendor's — **to verify** | candidate to move to pull-from-device |
 | Apple host headers (build only) | `xnu-deps/hostinc/mach-o/`, `.../mach/` | Apple (open-source cctools/xnu headers) | APSL 2.0 | host-side Mach-O headers for the cross build |
 | Pre-built kernel & user space | `prebuilt/` | built from this repo | APSL 2.0 / MIT (as source) | reproducible from source here |
+| Apple ID iOS 16.5 hooks | `userland/src/appleid/munch_*16.m`, `nabu_common_auth_policy.h` | [buhuo666/xiaomi-pad5-nabu-ipad-os](https://github.com/buhuo666/xiaomi-pad5-nabu-ipad-os) | MIT | see `userland/src/appleid/LICENSE.nabu` |
+| On-device Anisette daemon (`munch_anisetted`) | `userland/src/munch_anisetted.mm`, `userland/src/redwood_anisette_util.h`, `tools/appleid/apple-auth-store-v1-md.patch` | [GIT-LINCC/nx789j-hakios-ios26](https://github.com/GIT-LINCC/nx789j-hakios-ios26) (`redwood_anisetted`) | MPL-2.0 | adapted for munch; built with `APPLEID=1` |
+| FairPlay stand-in and `sapd` build wrapper | `userland/src/appleid/inject_fairplay.c`, `tools/sapd/` | [oosexgang/hakios-xnu-kernel](https://github.com/oosexgang/hakios-xnu-kernel) | MIT | wrapper & build script only; no prebuilt binaries or Apple files |
 
 ## Fetched at build time, never committed
 
@@ -47,6 +50,11 @@ This supersedes the summary in `NOTICE`, which stays as the short, canonical lis
 | QuartzCore's `default.metallib` for the window server's Metal | `tools/ca-metallib.py`, from your own Mac or a later system's IPSW (`CA_QC_METALLIB=`) | Apple | Apple's: user supplies; the result stays on your machine and is never committed |
 | Procursus / Sileo packages | `tools/mk-jb.sh` | Procursus team | their own licenses |
 | Phone firmware (GPU, Wi-Fi, DSP, modem, haptics, cameras) | `devices/redwood/pull-firmware.sh` | Qualcomm / Xiaomi | vendor's — user's own device |
+| apple-auth (APPLEID=1) | `tools/mk-appleid-deps.sh` (v0.1.3) | apple-auth contributors | MIT |
+| mbedTLS (APPLEID=1) | `tools/mk-appleid-deps.sh` (v3.6.2) | Mbed TLS / TrustedFirmware | Apache-2.0 |
+| ipatool (`internal/sap`, used by `sapd`) | `tools/sapd/build-ios.sh` (`github.com/majd/ipatool/v2@v2.7.0`) | Majd Alfhaily / ipatool contributors | MIT |
+| Unicorn CPU emulator (used by `sapd`) | `tools/sapd/build-ios.sh` (v2.1.4) | [unicorn-engine/unicorn](https://github.com/unicorn-engine/unicorn) | GPL-2.0 (statically linked into `sapd-ios`; build locally only, never redistributed here) |
+| Apple SAP assets (`CommerceKit`, `CommerceCore`, `CoreFP`, `CoreFP.icxs`) | `tools/sapd/build-ios.sh` via `ipatool` | Apple (`swcdn.apple.com`) | Apple's — fetched locally on the build host, never committed or redistributed |
 
 ## A binary built with `M2V=1`: to verify
 
