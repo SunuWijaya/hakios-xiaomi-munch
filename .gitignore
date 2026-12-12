@@ -68,6 +68,7 @@ __pycache__/
 !/userland/*.py
 !/userland/rc.*
 !/userland/com.hakios.*.plist
+!/userland/org.munch.*.plist
 !/userland/src/
 !/userland/libmini/
 !/userland/var/

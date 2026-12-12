@@ -230,7 +230,8 @@ if [ -z "$INJECT_SET" ] && [ "${APPLEID:-0}" = 1 ]; then
 /redwood/lib/libhakios.store16.dylib accountsd AppStore appstored amsaccountsd amsengagementd storekitd itunesstored
 /redwood/lib/libhakios.compat16.dylib AppStore appstored amsaccountsd installd
 /redwood/lib/libhakios.icloud16.dylib cdpd cloudd
-/redwood/lib/libhakios.apns16.dylib apsd"
+/redwood/lib/libhakios.apns16.dylib apsd
+/redwood/lib/libhakios.fairplay.dylib fairplayd.H2"
 fi
 # Ported from xiongnemo/hakios-alioth 687ed2d, 309861a and 803ca79 overlays/userland/build.sh.
 if is_munch && [ -z "$FLASHBOOT" ] && [ -d "$DARWIN/rootfs/usr/lib" ]; then
@@ -518,6 +519,9 @@ fi
 # common mainline, MIT), with the on-device anisette service src/munch_anisetted.mm (nx789j-hakios-ios26's redwood_anisetted,
 # MPL-2.0) over apple-auth and mbedTLS (tools/mk-appleid-deps.sh; FairPlay left out: MUNCH_FAIRPLAY=0)
 if [ "${APPLEID:-0}" = 1 ]; then
+	if [ -z "${SAPD_DIR+set}" ] && [ -x "$HOME/hakios-build/sapd/sapd-ios" ] && [ -d "$HOME/hakios-build/sapd/sap-cache/apple-assets-v2" ]; then
+		SAPD_DIR="$HOME/hakios-build/sapd"
+	fi
 	AID=${APPLEID_DEPS:-../xnu-deps/build/appleid}
 	[ -f "$AID/prefix/lib/libapple_auth.a" ] || { echo "build.sh: APPLEID=1 needs $AID (tools/mk-appleid-deps.sh)" >&2; exit 1; }
 	mkdir -p root/lib root/sbin root/share/appleid
@@ -528,14 +532,21 @@ if [ "${APPLEID:-0}" = 1 ]; then
 		    -o "obj/libhakios.${hook#*:}.dylib" "src/appleid/munch_${hook%%:*}.m"
 		cp "obj/libhakios.${hook#*:}.dylib" root/lib/
 	done
+	$DYN -miphoneos-version-min=16.0 -fblocks -dynamiclib -framework CoreFoundation -framework IOKit -lobjc -Wl,-undefined,dynamic_lookup \
+	    -install_name /redwood/lib/libhakios.fairplay.dylib -o obj/libhakios.fairplay.dylib src/appleid/inject_fairplay.c
+	cp obj/libhakios.fairplay.dylib root/lib/
 	$DYN -miphoneos-version-min=16.0 -fobjc-arc -framework Foundation -lobjc -o obj/munch_anisetted_launch src/appleid/munch_anisetted_launch.m
 	xnu-clang++ -arch arm64 -isysroot "${THEOS:-$HOME/theos}/sdks/iPhoneOS16.5.sdk" -miphoneos-version-min=16.0 -std=c++20 -fobjc-arc -O2 \
+	    -DMUNCH_FAIRPLAY="${MUNCH_FAIRPLAY:-1}" \
 	    -I"$AID/prefix/include" -I"$AID/apple-auth/include" -I"$AID/apple-auth/src" -o obj/munch_anisetted src/munch_anisetted.mm \
 	    "$AID/apple-auth/src/store/core.cpp" "$AID/prefix/lib/libapple_auth.a" "$AID/prefix/lib/libmbedtls.a" \
 	    "$AID/prefix/lib/libmbedx509.a" "$AID/prefix/lib/libmbedcrypto.a" -framework Foundation -framework Security -framework CoreFoundation
 	"${LDID:-ldid}" -S obj/munch_anisetted
 	install -m 0755 obj/munch_anisetted obj/munch_anisetted_launch root/sbin/
 	install -m 0644 org.munch.anisetted.plist root/LaunchDaemons/
+	if [ -n "${SAPD_DIR:-}" ] && [ -x "$SAPD_DIR/sapd-ios" ] && [ -d "$SAPD_DIR/sap-cache/apple-assets-v2" ]; then
+		install -m 0644 org.munch.sapd.plist root/LaunchDaemons/
+	fi
 	cp src/appleid/LICENSE.nabu "$AID/apple-auth/LICENSE" root/share/appleid/ 2>/dev/null || true
 fi
 if [ "${MUNCH_PASSCODE:-0}" = 1 ]; then
@@ -1523,6 +1534,10 @@ if [ "${MUNCH_EFS:-0}" = 1 ] && is_munch && [ -z "$FLASHBOOT" ] && [ -d ../fw-mo
     { [ -e "$x55_efs_source" ] || [ -L "$x55_efs_source" ]; }; then
 	x55_efs_args=(--efs-source "$x55_efs_source")
 fi
+sapd_source=
+if [ -n "${SAPD_DIR:-}" ] && [ -x "$SAPD_DIR/sapd-ios" ] && [ -d "$SAPD_DIR/sap-cache/apple-assets-v2" ]; then
+	sapd_source=$SAPD_DIR
+fi
 if [ -f $DARWIN/system.manifest ] && [ -f $CACHE/dyld_shared_cache_arm64 ] &&
 	{ [ ! -f system.apfs ] || [ obj/stage0 -nt system.apfs ] || [ $DARWIN/system.manifest -nt system.apfs ] ||
 	  { is_munch && [ build.sh -nt system.apfs ]; } ||
@@ -1534,6 +1549,8 @@ if [ -f $DARWIN/system.manifest ] && [ -f $CACHE/dyld_shared_cache_arm64 ] &&
 	    [ "$x55_efs_source" -nt system.apfs ] || [ "$x55_efs_source/efs1.bin" -nt system.apfs ] ||
 	    [ "$x55_efs_source/efs2.bin" -nt system.apfs ] || [ "$x55_efs_source/efs3.bin" -nt system.apfs ]; }; } ||
 	  { [ "${#x55_efs_args[@]}" -eq 0 ] && [ -f obj/system-x55-efs ]; } ||
+	  { [ -n "$sapd_source" ] && { [ ! -f obj/system-sapd ] || [ "$sapd_source/sapd-ios" -nt system.apfs ]; }; } ||
+	  { [ -z "$sapd_source" ] && [ -f obj/system-sapd ]; } ||
 	  [ -n "$mav17_source" ] || [ -e obj/system-mav17 ] ||
 	  [ -n "$SYSTEM" ] || [ "${MUNCH_VOICE:-0}" = 1 ]; }; then
 	(
@@ -1708,6 +1725,12 @@ PYTHON
 	# the plug-in Metal opens when the accelerator names it (metal_driver=hakios with nonzero metal)
 	rm -rf sysroot/usr/local/redwood
 	[ -d big ] && mkdir -p sysroot/usr/local && cp -a big sysroot/usr/local/redwood
+	if [ -n "${SAPD_DIR:-}" ] && [ -x "$SAPD_DIR/sapd-ios" ] && [ -d "$SAPD_DIR/sap-cache/apple-assets-v2" ]; then
+		mkdir -p sysroot/usr/local/sapd-home/Library/Caches/ipatool/sap/apple-assets-v2
+		install -m 0755 "$SAPD_DIR/sapd-ios" sysroot/usr/local/sapd
+		install -m 0644 "$SAPD_DIR"/sap-cache/apple-assets-v2/* sysroot/usr/local/sapd-home/Library/Caches/ipatool/sap/apple-assets-v2/
+		echo "build.sh: sapd + SAP cache placed at /usr/local/sapd"
+	fi
 	mkdir -p sysroot/System/Library/Extensions
 	[ -d root/lib/HakiosMetal.bundle ] && ln -sfn /redwood/lib/HakiosMetal.bundle sysroot/System/Library/Extensions/HakiosMetal.bundle
 	# the OS cryptex: on a device a separate volume grafted at /System/Cryptexes/OS. It holds the dyld
@@ -1780,6 +1803,7 @@ PYTHON
 	fi
 	[ -f sysroot/fw/sdx55m/mdm1m9kefs1.bin ] || rm -f obj/system-x55-efs
 	[ -n "$mav17_source" ] || rm -f obj/system-mav17
+	if [ -f sysroot/usr/local/sapd ]; then touch obj/system-sapd; else rm -f obj/system-sapd; fi
 	[ -z "$CHECK" ] || ../tools/apfs/check-image.sh system.apfs "System=sysroot,manifest=$system_manifest"
 	)
 fi
