@@ -276,6 +276,19 @@ private:
     bool fail(const std::string& why);
     bool skipRefused_ = false;
     Counts counts_;
+    // What the buffer ran, in the order met: only read when the GPU does not finish it (sayUnfinished)
+    struct RecordedWork {
+        enum Kind : uint8_t { kDraw, kDispatch, kClear, kBlit } kind;
+        std::string label;
+    };
+    std::vector<RecordedWork> work_;
+    void recordWork(RecordedWork::Kind kind, const char* label = nullptr) {
+        const char* fallback = kind == RecordedWork::kDraw       ? "(a render pipeline with no label)"
+                               : kind == RecordedWork::kDispatch ? "(a compute pipeline with no label)"
+                                                                 : "";
+        work_.push_back(RecordedWork{kind, label != nullptr ? label : fallback});
+    }
+    void sayUnfinished() const;
     bool profile_ = false;
     bool tuning_ = false;     // setGmemTuned's (cleared by a failed stamp buffer too)
     bool profileDraws_ = false;

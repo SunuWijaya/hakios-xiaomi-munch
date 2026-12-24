@@ -718,6 +718,7 @@ bool CommandBuffer::dispatchAny(const Kernel& k, const uint32_t* groups, const B
         return refuseWork(why);
     }
     counts_.dispatches++;
+    recordWork(RecordedWork::kDispatch, k.name);
     hwInited_ = false;
     ccuSysmem_ = false;
     const std::vector<uint32_t>& w = added.words();

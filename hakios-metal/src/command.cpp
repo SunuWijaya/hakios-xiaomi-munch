@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
+#include <cstdio>
 #include <map>
 #include <mutex>
 #include <cstring>
@@ -24,6 +25,7 @@ constexpr uint32_t kFillHead = 64;                 // words written by CP_MEM_WR
 // in one packet hung the GPU ("no answer" from the kernel's driver, and the system after it). Cut into packets of this
 // size, each waited for before the next, the same copy is a row of small ones.
 constexpr uint32_t kMemcpyMax = 64 * 1024;
+std::atomic<int> gUnfinishedSaid{0};   // the first three command buffers that time out say what they held
 }  // namespace
 
 void appendStream(pm4::Stream& to, const pm4::Stream& from);   // render.cpp's: a pass of its own onto the buffer's stream
@@ -660,6 +662,48 @@ CommandBuffer::~CommandBuffer() {
     }
 }
 
+void CommandBuffer::sayUnfinished() const {
+    if (gUnfinishedSaid.fetch_add(1, std::memory_order_relaxed) >= 3) {
+        return;
+    }
+    unsigned draws = 0, dispatches = 0, clears = 0, blits = 0;
+    std::vector<std::pair<std::string, uint64_t>> order;
+    for (const RecordedWork& w : work_) {
+        if (w.kind == RecordedWork::kDraw) {
+            draws++;
+        } else if (w.kind == RecordedWork::kDispatch) {
+            dispatches++;
+        } else if (w.kind == RecordedWork::kClear) {
+            clears++;
+            continue;
+        } else {
+            blits++;
+            continue;
+        }
+        auto it = std::find_if(order.begin(), order.end(), [&](const auto& p) { return p.first == w.label; });
+        if (it == order.end()) {
+            order.emplace_back(w.label, 1);
+        } else {
+            it->second++;
+        }
+    }
+    std::string list;
+    for (const auto& [label, n] : order) {
+        if (list.size() > 700) {
+            list += ", ...";
+            break;
+        }
+        if (!list.empty()) {
+            list += ", ";
+        }
+        list += label + " x" + std::to_string(n);
+    }
+    std::fprintf(stderr,
+                 "  ... that command buffer: %u draws, %u dispatches, %u passes that only clear, %u blits; its pipelines in "
+                 "the order met, with their draws or dispatches: %s\n",
+                 draws, dispatches, clears, blits, list.empty() ? "none" : list.c_str());
+}
+
 void CommandBuffer::finish(Status s, bool recycle) {
     // (the queue kept alive to the end of this, whatever the handlers let go of: on the waiter's thread the waiter
     // holds it too, but a refused commit finishes on the committing thread, a deferred one on the Deferrer's)
@@ -723,6 +767,7 @@ bool CommandBuffer::copy(const Buffer& from, uint64_t fromOffset, const Buffer& 
         appendStream(stream_, added);
         use(from, false);
         use(to, true);
+        recordWork(RecordedWork::kBlit);
         return true;
     }
     uint64_t words = length / 4, done = 0;
@@ -736,6 +781,7 @@ bool CommandBuffer::copy(const Buffer& from, uint64_t fromOffset, const Buffer& 
     }
     use(from, false);
     use(to, true);
+    recordWork(RecordedWork::kBlit);
     return true;
 }
 
@@ -772,6 +818,7 @@ bool CommandBuffer::fill(const Buffer& b, uint64_t offset, uint64_t length, uint
         have += n;
     }
     use(b, true);
+    recordWork(RecordedWork::kBlit);
     return true;
 }
 
@@ -974,6 +1021,8 @@ void CommandQueue::waiter(const std::shared_ptr<bool>& orphaned) {
                                        std::to_string(faults) + " of this run)"
                                  : "the GPU did not finish it in 5 s and is not answering; without gpu_recover=1 the "
                                    "kernel waits for nothing again in this run";
+            std::fprintf(stderr, "THE GPU DID NOT FINISH: %s\n", cb->error_.c_str());
+            cb->sayUnfinished();
         } else if (e != 0) {
             cb->error_ = std::string("waiting for it failed: ") + strerror(e);
         }

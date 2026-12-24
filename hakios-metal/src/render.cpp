@@ -4241,6 +4241,7 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
     }
     if (timed) drawStamp(uint32_t(2 * (timedDraws_ - 1) + 1));
     counts_.draws++;
+    recordWork(RecordedWork::kDraw, program.name);
     if ((profile_ || tuning_) && !profiled_.empty()) profiled_.back().draws++;
     // a stage with device buffers may write them (ldib's table is stib's): its whole table is used for writing
     for (const auto& [b, writes] : {std::pair<const Bindings*, bool>{vsb, program.vs.k.numSsbos != 0}, {fsb, program.fs.k.numSsbos != 0}}) {
@@ -4364,6 +4365,7 @@ bool CommandBuffer::blitInto(const Texture& src, uint32_t srcLevel, render::Blit
         return refuseWork(why);
     }
     counts_.copies++;
+    recordWork(RecordedWork::kBlit);
     stampStart(kPassCopy, d.w, d.h);
     appendStream(stream_, added);
     stampEnd();
@@ -4479,6 +4481,8 @@ bool CommandBuffer::append(CommandBuffer& other) {
     counts_.gmemPasses += other.counts_.gmemPasses;
     counts_.binnedPasses += other.counts_.binnedPasses;
     counts_.tiles += other.counts_.tiles;
+    work_.insert(work_.end(), other.work_.begin(), other.work_.end());
+    other.work_.clear();
     other.counts_ = Counts{};
     return true;
 }
@@ -4790,6 +4794,7 @@ bool CommandBuffer::clear(const RenderPass& pass, const render::Options& options
     hwInited_ = true;
     ccuSysmem_ = true;
     counts_.clears++;
+    recordWork(RecordedWork::kClear);
     {
         const Texture* first = pass.color0 != nullptr ? pass.color0 : pass.depth;
         stampStart(kPassClear, first ? first->width() : 0, first ? first->height() : 0);
