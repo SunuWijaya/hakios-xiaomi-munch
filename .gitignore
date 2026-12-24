@@ -20,6 +20,8 @@
 # Ported from xiongnemo/hakios-alioth b4676ded (.github/workflows/dsp-check.yml), MIT.
 !/.github/workflows/dsp-check.yml
 !/.github/workflows/kit.yml
+# Ported from xiongnemo/hakios-alioth 9de7ac53 (.github/workflows/dualboot-check.yml), MIT.
+!/.github/workflows/dualboot-check.yml
 !/configs/
 !/README.uk.md
 !/README.zh.md
