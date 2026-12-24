@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **947 arguments**: 704 read by the kernel, 43 by the loader, 269 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **948 arguments**: 704 read by the kernel, 43 by the loader, 270 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -100,6 +100,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `metal_split_locals` | On by default since 2026-12-21 (`=0` turns it off): each local array of a shader that is only loaded and stored as 32-bit words through its own element pointers becomes an array of its own (uint[] or uvec4[]), instead of bytes of the one scratch block every local shared; ir3 keeps it in registers (up to 256 bytes) or as constant data, where scratch was private memory for every pixel. Part of the translation cache's key. Ported from xiongnemo/hakios-alioth a5b2ef66 and 11a0db48. |
 | `metal_stencil_clamp` | On by default since 2026-12-22; 0 masks again: a stencil reference above 255 is clamped to 255 as Apple's Metal does (259 tests and replaces as 255); =0 masks it to its low byte as before 2026-12-22 (259 became 3). Ported from xiongnemo/hakios-alioth 67d1495c. |
 | `metal_stencil_twoface` | 1 (off by default): the back face's stencil state is enabled whenever the stencil test is, so back-facing triangles always test against the draw's back reference; without it the back face has a state of its own only when the two faces' descriptors differ. Ported from xiongnemo/hakios-alioth 67d1495c. |
+| `metal_tile_unresolve` | 1 (off by default): a multisample render pass resolved inside the GPU's tiles writes only the resolve texture; its own multisample texture keeps stale samples. With this switch a multisample texture resolved in the tiles remembers its resolve texture, and a later pass that loads it (and is not itself resolved in the tiles) first copies the resolve texture back into every sample (a 1-sample to N-sample blit on the GPU) before running as before. Level 0 and slice 0 only. Removed thin horizontal wrong strips at scene start in Yamanote Rush. Ported from xiongnemo/hakios-alioth cd5bf14a. |
 | `metal_ubo_range` | On by default: 0 turns off copying a constant buffer no further than its shader reads. |
 | `metal_vs_out32` | On by default: 0 leaves vertex stages' 16-bit outputs at 16 bits instead of storing them as 32 bits (air_finalize.c widen_vs_outputs16). |
 | `metal_zero_new` | 1 (off by default): new textures and buffers read as zeros before their first write, as Apple's do: a texture of -newTextureWithDescriptor: is cleared by the GPU when made (Gallium's clear_texture, or a map for compressed formats), a buffer of -newBufferWithLength: is zeroed by the processor. Not covered: memoryless textures, textures over IOSurfaces or over buffers, no-copy buffers and -newBufferWithBytes:. A candidate fix for wrong strips at a scene start (issue #11). Ported from xiongnemo/hakios-alioth 67d1495c. |
@@ -849,7 +850,7 @@ On the upstream K40, the first three checks passed on December 10 (ready after 4
 | `ufs_probe` | LU | `init.c`, `loader.c` | `CONFIG_UFS_PROBE` |  |
 | `var_hfs_new` | LU | `init.c`, `loader.c` | `CONFIG_VAR_HFS_NEW` |  |
 
-## User space (319)
+## User space (320)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -1002,6 +1003,7 @@ On the upstream K40, the first three checks passed on December 10 (ready after 4
 | `metal_tile_depth` | U | `alioth_metal.m` | `CONFIG_METAL_TILE_DEPTH` |  |
 | `metal_tile_resolve` | U | `alioth_metal.m` | `CONFIG_METAL_TILE_RESOLVE` |  |
 | `metal_tile_skip` | U | `alioth_metal.m` | `CONFIG_METAL_TILE_SKIP` |  |
+| `metal_tile_unresolve` | U | `alioth_metal.m` | `CONFIG_METAL_TILE_UNRESOLVE` |  |
 | `metal_trace` | U | `HakiosMetalCA.m` | `CONFIG_METAL_TRACE` |  |
 | `metal_ubo_align` | U | `alioth_metal.m` | `CONFIG_METAL_UBO_ALIGN` |  |
 | `metal_ubo_range` | U | `alioth_metal.m` | `CONFIG_METAL_UBO_RANGE` |  |

@@ -466,6 +466,7 @@ metal_submit_now	u
 metal_tile_depth	u
 metal_tile_resolve	u
 metal_tile_skip	u
+metal_tile_unresolve	u
 metal_trace	u
 metal_ubo_align	u
 metal_ubo_range	u
