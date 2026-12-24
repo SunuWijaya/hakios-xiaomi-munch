@@ -416,6 +416,7 @@ metal_defer	u
 metal_draw_lean	u
 metal_drawable_peek	u
 metal_driver	ku
+metal_ds_real	u
 metal_dump	u
 metal_dump_air	u
 metal_fd_debug	u
@@ -458,6 +459,8 @@ metal_spec_control	u
 metal_split_locals	u
 metal_state_stream	u
 metal_stats	u
+metal_stencil_clamp	u
+metal_stencil_twoface	u
 metal_strict	u
 metal_submit_now	u
 metal_tile_depth	u
@@ -474,6 +477,7 @@ metal_watch	u
 metal_work_lazy	u
 metal_work_pool	u
 metal_ycbcr	u
+metal_zero_new	u
 mic	k
 mic_adc	k
 mic_dec	k

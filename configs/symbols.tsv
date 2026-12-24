@@ -402,6 +402,7 @@ METAL_DEFER	arg	metal_defer	User space	u	HakiosMetalCA.m	this queue's command bu
 METAL_DRAW_LEAN	arg	metal_draw_lean	User space	u	alioth_metal.m	
 METAL_DRAWABLE_PEEK	arg	metal_drawable_peek	User space	u	alioth_metal.m	1 (off) is a diagnostic: once the GPU has finished a command buffer that drew or blitted into an IOSurface (a drawable), the driver reads that surface back and logs what it holds -- 64 points of a grid: how many are not black, how many have no opacity, and its centre -- at most one peek: line every 2 s a process (the first 4 at once). It tells whether a picture that looks wrong on the screen is already wrong in the surface or is right there. It reads the surface's memory on the completion queue, so it costs time.
 METAL_DRIVER	arg	metal_driver	GPU and display	ku	MiniIOMobileFramebuffer.cpp,inject_alioth_metal.c	Select Alioth app Metal by default or the Hakios accelerator plug-in explicitly
+METAL_DS_REAL	arg	metal_ds_real	User space	u	alioth_metal.m	1 (off by default); metal_tile_depth=0 is the same switch under its older name: a memoryless multisample depth/stencil texture gets a real texture of all its samples instead of a one-sample texture used as N samples in the GPU's tiles only. The tile-only one has nowhere to keep its samples, nor its separate stencil plane, when freedreno ends the pass's batch partway and the next batch loads it back from one sample. Colour attachments stay resolved in the tiles. A candidate fix for issue #11's satellite tiles. Ported from xiongnemo/hakios-alioth 67d1495c.
 METAL_DUMP	arg	metal_dump	User space	u	HakiosMetalCA.m	
 METAL_DUMP_AIR	arg	metal_dump_air	User space	u	alioth_metal.m	
 METAL_FD_DEBUG	arg	metal_fd_debug	User space	u	alioth_metal.m	
@@ -444,6 +445,8 @@ METAL_SPEC_CONTROL	arg	metal_spec_control	User space	u	HakiosMetalCA.m	analyze t
 METAL_SPLIT_LOCALS	arg	metal_split_locals	User space	u	alioth_metal.m	On by default since 2026-12-21 (`=0` turns it off): each local array of a shader that is only loaded and stored as 32-bit words through its own element pointers becomes an array of its own (uint[] or uvec4[]), instead of bytes of the one scratch block every local shared; ir3 keeps it in registers (up to 256 bytes) or as constant data, where scratch was private memory for every pixel. Part of the translation cache's key. Ported from xiongnemo/hakios-alioth a5b2ef66 and 11a0db48.
 METAL_STATE_STREAM	arg	metal_state_stream	User space	u	alioth_metal.m	freedreno streams a draw's state groups out of the submit's own BOs -- no BO reference and release per group, no table lookup for a BO it just
 METAL_STATS	arg	metal_stats	User space	u	alioth_metal.m	
+METAL_STENCIL_CLAMP	arg	metal_stencil_clamp	User space	u	alioth_metal.m	On by default since 2026-12-22; 0 masks again: a stencil reference above 255 is clamped to 255 as Apple's Metal does (259 tests and replaces as 255); =0 masks it to its low byte as before 2026-12-22 (259 became 3). Ported from xiongnemo/hakios-alioth 67d1495c.
+METAL_STENCIL_TWOFACE	arg	metal_stencil_twoface	User space	u	alioth_metal.m	1 (off by default): the back face's stencil state is enabled whenever the stencil test is, so back-facing triangles always test against the draw's back reference; without it the back face has a state of its own only when the two faces' descriptors differ. Ported from xiongnemo/hakios-alioth 67d1495c.
 METAL_STRICT	arg	metal_strict	User space	u	alioth_metal.m	
 METAL_SUBMIT_NOW	arg	metal_submit_now	User space	u	alioth_metal.m	a command buffer's work sent to the kernel at its commit: rwa_fence_peek right after rwa_flush
 METAL_TILE_DEPTH	arg	metal_tile_depth	User space	u	alioth_metal.m	
@@ -460,6 +463,7 @@ METAL_WATCH	arg	metal_watch	User space	u	inject.c
 METAL_WORK_LAZY	arg	metal_work_lazy	User space	u	alioth_metal.m	
 METAL_WORK_POOL	arg	metal_work_pool	User space	u	alioth_metal.m	
 METAL_YCBCR	arg	metal_ycbcr	User space	u	alioth_metal.m	
+METAL_ZERO_NEW	arg	metal_zero_new	User space	u	alioth_metal.m	1 (off by default): new textures and buffers read as zeros before their first write, as Apple's do: a texture of -newTextureWithDescriptor: is cleared by the GPU when made (Gallium's clear_texture, or a map for compressed formats), a buffer of -newBufferWithLength: is zeroed by the processor. Not covered: memoryless textures, textures over IOSurfaces or over buffers, no-copy buffers and -newBufferWithBytes:. A candidate fix for wrong strips at a scene start (issue #11). Ported from xiongnemo/hakios-alioth 67d1495c.
 MIC_ADC	arg	mic_adc	Audio and battery	k	hakios.mic.c	
 MIC_DEC	arg	mic_dec	Audio and battery	k	hakios.mic.c	
 MIC_IDLE	arg	mic_idle	Audio and battery	k	hakios.mic.c	
