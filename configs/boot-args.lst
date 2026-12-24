@@ -420,6 +420,7 @@ metal_draw_trace	u
 metal_draw_trace_procs	u
 metal_drawable_peek	u
 metal_driver	ku
+metal_ds_blit	u
 metal_ds_real	u
 metal_dump	u
 metal_dump_air	u
@@ -476,6 +477,7 @@ metal_tile_unresolve	u
 metal_trace	u
 metal_ubo_align	u
 metal_ubo_range	u
+metal_ubwc_clear	u
 metal_upload	u
 metal_vs_out32	u
 metal_wait_batch	u
