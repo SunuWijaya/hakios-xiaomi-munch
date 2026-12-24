@@ -311,6 +311,8 @@ MUNCH_FEATURE_ARGS = {
     "mad_eap": "1 makes the 802.1X client's MobileActivation query return an unavailable result immediately. Default 0.",
     "mad_fast": "0 disables the immediate unactivated identity reply to apsd. Default 1.",
     "metal_memoryless": "0 disables the Metal memoryless render-target capability. Default 1.",
+    "metal_drawable_peek": "1 (off) is a diagnostic: once the GPU has finished a command buffer that drew or blitted into an IOSurface (a drawable), the driver reads that surface back and logs what it holds -- 64 points of a grid: how many are not black, how many have no opacity, and its centre -- at most one peek: line every 2 s a process (the first 4 at once). It tells whether a picture that looks wrong on the screen is already wrong in the surface or is right there. It reads the surface's memory on the completion queue, so it costs time.",
+    "metal_present_after_gpu": "1 (off) is a test road: a command buffer's scheduled handlers -- a present is one -- are delivered once the GPU has finished it, not once it is submitted. The GPU's one ring puts a frame before the window server's reading of it, but not before the display's own reading of a surface it was handed straight as a layer (an app's full-screen CAMetalLayer); if a picture is shown before it is finished (torn, half drawn), this should take that away, with presents coming later.",
     "nfc": "0 disables NFC, 1 runs the NCI handshake, and 2 starts the reader. Default 0 on Munch.",
     "nfc_poll_v": "1 adds diagnostic NFC-V polling with nfc=2. Default 0.",
     "otg_fast_ms": "Sample USB host faults every 2–100 ms. Omit for the normal 250 ms interval.",

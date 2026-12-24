@@ -398,7 +398,7 @@ METAL_CACHE	arg	metal_cache	User space	u	HakiosMetalCA.m
 METAL_DAMAGE	arg	metal_damage	User space	u	HakiosMetalCA.m	every commit copy of a surface target whole (the stalefix run's), not only its damage
 METAL_DEFER	arg	metal_defer	User space	u	HakiosMetalCA.m	this queue's command buffers recorded by a thread of hakios-metal's own (deferred recording), so that the window server's render thread does not wait
 METAL_DRAW_LEAN	arg	metal_draw_lean	User space	u	alioth_metal.m	
-METAL_DRAWABLE_PEEK	arg	metal_drawable_peek	User space	u	alioth_metal.m	
+METAL_DRAWABLE_PEEK	arg	metal_drawable_peek	User space	u	alioth_metal.m	1 (off) is a diagnostic: once the GPU has finished a command buffer that drew or blitted into an IOSurface (a drawable), the driver reads that surface back and logs what it holds -- 64 points of a grid: how many are not black, how many have no opacity, and its centre -- at most one peek: line every 2 s a process (the first 4 at once). It tells whether a picture that looks wrong on the screen is already wrong in the surface or is right there. It reads the surface's memory on the completion queue, so it costs time.
 METAL_DRIVER	arg	metal_driver	GPU and display	ku	MiniIOMobileFramebuffer.cpp,inject_alioth_metal.c	Select Alioth app Metal by default or the Hakios accelerator plug-in explicitly
 METAL_DUMP	arg	metal_dump	User space	u	HakiosMetalCA.m	
 METAL_DUMP_AIR	arg	metal_dump_air	User space	u	alioth_metal.m	
@@ -425,7 +425,7 @@ METAL_MSAA_CLEAR	arg	metal_msaa_clear	User space	u	alioth_metal.m
 METAL_NODEFER	arg	metal_nodefer	User space	u	alioth_metal.m	
 METAL_OUT_ONCE	arg	metal_out_once	User space	u	alioth_metal.m	Copies shader outputs out once when the shader stores them on multiple paths
 METAL_PLUGIN	arg	metal_plugin	GPU and display	ku	MiniIOMobileFramebuffer.cpp,alioth_metal_plugin.m	Let Apple's own Metal discovery find the port's driver through AliothMetal.bundle (default off)
-METAL_PRESENT_AFTER_GPU	arg	metal_present_after_gpu	User space	u	alioth_metal.m	
+METAL_PRESENT_AFTER_GPU	arg	metal_present_after_gpu	User space	u	alioth_metal.m	1 (off) is a test road: a command buffer's scheduled handlers -- a present is one -- are delivered once the GPU has finished it, not once it is submitted. The GPU's one ring puts a frame before the window server's reading of it, but not before the display's own reading of a surface it was handed straight as a layer (an app's full-screen CAMetalLayer); if a picture is shown before it is finished (torn, half drawn), this should take that away, with presents coming later.
 METAL_PROCS	arg	metal_procs	GPU and display	ku	MiniIOMobileFramebuffer.cpp,alioth_metal_plugin.m	With metal_plugin=1, system programs also given the device (comma-separated; never backboardd)
 METAL_PROFILE	arg	metal_profile	User space	u	alioth_metal.m	is refused by the kernel: the GPU cannot take such memory (alioth_drawable.m says which answer that is)
 METAL_PTR_SLOTS	arg	metal_ptr_slots	User space	u	alioth_metal.m	Translates pointers kept in locals and arrays of texture handles
