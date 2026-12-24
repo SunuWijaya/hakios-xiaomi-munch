@@ -313,8 +313,9 @@ struct rwa_device {
     * HAKIOS_METAL_MSAA_UBWC=1 (alioth_metal.m metal_msaa_ubwc=1): compressed, as before */
    bool msaa_no_ubwc;
    /* (2026-12-23, Yamanote Rush's missing UI) the vertex outputs moved to the slots the fragment stage reads them at,
-    * by the name both stages give them (link_varyings_by_name). HAKIOS_METAL_LINK_NAMES=1 (alioth_metal.m
-    * metal_link_names=1); off: each stage's own numbering, as before, and the pipelines that disagree said */
+    * by the name both stages give them (link_varyings_by_name). The default since 2026-12-23 (the phone: the UI came
+    * back); HAKIOS_METAL_LINK_NAMES=0 (alioth_metal.m metal_link_names=0): each stage's own numbering, as before,
+    * and the pipelines that disagree said */
    bool link_names;
 };
 
@@ -1739,7 +1740,7 @@ device_switches(struct rwa_device *device)
    e = getenv("HAKIOS_METAL_MSAA_UBWC");     /* (2026-12-23: rwa_device.msaa_no_ubwc, off with "1" only) */
    device->msaa_no_ubwc = !(e && e[0] == '1');
    e = getenv("HAKIOS_METAL_LINK_NAMES");     /* (2026-12-23: rwa_device.link_names) */
-   device->link_names = e && e[0] == '1';
+   device->link_names = !(e && e[0] == '0');   /* (12-23: on unless "0") */
 }
 
 struct rwa_device *
@@ -9502,9 +9503,9 @@ rwa_render_create(struct rwa_device *device,
                 ? _mesa_shader_stage_to_string(render->vinfo.stage) : "non-vertex");
          goto fail;
       }
-      /* (2026-12-23) the two stages linked by name (link_varyings_by_name): HAKIOS_METAL_LINK_NAMES=1 (boot-arg
-       * metal_link_names=1) moves the vertex outputs; without it the pipelines whose stages disagree are only said
-       * (the first four, then every power of two) */
+      /* (2026-12-23) the two stages linked by name (link_varyings_by_name): by default the vertex outputs are moved;
+       * with metal_link_names=0 (HAKIOS_METAL_LINK_NAMES=0) the pipelines whose stages disagree are only said (the
+       * first four, then every power of two) */
       if (fragment_bitcode) {
          static unsigned said;
          char first[160] = "";
@@ -9517,8 +9518,8 @@ rwa_render_create(struct rwa_device *device,
                             vertex_entry ? vertex_entry : "(vertex)", fragment_entry ? fragment_entry : "(fragment)",
                             n, moved < 0 ? 0 : moved, moved == 1 ? "" : "s",
                             moved < 0 ? "cannot be placed in 32 slots, left as they were"
-                            : device->link_names ? "moved to the fragment stage's slots (metal_link_names=1)"
-                            : "in the wrong slot for the fragment stage, left there (metal_link_names=1 links them)",
+                            : device->link_names ? "moved to the fragment stage's slots"
+                            : "in the wrong slot for the fragment stage, left there (metal_link_names=0)",
                             first[0] ? first : "-");
          }
       }
