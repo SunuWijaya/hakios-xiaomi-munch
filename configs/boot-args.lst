@@ -443,6 +443,7 @@ metal_m2v	u
 metal_memoryless	u
 metal_memoryless_pool	u
 metal_msaa_clear	u
+metal_msaa_ubwc	u
 metal_nocopy	u
 metal_nodefer	u
 metal_out_once	u
