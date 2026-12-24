@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **940 arguments**: 704 read by the kernel, 43 by the loader, 262 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **941 arguments**: 704 read by the kernel, 43 by the loader, 263 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -89,6 +89,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `metal_fp_contract` | 1 (off by default) lets NIR fuse and reassociate Metal's fast-math float operators (nnan, ninf and nsz), leaving them inexact; contraction changes the last bit, so off by default. Part of the translation cache's key. Ported from xiongnemo/hakios-alioth 5080080a. |
 | `metal_honest_caps` | On by default: 0 restores the earlier placeholder device capability answers; default answers NO for capabilities this driver does not implement and reports this process's own memory counts. |
 | `metal_memoryless` | 0 disables the Metal memoryless render-target capability. Default 1. |
+| `metal_memoryless_pool` | 1 (off by default) keeps the memory of a memoryless texture that goes and gives it to the next memoryless texture of the same device, shape (format, type, size, levels, samples, usage) and kind (tile-only or not), up to 4 of them and 256 MB, let go of after 2 s unused and all at once under memory pressure; its old contents are discarded first, metal_stats=1 adds a 'stats: memoryless pool:' line. Ported from xiongnemo/hakios-alioth 2b957ce3 (later left off on alioth: it works, but nothing measured got better). |
 | `metal_nocopy` | On by default: 0 turns off serving -newBufferWithBytesNoCopy: and textures over its buffers or -newTextureWithBytesNoCopy: pages as mirrors filled before and written back after GPU use. |
 | `metal_packed16_high` | 1 (off by default) serves Metal's four packed 16-bit formats (40-43) with their colour channels named from the high end, the old comparison table; by default they use Apple's low-end layout (B5G6R5, A1B5G5R5, A4B4G4R4, B5G5R5A1). RWA_PACKED16=0 still declines all four. Ported from xiongnemo/hakios-alioth 65885e8b. |
 | `metal_present_after_gpu` | 1 (off) is a test road: a command buffer's scheduled handlers -- a present is one -- are delivered once the GPU has finished it, not once it is submitted. The GPU's one ring puts a frame before the window server's reading of it, but not before the display's own reading of a surface it was handed straight as a layer (an app's full-screen CAMetalLayer); if a picture is shown before it is finished (torn, half drawn), this should take that away, with presents coming later. |
@@ -842,7 +843,7 @@ On the upstream K40, the first three checks passed on December 10 (ready after 4
 | `ufs_probe` | LU | `init.c`, `loader.c` | `CONFIG_UFS_PROBE` |  |
 | `var_hfs_new` | LU | `init.c`, `loader.c` | `CONFIG_VAR_HFS_NEW` |  |
 
-## User space (312)
+## User space (313)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -969,6 +970,7 @@ On the upstream K40, the first three checks passed on December 10 (ready after 4
 | `metal_luma_boost` | U | `HakiosMetalCA.m` | `CONFIG_METAL_LUMA_BOOST` |  |
 | `metal_m2v` | U | `HakiosMetalCA.m` | `CONFIG_METAL_M2V` |  |
 | `metal_memoryless` | U | `alioth_metal.m` | `CONFIG_METAL_MEMORYLESS` |  |
+| `metal_memoryless_pool` | U | `alioth_metal.m` | `CONFIG_METAL_MEMORYLESS_POOL` |  |
 | `metal_msaa_clear` | U | `alioth_metal.m` | `CONFIG_METAL_MSAA_CLEAR` |  |
 | `metal_nocopy` | U | `alioth_metal.m` | `CONFIG_METAL_NOCOPY` |  |
 | `metal_nodefer` | U | `alioth_metal.m` | `CONFIG_METAL_NODEFER` |  |

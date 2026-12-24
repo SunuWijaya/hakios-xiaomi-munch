@@ -424,6 +424,7 @@ METAL_LAZY_MEMORYLESS	arg	metal_lazy_memoryless	User space	u	alioth_metal.m
 METAL_LUMA_BOOST	arg	metal_luma_boost	User space	u	HakiosMetalCA.m	
 METAL_M2V	arg	metal_m2v	User space	u	HakiosMetalCA.m	
 METAL_MEMORYLESS	arg	metal_memoryless	User space	u	alioth_metal.m	0 disables the Metal memoryless render-target capability. Default 1.
+METAL_MEMORYLESS_POOL	arg	metal_memoryless_pool	User space	u	alioth_metal.m	1 (off by default) keeps the memory of a memoryless texture that goes and gives it to the next memoryless texture of the same device, shape (format, type, size, levels, samples, usage) and kind (tile-only or not), up to 4 of them and 256 MB, let go of after 2 s unused and all at once under memory pressure; its old contents are discarded first, metal_stats=1 adds a 'stats: memoryless pool:' line. Ported from xiongnemo/hakios-alioth 2b957ce3 (later left off on alioth: it works, but nothing measured got better).
 METAL_MSAA_CLEAR	arg	metal_msaa_clear	User space	u	alioth_metal.m	
 METAL_NOCOPY	arg	metal_nocopy	User space	u	alioth_metal.m	On by default: 0 turns off serving -newBufferWithBytesNoCopy: and textures over its buffers or -newTextureWithBytesNoCopy: pages as mirrors filled before and written back after GPU use.
 METAL_NODEFER	arg	metal_nodefer	User space	u	alioth_metal.m	

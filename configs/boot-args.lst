@@ -438,6 +438,7 @@ metal_lazy_memoryless	u
 metal_luma_boost	u
 metal_m2v	u
 metal_memoryless	u
+metal_memoryless_pool	u
 metal_msaa_clear	u
 metal_nocopy	u
 metal_nodefer	u
