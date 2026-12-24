@@ -348,6 +348,7 @@ gpugov_down	k
 gpugov_down_ms	k
 gpugov_idle	k
 gpugov_jump	k
+gpugov_pending	k
 gpugov_touch_ms	k
 gpugov_up	k
 hakios_kver	k

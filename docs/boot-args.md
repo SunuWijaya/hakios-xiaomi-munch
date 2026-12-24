@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **949 arguments**: 704 read by the kernel, 43 by the loader, 271 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **950 arguments**: 705 read by the kernel, 43 by the loader, 271 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -67,6 +67,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `fpd_hfs` | 0 disables File Provider eligibility for the Munch RAM or HFS+ data volume. Default 1. |
 | `gov_idle_pct` | Set the CPU load threshold for governor idle waits to 10–90%. Omit to keep the built-in threshold. |
 | `gov_why` | Report why the CPU governor could not take an idle wait. Set 0 to suppress the report. |
+| `gpugov_pending` | 1 (off by default): the GPU governor counts outstanding GPU work: a 50 ms look at whose start work was outstanding that is still not done at its end counts as 100 % busy (the idle rule is held while the core's fence has not reached the last submission), and the minute line adds 'gpugov_pending: N looks counted busy with a submission outstanding through them'. Off: as before. Ported from xiongnemo/hakios-alioth fa9be45a. |
 | `haptic_bst_ignore` | 1 plays through a boost short circuit flag alone instead of resetting the haptic chip, as Android masks it (alioth eefbb2c). Default 0. |
 | `haptic_trim` | Override the Munch AW86927 resonance trim (0–63). Omit for the stock trim. |
 | `hfs_fpfs` | 0 disables the HFS+ and RAM sync-root compatibility and the two neutral VFS read replies. Default 1. |
@@ -129,7 +130,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `wifi_leave_quiet` | 1 suppresses link-down when a Wi-Fi leave finds no active link. Default 0. |
 | `wifi_ps_dark` | 1 enables station power saving while the panel is blanked. Default 0. |
 
-## GPU and display (197)
+## GPU and display (198)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -289,6 +290,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `gpugov_down_ms` | K | `hakios.adreno.c` | `CONFIG_GPUGOV_DOWN_MS` |  |
 | `gpugov_idle` | K | `hakios.adreno.c` | `CONFIG_GPUGOV_IDLE` |  |
 | `gpugov_jump` | K | `hakios.adreno.c` | `CONFIG_GPUGOV_JUMP` |  |
+| `gpugov_pending` | K | `hakios.adreno.c` | `CONFIG_GPUGOV_PENDING` |  |
 | `gpugov_touch_ms` | K | `hakios.adreno.c` | `CONFIG_GPUGOV_TOUCH_MS` |  |
 | `gpugov_up` | K | `hakios.adreno.c` | `CONFIG_GPUGOV_UP` |  |
 | `hakios_kver` | K | `MiniIOMobileFramebuffer.cpp`, `hakios.version.c` |  | the loader (from the payload's kernel.ver) |
