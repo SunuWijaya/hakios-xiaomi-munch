@@ -22,6 +22,8 @@
 !/.github/workflows/kit.yml
 # Ported from xiongnemo/hakios-alioth 9de7ac53 (.github/workflows/dualboot-check.yml), MIT.
 !/.github/workflows/dualboot-check.yml
+# Ported from xiongnemo/hakios-alioth e88704ea (.github/workflows/metal-check.yml), MIT.
+!/.github/workflows/metal-check.yml
 !/configs/
 !/README.uk.md
 !/README.zh.md

@@ -1,0 +1,9 @@
+# Failures of the Metal front-end this check found and that are not fixed yet, function by function, so that the gate
+# (.github/workflows/metal-check.yml) stays a gate: one of these may go on failing, a NEW one fails the job. Not a
+# renderer's limit (those are known-limits.tsv): each line is a bug to fix, or to explain and move there. The report
+# says when a listed one passes again (the line can go).
+# EMPTY since 12-09 (W9): the last seven kernelref lines are real tests now -- three one-thread kernels and a
+# one-thread-per-group one that kernelref's 4 x 16 threads raced, and four fast-math kernels that patterned inputs
+# drove out of their domain, checked by their own math in tools/air/kernelchecks.py. A NEW LINE NEEDS THE OWNER'S OK:
+# a failure is fixed, or shown to be a limit (known-limits.tsv), or tested the way its answer is defined -- not listed.
+# KIND (sweep | kernelref) <tab> LIBRARY (below the corpus directory) <tab> FUNCTION <tab> CLASS <tab> what is known
