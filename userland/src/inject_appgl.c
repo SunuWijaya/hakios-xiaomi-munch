@@ -215,10 +215,15 @@ cv_cache_create(const void *allocator, const void *cache_attributes, void *conte
  * wanted lazily). Boot-arg appgl_bundle=1 (off until tried): a bundle not found for "com.apple.opengles" is made from
  * OpenGLES.framework's path, and a name that bundle answers NULL for is looked up in OpenGLES's own image (dlopen
  * RTLD_NOLOAD, dlsym) -- whose gl* exports go through the table libhakios.appgl.dylib puts in the thread's slot, the
- * same functions the application's own gl* calls reach.
+ * same functions the application's own gl* calls reach -- and, with OpenGL ES of its own loaded, then in Mesa
+ * (OSMesaGetProcAddress): the names Apple's OpenGLES never had. On this phone (12-22, PiliPlus 2.2.1) the bundle was
+ * found and answered every name but glQueryCounterEXT, glBufferStorageEXT and glBindImageTexture: iOS's OpenGL ES is
+ * 3.0, ours says 3.2 with GL_EXT_disjoint_timer_query and GL_EXT_buffer_storage, and libmpv wants what it is told.
  */
 #define OPENGLES_DIR            "/System/Library/Frameworks/OpenGLES.framework"
+#define OSMESA                  "/redwood/lib/libOSMesa.8.dylib"
 static int appgl_bundle = -1;           /* (-1: the boot-args not read yet) */
+static void *(*osmesa_proc)(const char *);
 
 static bool
 gl_used(void)
@@ -318,22 +323,41 @@ gl_bundle_function(CFBundleRef bundle, CFStringRef name)
 		return p;
 	}
 	if (gl_bundle_fix() && fn[0] != '\0') {
+		const char *from = "OpenGLES's image";
+
 		if (opengles == NULL) {
 			opengles = dlopen(OPENGLES_DIR "/OpenGLES", RTLD_LAZY | RTLD_NOLOAD);
 		}
 		p = opengles != NULL ? dlsym(opengles, fn) : NULL;
+		/* (12-22, our phone, PiliPlus: the three NULLs were glQueryCounterEXT, glBufferStorageEXT and
+		 * glBindImageTexture -- names Apple's OpenGLES never exports: iOS says OpenGL ES 3.0, ours says 3.2 with
+		 * those extensions, so libmpv wants them. Mesa's own entry points, then: they act on the context Mesa has
+		 * current on this thread, which our EAGLContext's +setCurrentContext: made it, with the same object names) */
+		if (p == NULL && atomic_load_explicit(&app_gl, memory_order_acquire)) {
+			if (osmesa_proc == NULL) {
+				void *osmesa = dlopen(OSMESA, RTLD_LAZY | RTLD_NOLOAD);
+
+				osmesa_proc = osmesa != NULL ?
+				    (void *(*)(const char *))dlsym(osmesa, "OSMesaGetProcAddress") : NULL;
+			}
+			p = osmesa_proc != NULL ? osmesa_proc(fn) : NULL;
+			from = "Mesa's own";
+		}
+		if (missed_told++ < 8) {
+			char message[256];
+
+			snprintf(message, sizeof(message), "OpenGLES's bundle: %s -> NULL (its executable loaded: %s); "
+			    "appgl_bundle=1: %s %p", fn, CFBundleIsExecutableLoaded(bundle) ? "yes" : "no", from, p);
+			report(message);
+		}
+		return p;
 	}
 	if (missed_told++ < 8) {
 		char message[256];
 
-		if (gl_bundle_fix()) {
-			snprintf(message, sizeof(message), "OpenGLES's bundle: %s -> NULL (its executable loaded: %s); "
-			    "OpenGLES's image: %p", fn, CFBundleIsExecutableLoaded(bundle) ? "yes" : "no", p);
-		} else {
-			snprintf(message, sizeof(message), "OpenGLES's bundle: %s -> NULL (its executable loaded: %s; "
-			    "appgl_bundle=1 would ask OpenGLES's image)", fn,
-			    CFBundleIsExecutableLoaded(bundle) ? "yes" : "no");
-		}
+		snprintf(message, sizeof(message), "OpenGLES's bundle: %s -> NULL (its executable loaded: %s; "
+		    "appgl_bundle=1 would ask OpenGLES's image, then Mesa)", fn,
+		    CFBundleIsExecutableLoaded(bundle) ? "yes" : "no");
 		report(message);
 	}
 	return p;
