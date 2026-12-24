@@ -4542,6 +4542,9 @@ run_kernel(int have_checkpoint, uint64_t checkpoint, int from_usb)
 /*   fastboot getvar result        blocks until the kernel is back          */
 /*   fastboot get_staged log.txt   fetch loader + kernel log                */
 /*   fastboot oem hang             stop petting the watchdog (test)         */
+#if defined(LOADER_BOOTPART)
+/*   fastboot oem handoff          what boot_a's dual-boot tail saw          */
+#endif
 /*   fastboot reboot               cold reset                               */
 /*   fastboot oem poweroff         the phone off (EfiResetShutdown)        */
 
@@ -4775,6 +4778,10 @@ starts_with(const char *s, const char *prefix)
 	return 1;
 }
 
+#if defined(LOADER_BOOTPART)
+#include "bootpart.c"           /* (2026-12-14) dual boot from boot_a: the tail's record, the iOS bundle (off by default) */
+#endif
+
 /* oosexgang/hakios-xnu-kernel 36c13e9e: advertise the same limit the next transfer uses. */
 static uint64_t
 download_limit(int to_ramdisk)
@@ -5001,6 +5008,10 @@ fb_command(char *cmd)
 			fb_reply("OKAY", "watchdog test: not petting any more");
 			for (;;) {
 			}
+#if defined(LOADER_BOOTPART)
+		} else if (starts_with(cmd, "oem handoff")) {
+			bootpart_command();     /* the boot_a tail's record (dual boot), read only */
+#endif
 		} else if (starts_with(cmd, "oem peek ")) {
 			/* Ported from xiongnemo/hakios-alioth 7a97bc0 loader/loader.c. */
 			const char *arg = cmd + sizeof("oem peek ") - 1;
@@ -5434,14 +5445,35 @@ efi_main(efi_handle image, efi_system_table *st)
 	wdt_arm();
 
 	/* oosexgang/hakios-xnu-kernel 7b791312: allow recovery when no bootable payload arrived. */
-	int have_payload = parse_payload(&pi, 0) && pi.kernel != NULL;
+	int parsed_payload = parse_payload(&pi, 0);
+	int have_payload = parsed_payload && pi.kernel != NULL;
+#if defined(LOADER_BOOTPART)
+	bootpart_scan();                /* the tail's record and the bundle's place, before anything is read into the window */
+	bootpart_print_handoff();
+#endif
 	if (!have_payload) {
+#if defined(LOADER_BOOTPART)
+		if (!parsed_payload) {
+			print("no bootable XNUP payload; entering USB recovery\n");
+		}
+#else
 		print("no bootable XNUP payload; entering USB recovery\n");
+#endif
 	}
+#if defined(LOADER_BOOTPART)
+	if ((!parsed_payload || pi.usb_mode) && usb_start()) {
+#else
 	if ((!have_payload || pi.usb_mode) && usb_start()) {
+#endif
 		flush_log();
 		usb_command_loop();
 	}
+#if defined(LOADER_BOOTPART)
+	/* (dual boot) a payload from boot_a's tail: the iOS bundle from boot_a into the window, or a reset into Android */
+	bootpart_one_shot(parsed_payload, &pi);
+	parsed_payload = parse_payload(&pi, 0);
+	have_payload = parsed_payload && pi.kernel != NULL;
+#endif
 
 	if (!have_payload) {
 		print("USB recovery unavailable; holding in loader\n");

@@ -63,6 +63,7 @@ __pycache__/
 !/xnuloader/dsu_sha256.h
 !/xnuloader/passcode_rng.h
 !/xnuloader/build.sh
+!/xnuloader/bootpart.c
 !/xnuloader/efi.h
 !/xnuloader/filemap.h
 !/xnuloader/im4p.py
