@@ -110,6 +110,10 @@ int hakios_drm_surface(int fd, struct hakios_drm_surface *surface);
  * (not done yet, written over, or a kernel without the request).
  */
 int hakios_drm_fence_times(int fd, uint32_t fence, uint64_t *start, uint64_t *end);
+/* (2026-12-22) this process's own submissions: the kernel fence of the last one (0: none yet), and the first one after
+ * `after` up to `upto` (0 and *first, or -1 when none of the last 256 is in that range) */
+uint32_t hakios_drm_last_fence(void);
+int hakios_drm_first_fence_after(uint32_t after, uint32_t upto, uint32_t *first);
 /* Not libdrm's: which IOSurface's memory is mapped at BASE in this process, told by whoever maps it (AdrenoMetal's frontend,
  * tools/m2v), for Turnip's VK_EXT_external_memory_host, which is given only the address: its ID, 0 if nobody said. */
 void hakios_drm_host_surface(const void *base, uint64_t size, uint32_t surface);
