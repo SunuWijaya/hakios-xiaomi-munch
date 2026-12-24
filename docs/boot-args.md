@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **942 arguments**: 704 read by the kernel, 43 by the loader, 264 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **943 arguments**: 704 read by the kernel, 43 by the loader, 265 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -88,6 +88,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `mad_fast` | 0 disables the immediate unactivated identity reply to apsd. Default 1. |
 | `metal_drawable_peek` | 1 (off) is a diagnostic: once the GPU has finished a command buffer that drew or blitted into an IOSurface (a drawable), the driver reads that surface back and logs what it holds -- 64 points of a grid: how many are not black, how many have no opacity, and its centre -- at most one peek: line every 2 s a process (the first 4 at once). It tells whether a picture that looks wrong on the screen is already wrong in the surface or is right there. It reads the surface's memory on the completion queue, so it costs time. |
 | `metal_fp_contract` | 1 (off by default) lets NIR fuse and reassociate Metal's fast-math float operators (nnan, ninf and nsz), leaving them inexact; contraction changes the last bit, so off by default. Part of the translation cache's key. Ported from xiongnemo/hakios-alioth 5080080a. |
+| `metal_gpu_times` | 1 (off by default): GPUStartTime / GPUEndTime from the GPU's own clock (its 19.2 MHz always-on counter, through HakiosGPU's kHakiosFenceTimes and rwa_fence_wait_times). While on, every command buffer's work goes to the kernel at its commit (as metal_submit_now=1), so one submission is one command buffer; the driver turns the ticks into mach time with an offset learnt from when buffers are seen done (the smallest gap; learnt again if the GPU's counter starts over). Without it, GPUStartTime / GPUEndTime are the fence wait's own times. Ported from xiongnemo/hakios-alioth 2ffaaa81. |
 | `metal_honest_caps` | On by default: 0 restores the earlier placeholder device capability answers; default answers NO for capabilities this driver does not implement and reports this process's own memory counts. |
 | `metal_memoryless` | 0 disables the Metal memoryless render-target capability. Default 1. |
 | `metal_memoryless_pool` | 1 (off by default) keeps the memory of a memoryless texture that goes and gives it to the next memoryless texture of the same device, shape (format, type, size, levels, samples, usage) and kind (tile-only or not), up to 4 of them and 256 MB, let go of after 2 s unused and all at once under memory pressure; its old contents are discarded first, metal_stats=1 adds a 'stats: memoryless pool:' line. Ported from xiongnemo/hakios-alioth 2b957ce3 (later left off on alioth: it works, but nothing measured got better). |
@@ -844,7 +845,7 @@ On the upstream K40, the first three checks passed on December 10 (ready after 4
 | `ufs_probe` | LU | `init.c`, `loader.c` | `CONFIG_UFS_PROBE` |  |
 | `var_hfs_new` | LU | `init.c`, `loader.c` | `CONFIG_VAR_HFS_NEW` |  |
 
-## User space (314)
+## User space (315)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -963,6 +964,7 @@ On the upstream K40, the first three checks passed on December 10 (ready after 4
 | `metal_gmem_off` | U | `HakiosMetalCA.m` | `CONFIG_METAL_GMEM_OFF` |  |
 | `metal_gmem_search` | U | `alioth_metal.m` | `CONFIG_METAL_GMEM_SEARCH` |  |
 | `metal_gpu_t2t` | U | `alioth_metal.m` | `CONFIG_METAL_GPU_T2T` |  |
+| `metal_gpu_times` | U | `alioth_metal.m` | `CONFIG_METAL_GPU_TIMES` |  |
 | `metal_gpu_trace` | U | `alioth_metal.m` | `CONFIG_METAL_GPU_TRACE` |  |
 | `metal_honest_caps` | U | `alioth_metal.m` | `CONFIG_METAL_HONEST_CAPS` |  |
 | `metal_index_walk` | U | `alioth_metal.m` | `CONFIG_METAL_INDEX_WALK` |  |

@@ -22,6 +22,7 @@
 #include "drm-uapi/msm_drm.h"
 
 #define HAKIOS_GPU_SERVICE     "HakiosGPU"
+#define HAKIOS_GPU_FENCE_TIMES 0x80            /* (2026-12-22) a finished submission's GPU start and end */
 #define HAKIOS_GPU_USER_MEMORY 0x7d            /* ours too: pages of this process as a buffer */
 #define HAKIOS_GPU_SURFACE     0x7e            /* the request that is not Linux's */
 #define HAKIOS_GPU_DESCRIBE    0xffffffffu     /* ... asked only what the buffer would be like */
@@ -193,6 +194,23 @@ hakios_drm_surface(int fd, struct hakios_drm_surface *surface)
 		errno = error;
 		return -1;
 	}
+	return 0;
+}
+
+int
+hakios_drm_fence_times(int fd, uint32_t fence, uint64_t *start, uint64_t *end)
+{
+	struct {
+		uint32_t fence, ok;
+		uint64_t start, end;
+	} request = { .fence = fence };
+
+	(void)fd;
+	if (connection == 0 || call(HAKIOS_GPU_FENCE_TIMES, &request, sizeof(request)) != 0 || !request.ok) {
+		return -1;
+	}
+	*start = request.start;
+	*end = request.end;
 	return 0;
 }
 

@@ -104,6 +104,12 @@ struct hakios_drm_surface {
 	uint32_t width, height, pixel_format, planes;   /* and what they are */
 };
 int hakios_drm_surface(int fd, struct hakios_drm_surface *surface);
+/*
+ * (2026-12-22) When the GPU began and ended kernel submission `fence`, in ticks of its 19.2 MHz always-on counter
+ * (struct hakios_fence_times in drivers/gpu/hakios.gpu.cpp): 0 and the two, or -1 when the kernel does not have them
+ * (not done yet, written over, or a kernel without the request).
+ */
+int hakios_drm_fence_times(int fd, uint32_t fence, uint64_t *start, uint64_t *end);
 /* Not libdrm's: which IOSurface's memory is mapped at BASE in this process, told by whoever maps it (AdrenoMetal's frontend,
  * tools/m2v), for Turnip's VK_EXT_external_memory_host, which is given only the address: its ID, 0 if nobody said. */
 void hakios_drm_host_surface(const void *base, uint64_t size, uint32_t surface);
