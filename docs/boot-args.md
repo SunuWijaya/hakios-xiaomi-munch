@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **930 arguments**: 702 read by the kernel, 43 by the loader, 254 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **931 arguments**: 703 read by the kernel, 43 by the loader, 254 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -60,6 +60,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `dsu_data` | 1 keeps /private/var on DSU HFS+, 2 uses the DSU archive. Requires a verified live DSU map and write plan. Default 0. |
 | `dsu_newfs` | 1 permits first-time formatting of a newly claimed DSU HFS+ data area. Default 0. |
 | `dt_buttons` | 0 suppresses the loader's buttons and multi-touch nodes on Munch. Default 1. |
+| `fb_layers_up` | 1 stacks CoreAnimation's layers with layer 0 (an app's full-screen CAMetalLayer) at the bottom and each higher layer blended over the ones below; a multi-layer swap is then never scanned out of layer 0 or hidden under an opaque layer 0. Off by default: layer 0 stays on top. Composes such frames on the processors (14-20 ms a frame). Ported from xiongnemo/hakios-alioth 664f1f13. |
 | `fpd_hfs` | 0 disables File Provider eligibility for the Munch RAM or HFS+ data volume. Default 1. |
 | `gov_idle_pct` | Set the CPU load threshold for governor idle waits to 10–90%. Omit to keep the built-in threshold. |
 | `gov_why` | Report why the CPU governor could not take an idle wait. Set 0 to suppress the report. |
@@ -107,7 +108,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `wifi_leave_quiet` | 1 suppresses link-down when a Wi-Fi leave finds no active link. Default 0. |
 | `wifi_ps_dark` | 1 enables station power saving while the panel is blanked. Default 0. |
 
-## GPU and display (195)
+## GPU and display (196)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -164,6 +165,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `fb_hole_y` | K | `MiniIOMobileFramebuffer.cpp` | `CONFIG_FB_HOLE_Y` |  |
 | `fb_hz` | K | `MiniIOMobileFramebuffer.cpp` | `CONFIG_FB_HZ` |  |
 | `fb_intf` | K | `MiniIOMobileFramebuffer.cpp` | `CONFIG_FB_INTF` |  |
+| `fb_layers_up` | K | `MiniIOMobileFramebuffer.cpp` | `CONFIG_FB_LAYERS_UP` |  |
 | `fb_measure` | K | `MiniIOMobileFramebuffer.cpp` | `CONFIG_FB_MEASURE` |  |
 | `fb_night` | K | `MiniIOMobileFramebuffer.cpp` | `CONFIG_FB_NIGHT` |  |
 | `fb_opaque` | K | `MiniIOMobileFramebuffer.cpp` | `CONFIG_FB_OPAQUE` |  |

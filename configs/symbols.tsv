@@ -216,6 +216,7 @@ FB_HOLE_X	arg	fb_hole_x	GPU and display	k	MiniIOMobileFramebuffer.cpp
 FB_HOLE_Y	arg	fb_hole_y	GPU and display	k	MiniIOMobileFramebuffer.cpp	
 FB_HZ	arg	fb_hz	GPU and display	k	MiniIOMobileFramebuffer.cpp	
 FB_INTF	arg	fb_intf	GPU and display	k	MiniIOMobileFramebuffer.cpp	the registers of the display interface the panel is on, for a port
+FB_LAYERS_UP	arg	fb_layers_up	GPU and display	k	MiniIOMobileFramebuffer.cpp	1 stacks CoreAnimation's layers with layer 0 (an app's full-screen CAMetalLayer) at the bottom and each higher layer blended over the ones below; a multi-layer swap is then never scanned out of layer 0 or hidden under an opaque layer 0. Off by default: layer 0 stays on top. Composes such frames on the processors (14-20 ms a frame). Ported from xiongnemo/hakios-alioth 664f1f13.
 FB_MEASURE	arg	fb_measure	GPU and display	k	MiniIOMobileFramebuffer.cpp	how often the panel is really refreshed
 FB_NIGHT	arg	fb_night	GPU and display	k	MiniIOMobileFramebuffer.cpp	percent of the stage-9 transform, blended with identity in s31.32
 FB_OPAQUE	arg	fb_opaque	GPU and display	k	MiniIOMobileFramebuffer.cpp	skip lower layers when a full-screen BGRA top layer samples as opaque

@@ -225,6 +225,7 @@ fb_hole_x	k
 fb_hole_y	k
 fb_hz	k
 fb_intf	k
+fb_layers_up	k
 fb_measure	k
 fb_night	k
 fb_opaque	k

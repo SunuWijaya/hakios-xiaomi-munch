@@ -1687,10 +1687,24 @@ IOMobileFramebuffer::opaqueTopCandidate(const uint8_t * swap, MiniIOSurface * s)
 	       wholeDisplay(swap, s, fWidth, fHeight);
 }
 
+/*
+ * (the K40's, 2026-12-19, issue #11) fb_layers_up=1 (off by default): the layers of a swap the other way up -- layer 0
+ * at the bottom, each higher number blended over the ones below (premultiplied source over, pixel_over()) -- and a swap
+ * of more than one layer never scanned out of one of them nor any layer left out under an opaque layer 0 (topHides()
+ * answers no). Apple Maps over a full-screen CAMetalLayer (metal_procs=Maps): its buttons and search sheet flickered,
+ * jumped and went away on the panel, in Driving and Satellite they showed under the map, and a screenshot -- which is
+ * CoreAnimation's own composition of the whole tree, made without these layers -- had them right. The cost when on:
+ * two layers composed by the processors every frame (14 to 20 ms a frame), as before topHides().
+ */
+static TUNABLE(uint32_t, gLayersUp, "fb_layers_up", 0);
+
 /* CoreAnimation can put a full-screen CAMetalLayer or CAEAGLLayer above its own frame. */
 bool
 IOMobileFramebuffer::topHides(const uint8_t * swap, MiniIOSurface * s)
 {
+	if (gLayersUp != 0) {
+		return false;           /* (fb_layers_up: layer 0 is the bottom one, nothing is under it) */
+	}
 	return opaqueTopCandidate(swap, s) && surfaceOpaque(s);
 }
 
@@ -3146,7 +3160,8 @@ IOMobileFramebuffer::settle(const uint8_t * swap, MiniIOSurface ** surfaces, boo
 	colorBeginDraw();
 	fSettling = true;
 	bool drawnLayer = !hides && gYUV && drawVideoLayers(swap, surfaces);
-	for (int layer = hides ? 0 : SWAP_LAYERS - 1; layer >= 0; layer--) {
+	for (int turn = 0; turn < (hides ? 1 : SWAP_LAYERS); turn++) {
+		int layer = hides ? 0 : (gLayersUp != 0 ? turn : SWAP_LAYERS - 1 - turn);
 		MiniIOSurface * s = surfaces[layer];
 
 		if (s == NULL || s->info.bytesPerElement != 4 || s->info.planeCount != 0) {
@@ -3358,7 +3373,8 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces, uint6
 		}
 	}
 	bool drawnLayer = direct == NULL && !hides && gYUV && drawVideoLayers(swap, surfaces);
-	for (int layer = SWAP_LAYERS - 1; direct == NULL && layer >= 0; layer--) {
+	for (int turn = 0; direct == NULL && turn < SWAP_LAYERS; turn++) {
+		int layer = gLayersUp != 0 ? turn : SWAP_LAYERS - 1 - turn;
 		uint32_t sid = swapWord(swap, SWAP_SURFACE(layer));
 		int32_t src[4], dst[4];
 		MiniIOSurface * s;
