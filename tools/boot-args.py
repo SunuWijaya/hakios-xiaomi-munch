@@ -68,6 +68,8 @@ HM_ARG = re.compile(r'\b(?:hm_boot_arg_set|boot_word)\(\s*"([a-z][a-z0-9_]*)=')
 # The media method table's final initializer is an optional whole-word boot argument.
 MEDIA_GATE = re.compile(r',\s*"([a-z][a-z0-9_]*)=[01]"\s*\},')      # only_with "x=1", or off_with "x=0"
 WORD_ARG = re.compile(r'\b(?:has_boot_arg|boot_arg)\(\s*(?:arguments|args),\s*"([a-z][a-z0-9_]*)=')
+# alioth_metal.m's helper for a switch that is on unless the boot-args say NAME=0: bootarg_off(args, "metal_split_locals")
+BOOTARG_OFF = re.compile(r'\bbootarg_off\(\s*(?:arguments|args)\s*,\s*"([a-z][a-z0-9_]*)"')
 
 # the group an argument is listed under: by the file that reads it (the first match decides)
 GROUPS = [
@@ -169,7 +171,8 @@ def scan(root, keep=None):
             for m in LOADER.finditer(text):
                 found[m.group(1)]["loader"].add(base)
         if f.startswith("userland/src/"):
-            for m in (*USER.finditer(text), *BOOT_VALUE.finditer(text), *WORD_ARG.finditer(text)):
+            for m in (*USER.finditer(text), *BOOT_VALUE.finditer(text), *WORD_ARG.finditer(text),
+                      *BOOTARG_OFF.finditer(text)):
                 found[m.group(1)]["user"].add(base)
             if base == "inject_media.c":
                 for m in MEDIA_GATE.finditer(text):
@@ -314,7 +317,13 @@ MUNCH_FEATURE_ARGS = {
     "metal_memoryless": "0 disables the Metal memoryless render-target capability. Default 1.",
     "metal_drawable_peek": "1 (off) is a diagnostic: once the GPU has finished a command buffer that drew or blitted into an IOSurface (a drawable), the driver reads that surface back and logs what it holds -- 64 points of a grid: how many are not black, how many have no opacity, and its centre -- at most one peek: line every 2 s a process (the first 4 at once). It tells whether a picture that looks wrong on the screen is already wrong in the surface or is right there. It reads the surface's memory on the completion queue, so it costs time.",
     "metal_present_after_gpu": "1 (off) is a test road: a command buffer's scheduled handlers -- a present is one -- are delivered once the GPU has finished it, not once it is submitted. The GPU's one ring puts a frame before the window server's reading of it, but not before the display's own reading of a surface it was handed straight as a layer (an app's full-screen CAMetalLayer); if a picture is shown before it is finished (torn, half drawn), this should take that away, with presents coming later.",
-    "metal_split_locals": "1 (off by default) makes each local array of a shader that is only loaded and stored as 32-bit words through its own element pointers an array of its own (uint[] or uvec4[]), instead of bytes of the one scratch block every local shared; ir3 keeps it in registers (up to 256 bytes) or as constant data, where scratch was private memory for every pixel. Part of the translation cache's key. Ported from xiongnemo/hakios-alioth a5b2ef66.",
+    "metal_split_locals": "On by default since 2026-12-21 (`=0` turns it off): each local array of a shader that is only loaded and stored as 32-bit words through its own element pointers becomes an array of its own (uint[] or uvec4[]), instead of bytes of the one scratch block every local shared; ir3 keeps it in registers (up to 256 bytes) or as constant data, where scratch was private memory for every pixel. Part of the translation cache's key. Ported from xiongnemo/hakios-alioth a5b2ef66 and 11a0db48.",
+    "metal_honest_caps": "On by default: 0 restores the earlier placeholder device capability answers; default answers NO for capabilities this driver does not implement and reports this process's own memory counts.",
+    "metal_nocopy": "On by default: 0 turns off serving -newBufferWithBytesNoCopy: and textures over its buffers or -newTextureWithBytesNoCopy: pages as mirrors filled before and written back after GPU use.",
+    "metal_quad_helpers": "On by default: 0 turns off helper invocations for fragment stages that take derivatives (air_finalize.c fs_takes_derivatives).",
+    "metal_ubo_range": "On by default: 0 turns off copying a constant buffer no further than its shader reads.",
+    "metal_vs_out32": "On by default: 0 leaves vertex stages' 16-bit outputs at 16 bits instead of storing them as 32 bits (air_finalize.c widen_vs_outputs16).",
+    "exec_env": "Comma-separated NAME=VALUE pairs appended to every program's environment. The Munch kernel defaults to CA_FRAME_RATE_POLICY=2,CA_ACCEL_BACKING=0,CA_DISABLE_DETACHED=1; an exec_env on the line replaces the default whole. CA_DISABLE_DETACHED=1 keeps CoreAnimation from giving an app's full-screen CAMetalLayer a display layer of its own. Ported from xiongnemo/hakios-alioth 11a0db48.",
     "nfc": "0 disables NFC, 1 runs the NCI handshake, and 2 starts the reader. Default 0 on Munch.",
     "nfc_poll_v": "1 adds diagnostic NFC-V polling with nfc=2. Default 0.",
     "otg_fast_ms": "Sample USB host faults every 2–100 ms. Omit for the normal 250 ms interval.",

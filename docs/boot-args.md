@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **933 arguments**: 704 read by the kernel, 43 by the loader, 255 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **938 arguments**: 704 read by the kernel, 43 by the loader, 260 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -60,6 +60,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `dsu_data` | 1 keeps /private/var on DSU HFS+, 2 uses the DSU archive. Requires a verified live DSU map and write plan. Default 0. |
 | `dsu_newfs` | 1 permits first-time formatting of a newly claimed DSU HFS+ data area. Default 0. |
 | `dt_buttons` | 0 suppresses the loader's buttons and multi-touch nodes on Munch. Default 1. |
+| `exec_env` | Comma-separated NAME=VALUE pairs appended to every program's environment. The Munch kernel defaults to CA_FRAME_RATE_POLICY=2,CA_ACCEL_BACKING=0,CA_DISABLE_DETACHED=1; an exec_env on the line replaces the default whole. CA_DISABLE_DETACHED=1 keeps CoreAnimation from giving an app's full-screen CAMetalLayer a display layer of its own. Ported from xiongnemo/hakios-alioth 11a0db48. |
 | `fb_compose` | 1 puts a frame of two whole-display layers -- an app's full-screen CAMetalLayer under CoreAnimation's own frame -- into the panel's memory in one pass: each pixel written once, layer 1 blended over layer 0 only where it has something to show, the panel's memory never read back. Includes fb_layers_up=1. Off by default. A line every 5 s reports frames of two layers and what fb_compose did. Ported from xiongnemo/hakios-alioth 19a9ab8f. |
 | `fb_layers_up` | 1 stacks CoreAnimation's layers with layer 0 (an app's full-screen CAMetalLayer) at the bottom and each higher layer blended over the ones below; a multi-layer swap is then never scanned out of layer 0 or hidden under an opaque layer 0. Off by default: layer 0 stays on top. Composes such frames on the processors (14-20 ms a frame). Ported from xiongnemo/hakios-alioth 664f1f13. |
 | `fpd_hfs` | 0 disables File Provider eligibility for the Munch RAM or HFS+ data volume. Default 1. |
@@ -85,9 +86,14 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `mad_eap` | 1 makes the 802.1X client's MobileActivation query return an unavailable result immediately. Default 0. |
 | `mad_fast` | 0 disables the immediate unactivated identity reply to apsd. Default 1. |
 | `metal_drawable_peek` | 1 (off) is a diagnostic: once the GPU has finished a command buffer that drew or blitted into an IOSurface (a drawable), the driver reads that surface back and logs what it holds -- 64 points of a grid: how many are not black, how many have no opacity, and its centre -- at most one peek: line every 2 s a process (the first 4 at once). It tells whether a picture that looks wrong on the screen is already wrong in the surface or is right there. It reads the surface's memory on the completion queue, so it costs time. |
+| `metal_honest_caps` | On by default: 0 restores the earlier placeholder device capability answers; default answers NO for capabilities this driver does not implement and reports this process's own memory counts. |
 | `metal_memoryless` | 0 disables the Metal memoryless render-target capability. Default 1. |
+| `metal_nocopy` | On by default: 0 turns off serving -newBufferWithBytesNoCopy: and textures over its buffers or -newTextureWithBytesNoCopy: pages as mirrors filled before and written back after GPU use. |
 | `metal_present_after_gpu` | 1 (off) is a test road: a command buffer's scheduled handlers -- a present is one -- are delivered once the GPU has finished it, not once it is submitted. The GPU's one ring puts a frame before the window server's reading of it, but not before the display's own reading of a surface it was handed straight as a layer (an app's full-screen CAMetalLayer); if a picture is shown before it is finished (torn, half drawn), this should take that away, with presents coming later. |
-| `metal_split_locals` | 1 (off by default) makes each local array of a shader that is only loaded and stored as 32-bit words through its own element pointers an array of its own (uint[] or uvec4[]), instead of bytes of the one scratch block every local shared; ir3 keeps it in registers (up to 256 bytes) or as constant data, where scratch was private memory for every pixel. Part of the translation cache's key. Ported from xiongnemo/hakios-alioth a5b2ef66. |
+| `metal_quad_helpers` | On by default: 0 turns off helper invocations for fragment stages that take derivatives (air_finalize.c fs_takes_derivatives). |
+| `metal_split_locals` | On by default since 2026-12-21 (`=0` turns it off): each local array of a shader that is only loaded and stored as 32-bit words through its own element pointers becomes an array of its own (uint[] or uvec4[]), instead of bytes of the one scratch block every local shared; ir3 keeps it in registers (up to 256 bytes) or as constant data, where scratch was private memory for every pixel. Part of the translation cache's key. Ported from xiongnemo/hakios-alioth a5b2ef66 and 11a0db48. |
+| `metal_ubo_range` | On by default: 0 turns off copying a constant buffer no further than its shader reads. |
+| `metal_vs_out32` | On by default: 0 leaves vertex stages' 16-bit outputs at 16 bits instead of storing them as 32 bits (air_finalize.c widen_vs_outputs16). |
 | `munch_cc_trace` | 1 logs which CommCenter XPC requests each client sends and the shape of each answer (class or nil, error code; never a value), for the first few calls of each. Default 0. |
 | `munch_cell` | 1 turns on the tested cellular profile in one switch (as alioth's dualsim=1): SIM (one SIM, as on alioth; munch_dsds=1 adds the second), signal, SMS, calls and airplane mode through the X55 and the stock CommCenter (impl2), modem NV writes guarded; an argument also given on the line keeps its own value. Default 0. |
 | `munch_dsds` | 1 turns on dual SIM (as alioth's dualsim=1): the CommCenter DSDS shim, dual SIM capability, a stable label per slot and the second SIM's GW session; 2 also logs CommCenter's label probes; default 0, one SIM. |
@@ -834,7 +840,7 @@ On the upstream K40, the first three checks passed on December 10 (ready after 4
 | `ufs_probe` | LU | `init.c`, `loader.c` | `CONFIG_UFS_PROBE` |  |
 | `var_hfs_new` | LU | `init.c`, `loader.c` | `CONFIG_VAR_HFS_NEW` |  |
 
-## User space (305)
+## User space (310)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -952,6 +958,7 @@ On the upstream K40, the first three checks passed on December 10 (ready after 4
 | `metal_gmem_search` | U | `alioth_metal.m` | `CONFIG_METAL_GMEM_SEARCH` |  |
 | `metal_gpu_t2t` | U | `alioth_metal.m` | `CONFIG_METAL_GPU_T2T` |  |
 | `metal_gpu_trace` | U | `alioth_metal.m` | `CONFIG_METAL_GPU_TRACE` |  |
+| `metal_honest_caps` | U | `alioth_metal.m` | `CONFIG_METAL_HONEST_CAPS` |  |
 | `metal_index_walk` | U | `alioth_metal.m` | `CONFIG_METAL_INDEX_WALK` |  |
 | `metal_ir3_threads` | U | `alioth_metal.m` | `CONFIG_METAL_IR3_THREADS` |  |
 | `metal_keep_desc` | U | `alioth_metal.m` | `CONFIG_METAL_KEEP_DESC` |  |
@@ -960,11 +967,13 @@ On the upstream K40, the first three checks passed on December 10 (ready after 4
 | `metal_m2v` | U | `HakiosMetalCA.m` | `CONFIG_METAL_M2V` |  |
 | `metal_memoryless` | U | `alioth_metal.m` | `CONFIG_METAL_MEMORYLESS` |  |
 | `metal_msaa_clear` | U | `alioth_metal.m` | `CONFIG_METAL_MSAA_CLEAR` |  |
+| `metal_nocopy` | U | `alioth_metal.m` | `CONFIG_METAL_NOCOPY` |  |
 | `metal_nodefer` | U | `alioth_metal.m` | `CONFIG_METAL_NODEFER` |  |
 | `metal_out_once` | U | `alioth_metal.m` | `CONFIG_METAL_OUT_ONCE` |  |
 | `metal_present_after_gpu` | U | `alioth_metal.m` | `CONFIG_METAL_PRESENT_AFTER_GPU` |  |
 | `metal_profile` | U | `alioth_metal.m` | `CONFIG_METAL_PROFILE` |  |
 | `metal_ptr_slots` | U | `alioth_metal.m` | `CONFIG_METAL_PTR_SLOTS` |  |
+| `metal_quad_helpers` | U | `alioth_metal.m` | `CONFIG_METAL_QUAD_HELPERS` |  |
 | `metal_run_thread` | U | `alioth_metal.m` | `CONFIG_METAL_RUN_THREAD` |  |
 | `metal_skip` | U | `HakiosMetalCA.m` | `CONFIG_METAL_SKIP` |  |
 | `metal_spec_control` | U | `HakiosMetalCA.m` | `CONFIG_METAL_SPEC_CONTROL` |  |
@@ -978,7 +987,9 @@ On the upstream K40, the first three checks passed on December 10 (ready after 4
 | `metal_tile_skip` | U | `alioth_metal.m` | `CONFIG_METAL_TILE_SKIP` |  |
 | `metal_trace` | U | `HakiosMetalCA.m` | `CONFIG_METAL_TRACE` |  |
 | `metal_ubo_align` | U | `alioth_metal.m` | `CONFIG_METAL_UBO_ALIGN` |  |
+| `metal_ubo_range` | U | `alioth_metal.m` | `CONFIG_METAL_UBO_RANGE` |  |
 | `metal_upload` | U | `alioth_metal.m` | `CONFIG_METAL_UPLOAD` |  |
+| `metal_vs_out32` | U | `alioth_metal.m` | `CONFIG_METAL_VS_OUT32` |  |
 | `metal_wait_batch` | U | `alioth_metal.m` | `CONFIG_METAL_WAIT_BATCH` |  |
 | `metal_wait_qos` | U | `alioth_metal.m` | `CONFIG_METAL_WAIT_QOS` |  |
 | `metal_watch` | U | `inject.c` | `CONFIG_METAL_WATCH` |  |

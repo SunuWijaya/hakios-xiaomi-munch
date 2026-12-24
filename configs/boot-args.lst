@@ -429,6 +429,7 @@ metal_gmem_off	u
 metal_gmem_search	u
 metal_gpu_t2t	u
 metal_gpu_trace	u
+metal_honest_caps	u
 metal_index_walk	u
 metal_ir3_threads	u
 metal_keep_desc	u
@@ -437,6 +438,7 @@ metal_luma_boost	u
 metal_m2v	u
 metal_memoryless	u
 metal_msaa_clear	u
+metal_nocopy	u
 metal_nodefer	u
 metal_out_once	u
 metal_plugin	ku
@@ -444,6 +446,7 @@ metal_present_after_gpu	u
 metal_procs	ku
 metal_profile	u
 metal_ptr_slots	u
+metal_quad_helpers	u
 metal_run_thread	u
 metal_skip	u
 metal_spec_control	u
@@ -457,7 +460,9 @@ metal_tile_resolve	u
 metal_tile_skip	u
 metal_trace	u
 metal_ubo_align	u
+metal_ubo_range	u
 metal_upload	u
+metal_vs_out32	u
 metal_wait_batch	u
 metal_wait_qos	u
 metal_watch	u

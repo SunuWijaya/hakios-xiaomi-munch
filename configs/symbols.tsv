@@ -196,7 +196,7 @@ DSU_DATA	arg	dsu_data	Storage and APFS	klu	(patch),hakios.ufs.c,init.c,ipainstal
 DSU_NEWFS	arg	dsu_newfs	Loader	l	loader.c	1 permits first-time formatting of a newly claimed DSU HFS+ data area. Default 0.
 DT_BUTTONS	arg	dt_buttons	Loader	lu	inject_prefs.c,loader.c	0 suppresses the loader's buttons and multi-touch nodes on Munch. Default 1.
 DT_SERIAL	arg	dt_serial	Loader	l	loader.c	
-EXEC_ENV	arg	exec_env	CPU, memory and boot	k	(patch)	
+EXEC_ENV	arg	exec_env	CPU, memory and boot	k	(patch)	Comma-separated NAME=VALUE pairs appended to every program's environment. The Munch kernel defaults to CA_FRAME_RATE_POLICY=2,CA_ACCEL_BACKING=0,CA_DISABLE_DETACHED=1; an exec_env on the line replaces the default whole. CA_DISABLE_DETACHED=1 keeps CoreAnimation from giving an app's full-screen CAMetalLayer a display layer of its own. Ported from xiongnemo/hakios-alioth 11a0db48.
 FB_BACK	arg	fb_back	GPU and display	kl	MiniIOMobileFramebuffer.cpp,loader.c	put this early in the payload command line
 FB_BACKLIGHT	arg	fb_backlight	GPU and display	ku	MiniIOMobileFramebuffer.cpp,inject.c,inject_sb.c,munch_dsi.c	
 FB_BEAM	arg	fb_beam	GPU and display	k	MiniIOMobileFramebuffer.cpp	frames written to the panel's memory whenever their beat comes, as before
@@ -415,6 +415,7 @@ METAL_GMEM_OFF	arg	metal_gmem_off	User space	u	HakiosMetalCA.m
 METAL_GMEM_SEARCH	arg	metal_gmem_search	User space	u	alioth_metal.m	
 METAL_GPU_T2T	arg	metal_gpu_t2t	User space	u	alioth_metal.m	
 METAL_GPU_TRACE	arg	metal_gpu_trace	User space	u	alioth_metal.m	
+METAL_HONEST_CAPS	arg	metal_honest_caps	User space	u	alioth_metal.m	On by default: 0 restores the earlier placeholder device capability answers; default answers NO for capabilities this driver does not implement and reports this process's own memory counts.
 METAL_INDEX_WALK	arg	metal_index_walk	User space	u	alioth_metal.m	
 METAL_IR3_THREADS	arg	metal_ir3_threads	User space	u	alioth_metal.m	
 METAL_KEEP_DESC	arg	metal_keep_desc	User space	u	alioth_metal.m	
@@ -423,6 +424,7 @@ METAL_LUMA_BOOST	arg	metal_luma_boost	User space	u	HakiosMetalCA.m
 METAL_M2V	arg	metal_m2v	User space	u	HakiosMetalCA.m	
 METAL_MEMORYLESS	arg	metal_memoryless	User space	u	alioth_metal.m	0 disables the Metal memoryless render-target capability. Default 1.
 METAL_MSAA_CLEAR	arg	metal_msaa_clear	User space	u	alioth_metal.m	
+METAL_NOCOPY	arg	metal_nocopy	User space	u	alioth_metal.m	On by default: 0 turns off serving -newBufferWithBytesNoCopy: and textures over its buffers or -newTextureWithBytesNoCopy: pages as mirrors filled before and written back after GPU use.
 METAL_NODEFER	arg	metal_nodefer	User space	u	alioth_metal.m	
 METAL_OUT_ONCE	arg	metal_out_once	User space	u	alioth_metal.m	Copies shader outputs out once when the shader stores them on multiple paths
 METAL_PLUGIN	arg	metal_plugin	GPU and display	ku	MiniIOMobileFramebuffer.cpp,alioth_metal_plugin.m	Let Apple's own Metal discovery find the port's driver through AliothMetal.bundle (default off)
@@ -430,10 +432,11 @@ METAL_PRESENT_AFTER_GPU	arg	metal_present_after_gpu	User space	u	alioth_metal.m	
 METAL_PROCS	arg	metal_procs	GPU and display	ku	MiniIOMobileFramebuffer.cpp,alioth_metal_plugin.m	With metal_plugin=1, system programs also given the device (comma-separated; never backboardd)
 METAL_PROFILE	arg	metal_profile	User space	u	alioth_metal.m	is refused by the kernel: the GPU cannot take such memory (alioth_drawable.m says which answer that is)
 METAL_PTR_SLOTS	arg	metal_ptr_slots	User space	u	alioth_metal.m	Translates pointers kept in locals and arrays of texture handles
+METAL_QUAD_HELPERS	arg	metal_quad_helpers	User space	u	alioth_metal.m	On by default: 0 turns off helper invocations for fragment stages that take derivatives (air_finalize.c fs_takes_derivatives).
 METAL_RUN_THREAD	arg	metal_run_thread	User space	u	alioth_metal.m	
 METAL_SKIP	arg	metal_skip	User space	u	HakiosMetalCA.m	
 METAL_SPEC_CONTROL	arg	metal_spec_control	User space	u	HakiosMetalCA.m	analyze the shader to specialize only on its control bytes
-METAL_SPLIT_LOCALS	arg	metal_split_locals	User space	u	alioth_metal.m	1 (off by default) makes each local array of a shader that is only loaded and stored as 32-bit words through its own element pointers an array of its own (uint[] or uvec4[]), instead of bytes of the one scratch block every local shared; ir3 keeps it in registers (up to 256 bytes) or as constant data, where scratch was private memory for every pixel. Part of the translation cache's key. Ported from xiongnemo/hakios-alioth a5b2ef66.
+METAL_SPLIT_LOCALS	arg	metal_split_locals	User space	u	alioth_metal.m	On by default since 2026-12-21 (`=0` turns it off): each local array of a shader that is only loaded and stored as 32-bit words through its own element pointers becomes an array of its own (uint[] or uvec4[]), instead of bytes of the one scratch block every local shared; ir3 keeps it in registers (up to 256 bytes) or as constant data, where scratch was private memory for every pixel. Part of the translation cache's key. Ported from xiongnemo/hakios-alioth a5b2ef66 and 11a0db48.
 METAL_STATE_STREAM	arg	metal_state_stream	User space	u	alioth_metal.m	freedreno streams a draw's state groups out of the submit's own BOs -- no BO reference and release per group, no table lookup for a BO it just
 METAL_STATS	arg	metal_stats	User space	u	alioth_metal.m	
 METAL_STRICT	arg	metal_strict	User space	u	alioth_metal.m	
@@ -443,7 +446,9 @@ METAL_TILE_RESOLVE	arg	metal_tile_resolve	User space	u	alioth_metal.m
 METAL_TILE_SKIP	arg	metal_tile_skip	User space	u	alioth_metal.m	
 METAL_TRACE	arg	metal_trace	User space	u	HakiosMetalCA.m	
 METAL_UBO_ALIGN	arg	metal_ubo_align	User space	u	alioth_metal.m	
+METAL_UBO_RANGE	arg	metal_ubo_range	User space	u	alioth_metal.m	On by default: 0 turns off copying a constant buffer no further than its shader reads.
 METAL_UPLOAD	arg	metal_upload	User space	u	alioth_metal.m	
+METAL_VS_OUT32	arg	metal_vs_out32	User space	u	alioth_metal.m	On by default: 0 leaves vertex stages' 16-bit outputs at 16 bits instead of storing them as 32 bits (air_finalize.c widen_vs_outputs16).
 METAL_WAIT_BATCH	arg	metal_wait_batch	User space	u	alioth_metal.m	the wait queue waits once for the newest fence of the buffers flushed so far and completes those
 METAL_WAIT_QOS	arg	metal_wait_qos	User space	u	alioth_metal.m	
 METAL_WATCH	arg	metal_watch	User space	u	inject.c	
