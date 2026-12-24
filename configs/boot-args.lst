@@ -422,6 +422,7 @@ metal_fd_trace	u
 metal_fd_vsc	u
 metal_few_hops	u
 metal_flutter	u
+metal_fp_contract	u
 metal_fps	u
 metal_gmem	u
 metal_gmem_draws	u
