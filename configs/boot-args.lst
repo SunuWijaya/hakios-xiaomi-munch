@@ -365,6 +365,7 @@ haptic_trim	k
 haptic_warm	k
 hdb_screen	k
 hfs_fpfs	k
+hkdrm_rd	u
 hv_wdt_pet	k
 hw	ku
 idle_set	k

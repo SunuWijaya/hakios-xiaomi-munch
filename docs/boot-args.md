@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **950 arguments**: 705 read by the kernel, 43 by the loader, 271 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **951 arguments**: 705 read by the kernel, 43 by the loader, 272 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -71,6 +71,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `haptic_bst_ignore` | 1 plays through a boost short circuit flag alone instead of resetting the haptic chip, as Android masks it (alioth eefbb2c). Default 0. |
 | `haptic_trim` | Override the Munch AW86927 resonance trim (0–63). Omit for the stock trim. |
 | `hfs_fpfs` | 0 disables the HFS+ and RAM sync-root compatibility and the two neutral VFS read replies. Default 1. |
+| `hkdrm_rd` | A process name part (off): diagnostic, for naming the packet a GPU hang stops at: every GPU submission of a process whose name contains one of the `NAME`s (Yamanote Rush: `YamanoteRush`) is written to its tmp directory as `hkrd-FENCE.rd` (freedreno's .rd format, as Mesa's cffdump and crashdec read it; FENCE is the kernel's number of the submission, the one its hang report says), the last 64 kept. Only what the GPU's command processor reads is in it: the submitted command buffers and what they point to (indirect buffers, draw-state groups), not shaders or other buffers. Every submission costs a file, so it is slower. Ported from xiongnemo/hakios-alioth 8bd5d7ff. |
 | `iokit_miss` | 0 suppresses the bounded IOKit missing-provider class census. Default 1. |
 | `keys_dark_ms` | Poll buttons every 20–100 ms while the panel is blanked. Omit for the normal interval. |
 | `lang` | Seed RAM preferences before launchd, for example zh-Hans or zh-Hant. Default is unset. |
@@ -854,7 +855,7 @@ On the upstream K40, the first three checks passed on December 10 (ready after 4
 | `ufs_probe` | LU | `init.c`, `loader.c` | `CONFIG_UFS_PROBE` |  |
 | `var_hfs_new` | LU | `init.c`, `loader.c` | `CONFIG_VAR_HFS_NEW` |  |
 
-## User space (321)
+## User space (322)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -923,6 +924,7 @@ On the upstream K40, the first three checks passed on December 10 (ready after 4
 | `gnss_seed_auth` | K | `hakios.munch_x55.c` | `CONFIG_GNSS_SEED_AUTH` |  |
 | `gnss_seed_for` | U | `gnss_feed.m` | `CONFIG_GNSS_SEED_FOR` |  |
 | `gnss_still` | U | `gnss_feed.m` | `CONFIG_GNSS_STILL` |  |
+| `hkdrm_rd` | U | `hakios.drm.c` | `CONFIG_HKDRM_RD` |  |
 | `idle_set` | K | `hakios.idle.h` | `CONFIG_IDLE_SET` |  |
 | `ioreport` | K | `MiniIOReport.cpp` | `CONFIG_IOREPORT` |  |
 | `ipa_inspect` | U | `ipa_inspect_boot.h` | `CONFIG_IPA_INSPECT` |  |

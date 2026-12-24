@@ -118,7 +118,8 @@ SET_BY = {
 
 def tracked(root):
     result = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--",
-                             "drivers", "devices", "socs", "xnu", "xnuloader", "userland/src", "wifi/lx/src"],
+                             "drivers", "devices", "socs", "xnu", "xnuloader", "userland/src", "wifi/lx/src",
+                             "tools/mesa/hakios-drm"],
                             cwd=root, capture_output=True)
     files = {os.fsdecode(p) for p in result.stdout.split(b"\0") if p}
     if not files:
@@ -170,7 +171,7 @@ def scan(root, keep=None):
         if f.startswith("xnuloader/") and f.endswith(".c"):
             for m in LOADER.finditer(text):
                 found[m.group(1)]["loader"].add(base)
-        if f.startswith("userland/src/"):
+        if f.startswith(("userland/src/", "tools/mesa/hakios-drm/")):
             for m in (*USER.finditer(text), *BOOT_VALUE.finditer(text), *WORD_ARG.finditer(text),
                       *BOOTARG_OFF.finditer(text)):
                 found[m.group(1)]["user"].add(base)
@@ -324,6 +325,7 @@ MUNCH_FEATURE_ARGS = {
     "metal_split_locals": "On by default since 2026-12-21 (`=0` turns it off): each local array of a shader that is only loaded and stored as 32-bit words through its own element pointers becomes an array of its own (uint[] or uvec4[]), instead of bytes of the one scratch block every local shared; ir3 keeps it in registers (up to 256 bytes) or as constant data, where scratch was private memory for every pixel. Part of the translation cache's key. Ported from xiongnemo/hakios-alioth a5b2ef66 and 11a0db48.",
     "metal_fp_contract": "1 (off by default) lets NIR fuse and reassociate Metal's fast-math float operators (nnan, ninf and nsz), leaving them inexact; contraction changes the last bit, so off by default. Part of the translation cache's key. Ported from xiongnemo/hakios-alioth 5080080a.",
     "metal_ptr_slots": "1 (off by default): the Metal translator takes a pointer kept in a local (its byte offset kept there, where it points remembered while translating) and arrays of textures (array<texture2d<T>, N> bound as N textures, an element chosen at run time). Since 2026-12-22 also when the local is reached through a function's pointer argument whose offset the call site knows: a struct of device pointers built in a local and passed to a function of the module, where the pointers are read back. Corpus with the phone's switches: 8,588 -> 9,063 translated (144 by the same day's store through a chosen pointer, 331 through a known offset); none lost. Ported from xiongnemo/hakios-alioth 3e3f76d9.",
+    "hkdrm_rd": "A process name part (off): diagnostic, for naming the packet a GPU hang stops at: every GPU submission of a process whose name contains one of the `NAME`s (Yamanote Rush: `YamanoteRush`) is written to its tmp directory as `hkrd-FENCE.rd` (freedreno's .rd format, as Mesa's cffdump and crashdec read it; FENCE is the kernel's number of the submission, the one its hang report says), the last 64 kept. Only what the GPU's command processor reads is in it: the submitted command buffers and what they point to (indirect buffers, draw-state groups), not shaders or other buffers. Every submission costs a file, so it is slower. Ported from xiongnemo/hakios-alioth 8bd5d7ff.",
     "metal_gpu_times": "The default since 2026-12-23: GPUStartTime / GPUEndTime from the GPU's own clock (its 19.2 MHz always-on counter, through HakiosGPU's kHakiosFenceTimes and rwa_fence_wait_times); metal_gpu_times=0 gives the host's times, as before. While on, every command buffer's work goes to the kernel at its commit (as metal_submit_now=1), so one submission is one command buffer; the driver turns the ticks into mach time with an offset learnt from when buffers are seen done (the smallest gap; learnt again if the GPU's counter starts over). Graphics gate 1222-225802 with it on: metal.gputime passes, metal.stress longest GPU time 70 -> 35 ms, Scene gpu_span p95 16.4 -> 14.5 ms. Ported from xiongnemo/hakios-alioth 2ffaaa81 and 309ab7fa.",
     "metal_ds_real": "1 (off by default); metal_tile_depth=0 is the same switch under its older name: a memoryless multisample depth/stencil texture gets a real texture of all its samples instead of a one-sample texture used as N samples in the GPU's tiles only. The tile-only one has nowhere to keep its samples, nor its separate stencil plane, when freedreno ends the pass's batch partway and the next batch loads it back from one sample. Colour attachments stay resolved in the tiles. A candidate fix for issue #11's satellite tiles. Ported from xiongnemo/hakios-alioth 67d1495c.",
     "metal_zero_new": "1 (off by default): new textures and buffers read as zeros before their first write, as Apple's do: a texture of -newTextureWithDescriptor: is cleared by the GPU when made (Gallium's clear_texture, or a map for compressed formats), a buffer of -newBufferWithLength: is zeroed by the processor. Not covered: memoryless textures, textures over IOSurfaces or over buffers, no-copy buffers and -newBufferWithBytes:. A candidate fix for wrong strips at a scene start (issue #11). Ported from xiongnemo/hakios-alioth 67d1495c.",
