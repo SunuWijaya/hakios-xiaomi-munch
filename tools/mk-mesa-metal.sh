@@ -38,6 +38,7 @@ if [ ! -d mesa-$VERSION ] || [ "$(cat mesa-$VERSION/.hakios-patches 2>/dev/null)
 	# (2026-12-22: retried, and said when it fails -- a failed download used to end the build without a word under
 	# set -e, the kit's "the user space did not build" with an empty log)
 	[ -f mesa-$VERSION.tar.xz ] || cp "$ROOT/xnu-deps/build/mesa/mesa-$VERSION.tar.xz" . 2>/dev/null ||
+		{ [ -n "$MESA_ARCHIVE_DIR" ] && cp "$MESA_ARCHIVE_DIR/mesa-$VERSION.tar.xz" . 2>/dev/null; } ||
 		curl -sSL --fail --retry 3 --retry-delay 10 --retry-all-errors -o mesa-$VERSION.tar.xz \
 			https://archive.mesa3d.org/mesa-$VERSION.tar.xz ||
 		{ echo "mk-mesa-metal.sh: mesa-$VERSION.tar.xz could not be downloaded"; exit 1; }

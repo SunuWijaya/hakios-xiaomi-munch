@@ -30,7 +30,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/dl
-          key: munch-dev-7z2501-toolchain210562a-v1
+          key: munch-dev-7z2501-toolchain210562a-mesa2507-v1
       - name: Build packages
         run: |
           sudo apt-get update -qq
@@ -59,12 +59,24 @@ jobs:
           git clone --quiet --filter=blob:none --sparse --depth 1 https://github.com/theos/sdks "$THEOS/sdk-src"
           git -C "$THEOS/sdk-src" sparse-checkout set iPhoneOS16.5.sdk
           ln -s ../sdk-src/iPhoneOS16.5.sdk "$THEOS/sdks/iPhoneOS16.5.sdk"
+      # (2026-12-22) the Mesa archive too: every run downloaded it from archive.mesa3d.org, and a failed download ended
+      # the build without a word (w22-toon, w22-flathalf, w22-oldmeta); MESA_ARCHIVE_DIR hands it to tools/mk-mesa.sh
+      - name: The Mesa archive
+        run: |
+          v=$(sed -n 's/^VERSION=//p' tools/mk-mesa.sh)
+          s=$(sed -n 's/^SHA256=//p' tools/mk-mesa.sh)
+          f=$HOME/dl/mesa-$v.tar.xz
+          if ! { [ -s "$f" ] && echo "$s  $f" | sha256sum -c --quiet; }; then
+            curl -fsSL --retry 5 --retry-delay 15 --retry-all-errors -o "$f" https://archive.mesa3d.org/mesa-$v.tar.xz
+            echo "$s  $f" | sha256sum -c --quiet
+          fi
+          echo "MESA_ARCHIVE_DIR=$HOME/dl" >> "$GITHUB_ENV"
       - name: Save tool downloads
         if: steps.downloads.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: ~/dl
-          key: munch-dev-7z2501-toolchain210562a-v1
+          key: munch-dev-7z2501-toolchain210562a-mesa2507-v1
       - name: Build ldid
         run: |
           git init -q /tmp/ldid
