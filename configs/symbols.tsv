@@ -206,6 +206,7 @@ FB_CA_HZ	arg	fb_ca_hz	GPU and display	k	MiniIOMobileFramebuffer.cpp	the refresh 
 FB_CLEAR_SYNC	arg	fb_clear_sync	GPU and display	k	MiniIOMobileFramebuffer.cpp	compose a cleared layer on black before publishing the remaining layers (default 0)
 FB_CMD_SYNC	arg	fb_cmd_sync	GPU and display	k	MiniIOMobileFramebuffer.cpp	stage single-buffer Munch composition and wait for a command-mode copy window (default 0)
 FB_COLOR	arg	fb_color	GPU and display	k	MiniIOMobileFramebuffer.cpp	iOS color transforms on Munch. If the PCC probe fails, use composition. fb_color=2 forces composition.
+FB_COMPOSE	arg	fb_compose	GPU and display	k	MiniIOMobileFramebuffer.cpp	1 puts a frame of two whole-display layers -- an app's full-screen CAMetalLayer under CoreAnimation's own frame -- into the panel's memory in one pass: each pixel written once, layer 1 blended over layer 0 only where it has something to show, the panel's memory never read back. Includes fb_layers_up=1. Off by default. A line every 5 s reports frames of two layers and what fb_compose did. Ported from xiongnemo/hakios-alioth 19a9ab8f.
 FB_CORNER	arg	fb_corner	GPU and display	k	MiniIOMobileFramebuffer.cpp	
 FB_DIFF	arg	fb_diff	GPU and display	k	MiniIOMobileFramebuffer.cpp	which pixels of the panel each frame changed (it costs: the panel's memory is slow to read)
 FB_DIRECT	arg	fb_direct	GPU and display	kl	MiniIOMobileFramebuffer.cpp,loader.c	

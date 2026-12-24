@@ -4,11 +4,12 @@
 # the kernel's files are laid out in a scratch directory, as committed (default) or as they are in the working tree.
 
 HT_ROOT=$(cd "$HERE/../../.." && pwd)
-HT_TESTS="psci_sleep_test gic_v3_irq_test buttons_test cpufreq_sleep_test battery_time_test lowbatt_test"
+HT_TESTS="psci_sleep_test gic_v3_irq_test buttons_test cpufreq_sleep_test battery_time_test lowbatt_test fb_compose_test"
 HT_SOURCES="xnu/files/osfmk/arm64/psci_smp.c xnu/files/osfmk/arm64/psci_smp.h xnu/files/osfmk/arm64/gic_v3_irq.c
 	drivers/input/hakios.buttons.c drivers/power/hakios.cpufreq.c drivers/power/hakios.battery.cpp
 	drivers/power/hakios.lowbatt.c
-	xnu/files/bsd/sys/hakios.input.h xnu/files/bsd/sys/hakios.version.h"
+	xnu/files/bsd/sys/hakios.input.h xnu/files/bsd/sys/hakios.version.h
+	xnu/files/iokit/Kernel/MiniFBCompose.h"
 HT_DSU_SOURCES="xnuloader/dsu_place.c xnuloader/dsu_sha256.h"
 HT_CP_SOURCES="devices/munch/drivers/power/hakios.munch_cp.c devices/munch/drivers/power/hakios.munch_pd.c
 	xnu/files/bsd/sys/hakios.munch_cp.h"

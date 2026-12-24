@@ -7,7 +7,8 @@
 #
 #   bash devices/munch/hosttests/mutate.sh [--worktree | --rev REV] TEST FILE OLD NEW
 #
-#   TEST     psci_sleep_test, gic_v3_irq_test, buttons_test, cpufreq_sleep_test, battery_time_test, lowbatt_test
+#   TEST     psci_sleep_test, gic_v3_irq_test, buttons_test, cpufreq_sleep_test, battery_time_test, lowbatt_test,
+#            fb_compose_test
 #   FILE     a repository-relative path, such as xnu/files/osfmk/arm64/psci_smp.c
 #   OLD NEW  the text to replace (its first occurrence) and what to put there
 #

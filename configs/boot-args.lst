@@ -215,6 +215,7 @@ fb_ca_hz	k
 fb_clear_sync	k
 fb_cmd_sync	k
 fb_color	k
+fb_compose	k
 fb_corner	k
 fb_diff	k
 fb_direct	kl

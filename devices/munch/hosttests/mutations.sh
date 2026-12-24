@@ -254,3 +254,19 @@ m lowbatt_test $F 'lowbatt_force_s = value;' '' \
 	'lowbatt_force_s= ignored'
 m lowbatt_test $F $'\thakios_var_save_on_return();' '' \
 	'the way out forced without the data volume synced'
+
+F=xnu/files/iokit/Kernel/MiniFBCompose.h
+m fb_compose_test $F 'while ((row[hi - 1] & FBC_ALPHA) == 0) {' 'while (hi > lo + 1 && (row[hi - 2] & FBC_ALPHA) == 0) {' \
+	'the last pixel of a row with alpha not counted (the right edge of an overlay cut off)'
+m fb_compose_test $F 'hi -= 8;' 'hi -= 9;' \
+	'the blocks from the right skip a pixel they did not look at'
+m fb_compose_test $F 's.opaque = (all & FBC_ALPHA) == FBC_ALPHA;' 's.opaque = 1;' \
+	'a row with something all along taken for opaque (layer 0 left out under see-through pixels)'
+m fb_compose_test $F 'uint32_t r = filter ? 1 : 0;' 'uint32_t r = 0;' \
+	'bilinear: the panel column whose second sample is in an overlay not blended'
+m fb_compose_test $F 's.opaque = s.opaque && t->opaque;' '' \
+	'bilinear: a row mixed with a see-through one taken for opaque'
+m fb_compose_test $F 'if (t->lo < t->hi) {' 'if (0) {' \
+	'bilinear: the next source row of layer 1 not looked at (a speck in it not blended)'
+m fb_compose_test $F 'for (x = x0; x < x1; x++) {' 'for (x = x0 + 1; x < x1; x++) {' \
+	'the first pixel over layer 0 not written (the panel memory keeps the frame before)'

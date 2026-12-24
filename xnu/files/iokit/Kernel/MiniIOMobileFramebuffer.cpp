@@ -58,6 +58,7 @@ extern struct vc_info vinfo;            /* the boot framebuffer, as the text con
 
 #include "MiniIOSurface.h"
 #include "MiniFBStats.h"
+#include "MiniFBCompose.h"      /* blend(), sample_at(), pixel_over(), and fb_compose's rows (2026-12-21) */
 
 extern "C" void hakios_tl(const char * format, ...) __printflike(1, 2);
 extern "C" bool hakios_soc_is(const char * soc);
@@ -879,6 +880,26 @@ public:
 	uint64_t        fJobBegan;
 	uint16_t        fJobChunks[8], fJobStartUs[8];
 	void record(MiniIOSurface * s);
+	bool blendRows(uint32_t n);
+	void runJob(const struct RowJob * job);
+	/* (2026-12-21) fb_compose=1: two whole-display layers in one pass (drawPair()) */
+	void pairRows(const struct RowJob * job, int32_t y0, int32_t y1, uint32_t * blendRow);
+	bool pairable(const uint8_t * swap, MiniIOSurface ** surfaces);
+	void drawPair(MiniIOSurface * s0, MiniIOSurface * s1);
+	struct fbc_span * fSpans;               /* what each row of layer 1 has to show (fHeight of them), as last looked over */
+	bool            fSpanValid;
+	uint32_t        fSpanSid, fSpanGen, fSpanSeed, fSpanAge;        /* ... of which surface, swap, seed; frames since */
+	uint32_t        fLayer1Gen;             /* swaps that gave layer 1 (present(), fSwapLock) */
+	uint32_t        fSwapGen1[SWAP_QUEUE];  /* ... as each queued swap came */
+	uint32_t        fShowGen1;              /* ... as the swap being shown came (presenter) */
+	/* every five seconds: frames of two layers (an application's under CoreAnimation's frame), how often the frames went
+	 * from one layer to two or back, swaps that gave layer 1; fb_compose's frames, its look-overs and their time, rows */
+	uint32_t        fStatTwo, fStatFlips, fLastLayerBits, fStatPair, fStatLooks;
+	volatile SInt32 fStatLayer1New;
+	uint64_t        fStatLookNs;
+	volatile SInt32 fPairRowsOver, fPairRowsTop;
+	uint32_t        fPairLogged;
+	bool            fPairWas;               /* (the frame before was drawPair()'s) */
 };
 
 OSDefineMetaClassAndStructors(IOMobileFramebuffer, IOService);
@@ -1627,14 +1648,14 @@ hdbFramebuffer SYSCTL_HANDLER_ARGS
 SYSCTL_PROC(_kern_hakios, OID_AUTO, hdb_framebuffer, CTLTYPE_OPAQUE | CTLFLAG_RD | CTLFLAG_LOCKED,
     NULL, 0, hdbFramebuffer, "S,hdb_framebuffer", "debug snapshot of the confirmed scan-out source");
 
-/* Layer 0's surface of the display's size, all of it shown over all of the display. */
+/* Layer 0's (or `layer`'s) surface of the display's size, all of it shown over all of the display. */
 static bool
-wholeDisplay(const uint8_t * swap, MiniIOSurface * s, uint32_t width, uint32_t height)
+wholeDisplay(const uint8_t * swap, MiniIOSurface * s, uint32_t width, uint32_t height, unsigned layer = 0)
 {
 	int32_t src[4], dst[4];
 
-	memcpy(src, swap + SWAP_SOURCE(0), sizeof(src));
-	memcpy(dst, swap + SWAP_DEST(0), sizeof(dst));
+	memcpy(src, swap + SWAP_SOURCE(layer), sizeof(src));
+	memcpy(dst, swap + SWAP_DEST(layer), sizeof(dst));
 	return s != NULL && s->info.width == width && s->info.height == height && s->info.bytesPerElement == 4 &&
 	       s->info.planeCount == 0 &&
 	       !(src[2] > 0 && (src[0] != 0 || src[1] != 0 || (uint32_t) src[2] != width || (uint32_t) src[3] != height)) &&
@@ -1698,12 +1719,43 @@ IOMobileFramebuffer::opaqueTopCandidate(const uint8_t * swap, MiniIOSurface * s)
  */
 static TUNABLE(uint32_t, gLayersUp, "fb_layers_up", 0);
 
+/*
+ * (the K40's, 2026-12-21) fb_compose=1 (off by default; it includes fb_layers_up=1): a frame of two layers of the
+ * display's size -- an application's full-screen CAMetalLayer as layer 0, CoreAnimation's frame over it as layer 1 -- is
+ * put into the panel's memory in ONE pass, each panel row written once with what it is to show, layer 1 blended over
+ * layer 0 only where it has something to show (MiniFBCompose.h, drawPair()).
+ *
+ * Which way up: QuartzCore (iOS 16.5) gives a layer the display's own plane ("detaches" it, CA::OGL::detach_contents)
+ * only when it is opaque and it clears its own frame above it: layer 1 goes over layer 0, the fb_layers_up order.
+ * Yamanote Rush (Unity) on the phone: CoreAnimation goes between such two-layer swaps and swaps of its frame alone; in
+ * the order of the default the AssistiveTouch dot and the home indicator, in layer 1, went away under an opaque
+ * layer 0 (topHides()) and came back in the frames of one layer.
+ *
+ * Why fb_layers_up=1 alone was no good: 240 ms a frame, 3 frames a second, and the dot and the home bar still blinking
+ * (the blend read the panel's write-combined memory back, uncached, pixel by pixel; and the panel was sent the buffer
+ * while it was being drawn into: first the game without them, then with them). Here nothing of the panel's memory is
+ * read, and each pixel of it is written once, with what it is to show. Layer 1 is looked over with the fb_threads
+ * helpers when it may have changed (another surface, a swap that gave it, its seed, SPAN_MAX_AGE frames) and its rows'
+ * extents kept in between.
+ *
+ * (The other way out: CoreAnimation composing the game into its own frame. QuartzCore has a switch for it in the
+ * environment, CA_DISABLE_DETACHED=1, read by CADefaultsGetInt() -- getenv() -- in every build; the kernel's boot-arg
+ * exec_env= puts it in every program's environment.)
+ */
+static TUNABLE(uint32_t, gCompose, "fb_compose", 0);
+
+static inline bool
+layersUp(void)
+{
+	return gLayersUp != 0 || gCompose != 0;
+}
+
 /* CoreAnimation can put a full-screen CAMetalLayer or CAEAGLLayer above its own frame. */
 bool
 IOMobileFramebuffer::topHides(const uint8_t * swap, MiniIOSurface * s)
 {
-	if (gLayersUp != 0) {
-		return false;           /* (fb_layers_up: layer 0 is the bottom one, nothing is under it) */
+	if (layersUp()) {
+		return false;           /* (fb_layers_up, fb_compose: layer 0 is the bottom one, nothing is under it) */
 	}
 	return opaqueTopCandidate(swap, s) && surfaceOpaque(s);
 }
@@ -1843,29 +1895,7 @@ IOMobileFramebuffer::defaultSurface(void)
 	return fDefaultSurface;
 }
 
-/*
- * Two pixels mixed: `w` of 256 of the second. Two of the four channels at a time, in one word.
- */
-static inline uint32_t
-blend(uint32_t a, uint32_t b, uint32_t w)
-{
-	uint32_t rb = ((a & 0xff00ff) * (256 - w) + (b & 0xff00ff) * w) >> 8 & 0xff00ff;
-	uint32_t ga = ((a >> 8 & 0xff00ff) * (256 - w) + (b >> 8 & 0xff00ff) * w) & 0xff00ff00;
-
-	return rb | ga;
-}
-
-/*
- * Where the middle of the `i`th of `out` pixels falls among `in` of them, in 256ths of a pixel,
- * kept within the first and the last.
- */
-static inline int64_t
-sample_at(int64_t i, int64_t in, int64_t out)
-{
-	int64_t at = ((2 * i + 1) * in - out) * 128 / out;
-
-	return at < 0 ? 0 : at > (in - 1) * 256 ? (in - 1) * 256 : at;
-}
+/* (blend(), sample_at(): MiniFBCompose.h) */
 
 /*
  * The rows of one layer, from `y0` to `y1` (panel rows), as drawLayer() has worked them out:
@@ -1882,26 +1912,17 @@ struct RowJob {
 	int32_t         ry0, ry1;       /* the rows of the rectangle that are on the panel: all that is looked at, whatever its size */
 	bool            filter, unscaled, over, dynamic;
 	uint64_t        scan;           /* fb_beam: when the scan that is to show the frame begins (0: write at once) */
+	/* (2026-12-21, fb_compose=1) what the rows are: one layer (drawRows()), two in one pass, or layer 1 looked over (pairRows()) */
+	uint8_t         kind;
+	const uint8_t * pixels1;                /* (two layers) layer 1's, over `pixels` */
+	uint32_t        stride1;
+	struct fbc_span * spans;                /* ... and what each of its rows has to show (source rows: looked over) */
 };
+#define ROWS_LAYER      0
+#define ROWS_PAIR       1
+#define ROWS_LOOK       2
 
-/* Premultiplied source-over for CoreAnimation layers above a drawable. */
-static inline uint32_t
-pixel_over(uint32_t s, uint32_t d)
-{
-	uint32_t ia = 255 - (s >> 24), rb, ag;
-
-	if (ia == 0) {
-		return s;
-	}
-	if (ia == 255) {
-		return d;               /* (alpha 0: nothing of it) */
-	}
-	rb = (d & 0x00ff00ff) * ia;
-	ag = ((d >> 8) & 0x00ff00ff) * ia;
-	rb = ((rb + 0x00800080 + ((rb >> 8) & 0x00ff00ff)) >> 8) & 0x00ff00ff;
-	ag = (ag + 0x00800080 + ((ag >> 8) & 0x00ff00ff)) & 0xff00ff00;
-	return s + (rb | ag);
-}
+/* (pixel_over(): MiniFBCompose.h) */
 
 
 void
@@ -2046,7 +2067,11 @@ IOMobileFramebuffer::takeRows(const RowJob * job, uint32_t * blendRow, unsigned 
 
 			fJobStartUs[drawer] = (uint16_t) MIN(start, UINT16_MAX);
 		}
-		drawRows(job, y, y + MIN(ROW_CHUNK, job->ry1 - y), blendRow);
+		if (job->kind == ROWS_LAYER) {
+			drawRows(job, y, y + MIN(ROW_CHUNK, job->ry1 - y), blendRow);
+		} else {
+			pairRows(job, y, y + MIN(ROW_CHUNK, job->ry1 - y), blendRow);
+		}
 	}
 	if (gTouchLat) {
 		fJobChunks[drawer] = chunks;
@@ -2070,7 +2095,11 @@ IOMobileFramebuffer::drawRowBand(const RowJob * job, uint32_t * blendRow, unsign
 		fJobStartUs[drawer] = (uint16_t) MIN(start, UINT16_MAX);
 		fJobChunks[drawer] = 1;
 	}
-	drawRows(job, y0, y1, blendRow);
+	if (job->kind == ROWS_LAYER) {
+		drawRows(job, y0, y1, blendRow);
+	} else {
+		pairRows(job, y0, y1, blendRow);
+	}
 	beamShareDone(job, drawer, y0, y1, began);
 	return began;
 }
@@ -2483,52 +2512,11 @@ IOMobileFramebuffer::drawLayer(MiniIOSurface * s, const int32_t * src, const int
 	}
 	prepareBack(!over && !fDiff && px0 <= 0 && py0 <= 0 && px1 >= (int32_t) fPanelWidth && py1 >= (int32_t) fPanelHeight);
 	/* (blending, a row of the picture mixed from two: room for it, for every one who draws rows) */
-	if (filter && fBlendRowSize < (uint32_t) sw) {
-		if (fBlendRow != NULL) {
-			IODelete(fBlendRow, uint32_t, fBlendRowSize);
-		}
-		for (unsigned i = 0; i + 1 < fThreads; i++) {
-			if (fHelperBlend[i] != NULL) {
-				IODelete(fHelperBlend[i], uint32_t, fBlendRowSize);
-			}
-		}
-		fBlendRowSize = (uint32_t) sw;
-		fBlendRow = IONew(uint32_t, fBlendRowSize);
-		bool allocated = fBlendRow != NULL;
-
-		for (unsigned i = 0; i + 1 < fThreads; i++) {
-			fHelperBlend[i] = IONew(uint32_t, fBlendRowSize);
-			allocated = allocated && fHelperBlend[i] != NULL;
-		}
-		if (!allocated) {
-			/* every array that did get made is given back at the size it was made with, so that no later growth frees one with the wrong size */
-			if (fBlendRow != NULL) {
-				IODelete(fBlendRow, uint32_t, fBlendRowSize);
-				fBlendRow = NULL;
-			}
-			for (unsigned i = 0; i + 1 < fThreads; i++) {
-				if (fHelperBlend[i] != NULL) {
-					IODelete(fHelperBlend[i], uint32_t, fBlendRowSize);
-					fHelperBlend[i] = NULL;
-				}
-			}
-			fBlendRowSize = 0;
-		}
-	}
-	filter = filter && fBlendRow != NULL;
+	filter = filter && blendRows((uint32_t) sw);
 	/* which pixel of a source row each pixel of a panel row takes: worked out once, not 2.6 million times */
 	cx0 = px0 < 0 ? 0 : px0;
 	cx1 = (uint32_t) px1 > fPanelWidth ? (int32_t) fPanelWidth : px1;
-	for (int32_t x = cx0; x < cx1; x++) {
-		if (filter) {
-			int64_t at = sample_at(x - px0, sw, px1 - px0);
-
-			fColumn[x] = (uint32_t) (at >> 8);              /* (in the blended row: from sx on) */
-			fColumnWeight[x] = (uint16_t) (fColumn[x] + 1 < (uint32_t) sw ? at & 255 : 0);
-		} else {
-			fColumn[x] = (uint32_t) (sx + (int64_t) (x - px0) * sw / (px1 - px0));
-		}
-	}
+	fbc_columns(fColumn, fColumnWeight, cx0, cx1, px0, px1, sx, sw, filter);
 	job.pixels = s->readPixels();
 	job.stride = s->info.bytesPerRow;
 	job.sx = sx;
@@ -2549,29 +2537,88 @@ IOMobileFramebuffer::drawLayer(MiniIOSurface * s, const int32_t * src, const int
 	job.unscaled = px1 - px0 == sw && py1 - py0 == sh && px0 >= 0 && (uint32_t) px1 <= fPanelWidth;
 	job.scan = fSettling ? 0 : fBeamScan;
 	job.dynamic = gRows && job.scan == 0;
+	job.kind = ROWS_LAYER;
+	job.pixels1 = NULL;
+	job.stride1 = 0;
+	job.spans = NULL;
+	runJob(&job);
+	return true;
+}
+
+/*
+ * Room for blending, `n` pixels for every one who draws rows (a row of the picture mixed from two; fb_compose: two
+ * such rows). False, and none at all, if the memory is not there.
+ */
+bool
+IOMobileFramebuffer::blendRows(uint32_t n)
+{
+	if (fBlendRowSize >= n) {
+		return fBlendRow != NULL;
+	}
+	if (fBlendRow != NULL) {
+		IODelete(fBlendRow, uint32_t, fBlendRowSize);
+	}
+	for (unsigned i = 0; i + 1 < fThreads; i++) {
+		if (fHelperBlend[i] != NULL) {
+			IODelete(fHelperBlend[i], uint32_t, fBlendRowSize);
+		}
+	}
+	fBlendRowSize = n;
+	fBlendRow = IONew(uint32_t, fBlendRowSize);
+	bool allocated = fBlendRow != NULL;
+
+	for (unsigned i = 0; i + 1 < fThreads; i++) {
+		fHelperBlend[i] = IONew(uint32_t, fBlendRowSize);
+		allocated = allocated && fHelperBlend[i] != NULL;
+	}
+	if (!allocated) {
+		/* every array that did get made is given back at the size it was made with, so that no later growth frees one with the wrong size */
+		if (fBlendRow != NULL) {
+			IODelete(fBlendRow, uint32_t, fBlendRowSize);
+			fBlendRow = NULL;
+		}
+		for (unsigned i = 0; i + 1 < fThreads; i++) {
+			if (fHelperBlend[i] != NULL) {
+				IODelete(fHelperBlend[i], uint32_t, fBlendRowSize);
+				fHelperBlend[i] = NULL;
+			}
+		}
+		fBlendRowSize = 0;
+	}
+	return fBlendRow != NULL;
+}
+
+/* A job's rows, py0 to py1: by this thread alone, or shared out with the helpers (fb_threads). */
+void
+IOMobileFramebuffer::runJob(const RowJob * job)
+{
 	if (gTouchLat) {
 		fJobBegan = mach_absolute_time();
 		bzero(fJobChunks, sizeof(fJobChunks));
 		bzero(fJobStartUs, sizeof(fJobStartUs));
 	}
 	if (fThreads <= 1 || fDiff || __atomic_load_n(&fHelpersStarted, __ATOMIC_ACQUIRE) + 1 < fThreads) {
-		drawRows(&job, job.ry0, job.ry1, fBlendRow);
-		if (gTouchLat && job.ry0 < job.ry1) {
+		if (job->kind == ROWS_LAYER) {
+			drawRows(job, job->ry0, job->ry1, fBlendRow);
+		} else {
+			pairRows(job, job->ry0, job->ry1, fBlendRow);
+		}
+		if (gTouchLat && job->ry0 < job->ry1) {
 			fJobChunks[0] = 1;
 		}
-		return true;
+		return;
 	}
 	IOLockLock(fHelperLock);
-	fHelperJob = &job;
-	fRowNext = job.ry0;
+	fHelperJob = job;
+	fRowNext = job->ry0;
 	fHelpersBusy = fThreads - 1;
 	fHelperGeneration++;
 	IOLockWakeup(fHelperLock, &fHelperGeneration, false);
 	IOLockUnlock(fHelperLock);
-	if (job.dynamic) {
-		takeRows(&job, fBlendRow, 0);
+	if (job->dynamic) {
+		takeRows(job, fBlendRow, 0);
 	} else {
-		uint64_t wrote = drawRowBand(&job, fBlendRow, 0);
+		uint64_t wrote = drawRowBand(job, fBlendRow, 0);
 
 		wrote = mach_absolute_time() - wrote;
 		/* (on the average, lately: one preempted now and then is no reason to give up a scan every time) */
@@ -2582,7 +2629,131 @@ IOMobileFramebuffer::drawLayer(MiniIOSurface * s, const int32_t * src, const int
 		IOLockSleep(fHelperLock, &fHelpersBusy, THREAD_UNINT);
 	}
 	IOLockUnlock(fHelperLock);
-	return true;
+}
+
+/*
+ * (fb_compose=1) The rows of a two-layer job: ROWS_LOOK, rows of layer 1 looked over for what they have to show
+ * (fbc_scan_row(); `y` are its own rows); ROWS_PAIR, panel rows of both layers at once (fbc_pair_row()), each drawer
+ * with two rows of blending of its own.
+ */
+void
+IOMobileFramebuffer::pairRows(const RowJob * job, int32_t y0, int32_t y1, uint32_t * blendRow)
+{
+	SInt32 over = 0, top = 0;
+
+	if (job->kind == ROWS_LOOK) {
+		for (int32_t y = y0; y < y1; y++) {
+			job->spans[y] = fbc_scan_row((const uint32_t *) (job->pixels1 + (size_t) y * job->stride1), (uint32_t) job->sw);
+		}
+		return;
+	}
+	for (int32_t y = y0; y < y1; y++) {
+		uint32_t * to;
+		int64_t at;
+		int done;
+
+		if (y < 0 || (uint32_t) y >= fPanelHeight) {
+			continue;
+		}
+		at = job->filter ? sample_at(y - job->py0, job->sh, job->py1 - job->py0) :
+		    ((int64_t) (y - job->py0) * job->sh / (job->py1 - job->py0)) << 8;
+		to = (uint32_t *) (fBase + (size_t) y * fRowBytes);
+		done = fbc_pair_row(to, job->cx0, job->cx1, fColumn, fColumnWeight, job->filter, job->pixels, job->stride,
+		    job->pixels1, job->stride1, (uint32_t) job->sw, (uint32_t) job->sh, at, job->spans, blendRow,
+		    blendRow != NULL ? blendRow + job->sw : NULL);
+		over += done == FBC_ROW_OVER;
+		top += done == FBC_ROW_TOP;
+	}
+	__atomic_fetch_add(&fPairRowsOver, over, __ATOMIC_RELAXED);
+	__atomic_fetch_add(&fPairRowsTop, top, __ATOMIC_RELAXED);
+}
+
+/*
+ * (fb_compose=1) Whether this swap's frame is two layers drawPair() can put on the panel: surfaces in layers 0 and 1
+ * only, both of the display's size, 32 bits a pixel, shown whole over the whole display, every row in its memory.
+ */
+#define SPAN_MAX_AGE    60      /* (fb_compose) layer 1 looked over again at least every so many frames, whatever else */
+
+bool
+IOMobileFramebuffer::pairable(const uint8_t * swap, MiniIOSurface ** surfaces)
+{
+	if (gCompose == 0 || fDiff || fWidth == 0 || fWidth >= 65536 || fHeight == 0 || fPanelWidth == 0 || fPanelHeight == 0 ||
+	    swapWord(swap, SWAP_SURFACE(2)) != 0 || swapWord(swap, SWAP_SURFACE(3)) != 0) {
+		return false;
+	}
+	for (unsigned layer = 0; layer < 2; layer++) {
+		MiniIOSurface * s = surfaces[layer];
+
+		if (s == NULL || swapWord(swap, SWAP_SURFACE(layer)) == 0 || !wholeDisplay(swap, s, fWidth, fHeight, layer) ||
+		    (uint64_t) s->info.offset + (uint64_t) (fHeight - 1) * s->info.bytesPerRow + (uint64_t) fWidth * 4 >
+		    s->info.allocSize) {
+			return false;
+		}
+	}
+	if (fSpans == NULL) {
+		fSpans = IONewZero(struct fbc_span, fHeight);
+	}
+	return fSpans != NULL;
+}
+
+/*
+ * (fb_compose=1) Two layers of the display's size, layer 1 (CoreAnimation's frame) over layer 0 (an application's
+ * layer), into the panel's memory in one pass: every panel row written once, with what it is to show (fbc_pair_row()).
+ * What layer 1 has to show, row by row, is looked over when it may have changed -- another surface, a swap since that
+ * gave layer 1 (fShowGen1), its seed moved, or SPAN_MAX_AGE frames -- and kept otherwise: a game's frames come as
+ * swaps of layer 0 alone, the frame over them the same for many of them.
+ */
+void
+IOMobileFramebuffer::drawPair(MiniIOSurface * s0, MiniIOSurface * s1)
+{
+	RowJob job;
+	uint32_t sw = fWidth, sh = fHeight, seed = s1->shared() != NULL ? s1->shared()->seed : 0;
+	bool filter = gFilter != 0 && blendRows(2 * sw);
+	bool look = !fSpanValid || s1->sid != fSpanSid || fShowGen1 != fSpanGen || seed != fSpanSeed || fSpanAge >= SPAN_MAX_AGE;
+
+	bzero(&job, sizeof(job));
+	prepareBack(true);
+	cmdRows(0, fPanelHeight);
+	fbc_columns(fColumn, fColumnWeight, 0, (int32_t) fPanelWidth, 0, (int32_t) fPanelWidth, 0, (int32_t) sw, filter);
+	job.sw = (int32_t) sw;
+	job.sh = (int32_t) sh;
+	job.stride1 = s1->info.bytesPerRow;
+	job.spans = fSpans;
+	job.scan = fSettling ? 0 : fBeamScan;
+	job.dynamic = gRows && job.scan == 0;
+	if (look) {
+		uint64_t began = mach_absolute_time(), ns;
+
+		job.pixels1 = s1->readPixels();         /* (a slot's lines dropped first: what the GPU drew is what is read) */
+		job.kind = ROWS_LOOK;
+		job.py0 = job.ry0 = 0;
+		job.py1 = job.ry1 = (int32_t) sh;
+		runJob(&job);
+		fSpanValid = true;
+		fSpanSid = s1->sid;
+		fSpanGen = fShowGen1;
+		fSpanSeed = seed;
+		fSpanAge = 0;
+		absolutetime_to_nanoseconds(mach_absolute_time() - began, &ns);
+		fStatLooks++;
+		fStatLookNs += ns;
+	} else {
+		/* the pixels as they were looked over (a layer kept from swap to swap is not drawn into while it is shown): read
+		 * through a slot's cached alias without dropping its lines again */
+		job.pixels1 = s1->kreadPixels != NULL ? s1->kreadPixels + s1->info.offset : s1->pixels();
+		fSpanAge++;
+	}
+	job.kind = ROWS_PAIR;
+	job.pixels = s0->readPixels();
+	job.stride = s0->info.bytesPerRow;
+	job.filter = filter;
+	job.px0 = job.py0 = job.cx0 = 0;
+	job.px1 = job.cx1 = (int32_t) fPanelWidth;
+	job.py1 = (int32_t) fPanelHeight;
+	job.ry0 = 0;
+	job.ry1 = (int32_t) fPanelHeight;
+	runJob(&job);
+	fStatPair++;
 }
 
 /* Which pixels of each row are not drawn (drawRows()). */
@@ -2917,6 +3088,12 @@ IOMobileFramebuffer::present(const uint8_t * swap)
 
 		fSwapSurfaces[slot][layer] = sid != 0 ? MiniIOSurfaceCopy(sid) : NULL;
 	}
+	/* (fb_compose) layer 1 given anew -- or taken away -- by this swap itself, not kept: what it shows may change */
+	if (((swapWord(swap, SWAP_LAYERS_SET) | swapWord(swap, SWAP_LAYERS_CLEARED)) & 2) != 0) {
+		fLayer1Gen++;
+		__atomic_fetch_add(&fStatLayer1New, 1, __ATOMIC_RELAXED);
+	}
+	fSwapGen1[slot] = fLayer1Gen;
 	MiniIOSurface * direct = likelyDirect(swap, fSwapSurfaces[slot]);
 	/* The presenter must consume a candidate's pixels before returning the swap to its producer. */
 	bool waitForSwap = (direct != NULL && gSwapAsync == 0) || opaqueTopCandidate(swap, fSwapSurfaces[slot][0]);
@@ -3024,6 +3201,7 @@ IOMobileFramebuffer::presenter(void)
 		memcpy(surfaces, fSwapSurfaces[fSwapFirst], sizeof(surfaces));
 		uint32_t queuedDirect = fQueuedDirect[fSwapFirst];
 		uint64_t serial = fSwapSerial - fSwapsWaiting + 1;
+		fShowGen1 = fSwapGen1[fSwapFirst];              /* (fb_compose: layer 1 given anew since?) */
 		IOLockUnlock(fSwapLock);
 		{
 			uint64_t now = mach_absolute_time();
@@ -3160,8 +3338,9 @@ IOMobileFramebuffer::settle(const uint8_t * swap, MiniIOSurface ** surfaces, boo
 	colorBeginDraw();
 	fSettling = true;
 	bool drawnLayer = !hides && gYUV && drawVideoLayers(swap, surfaces);
+	bool pair = pairable(swap, surfaces);
 	for (int turn = 0; turn < (hides ? 1 : SWAP_LAYERS); turn++) {
-		int layer = hides ? 0 : (gLayersUp != 0 ? turn : SWAP_LAYERS - 1 - turn);
+		int layer = hides ? 0 : (layersUp() ? turn : SWAP_LAYERS - 1 - turn);
 		MiniIOSurface * s = surfaces[layer];
 
 		if (s == NULL || s->info.bytesPerElement != 4 || s->info.planeCount != 0) {
@@ -3169,7 +3348,13 @@ IOMobileFramebuffer::settle(const uint8_t * swap, MiniIOSurface ** surfaces, boo
 		}
 		memcpy(src, swap + SWAP_SOURCE(layer), sizeof(src));
 		memcpy(dst, swap + SWAP_DEST(layer), sizeof(dst));
+		if (pair) {
+			continue;       /* (both together, below, as show() does) */
+		}
 		drawnLayer = drawLayer(s, src, dst, drawnLayer) || drawnLayer;
+	}
+	if (pair) {
+		drawPair(surfaces[0], surfaces[1]);
 	}
 	fSettling = false;
 	if (fBack) {
@@ -3247,6 +3432,14 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces, uint6
 		fStatHeldBack++;
 	}
 	fStatHidden += hides;
+	bool pair = direct == NULL && pairable(swap, surfaces);
+	if (pair != fPairWas && fPairLogged < 40) {
+		fPairLogged++;
+		IOLog("MiniIOMobileFramebuffer: fb_compose: swap %u (#%u): %s (surfaces %u %u)\n", swapWord(swap, SWAP_ID), fSwapsShown,
+		    pair ? "layer 1 over layer 0 in one pass from here" : "no longer two whole-display layers in one pass",
+		    swapWord(swap, SWAP_SURFACE(0)), swapWord(swap, SWAP_SURFACE(1)));
+	}
+	fPairWas = pair;
 	bool colorCompose = __atomic_load_n(&fColorActive, __ATOMIC_RELAXED);
 	fBeamScan = direct == NULL && !fBack && fCmdShadow == NULL && !colorCompose && fBeamIntf != 0 ? beamNextScan(began) : 0;
 	if (fBeamScan != 0) {
@@ -3374,7 +3567,7 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces, uint6
 	}
 	bool drawnLayer = direct == NULL && !hides && gYUV && drawVideoLayers(swap, surfaces);
 	for (int turn = 0; direct == NULL && turn < SWAP_LAYERS; turn++) {
-		int layer = gLayersUp != 0 ? turn : SWAP_LAYERS - 1 - turn;
+		int layer = layersUp() ? turn : SWAP_LAYERS - 1 - turn;
 		uint32_t sid = swapWord(swap, SWAP_SURFACE(layer));
 		int32_t src[4], dst[4];
 		MiniIOSurface * s;
@@ -3413,6 +3606,13 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces, uint6
 			continue;
 		}
 		if (s->info.bytesPerElement == 4 && s->info.planeCount == 0) {
+			if (pair) {
+				if (layer == 0) {
+					recorded = s;   /* (recorded once the frame is in the panel's memory: see below) */
+					gShownSurface = sid;
+				}
+				continue;       /* (both together, below) */
+			}
 			takeGraphics();
 			drawnLayer = drawLayer(s, src, dst, drawnLayer) || drawnLayer;
 			if (layer == 0) {
@@ -3420,6 +3620,10 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces, uint6
 				gShownSurface = sid;
 			}
 		}
+	}
+	if (pair) {
+		takeGraphics();
+		drawPair(surfaces[0], surfaces[1]);
 	}
 	if (direct == NULL) {
 		prepareBack(false);
@@ -3494,6 +3698,10 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces, uint6
 		    swapWord(swap, SWAP_SURFACE(3)));
 		fLayersShown = layers;
 	}
+	/* (2026-12-21) frames of more than one layer, and how often the frames went from one layer to more or back */
+	fStatTwo += layers > 1;
+	fStatFlips += fLastLayerBits != 0 && layers != 0 && (layers > 1) != (fLastLayerBits > 1);
+	fLastLayerBits = layers;
 
 	/* every five seconds in which something was drawn: how many frames, and what each cost here */
 	fStatFrames++;
@@ -3515,6 +3723,23 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces, uint6
 		    fStatFrames * NSEC_PER_SEC / nanos, drawing / fStatFrames / NSEC_PER_USEC,
 		    waiting / fStatFrames / NSEC_PER_USEC, fStatOnBeat, fStatOnBeat ? beat / fStatOnBeat / NSEC_PER_USEC : 0,
 		    fStatHeld, fStatLost, fStatSwapsLate, fStatSettled, fStatScansMissed, fStatScans);
+		{
+			uint32_t given = (uint32_t) __atomic_exchange_n(&fStatLayer1New, 0, __ATOMIC_RELAXED);
+
+			if (fStatTwo != 0 || fStatFlips != 0 || fStatPair != 0) {
+				/* (2026-12-21) the frames of an application's own layer under CoreAnimation's frame; fb_compose's work */
+				uint32_t over = (uint32_t) __atomic_exchange_n(&fPairRowsOver, 0, __ATOMIC_RELAXED);
+				uint32_t top = (uint32_t) __atomic_exchange_n(&fPairRowsTop, 0, __ATOMIC_RELAXED);
+
+				IOLog("MiniIOMobileFramebuffer: %u frames of more than one layer, %u times from one layer to more or back, layer 1 "
+				    "given anew in %u swaps; fb_compose=%u: %u frames of two layers in one pass, layer 1 looked over %u times "
+				    "(%llu us each), drawn over layer 0 on %u panel rows a frame and alone on %u\n", fStatTwo, fStatFlips, given,
+				    gCompose, fStatPair, fStatLooks, fStatLooks ? fStatLookNs / fStatLooks / NSEC_PER_USEC : 0,
+				    fStatPair ? over / fStatPair : 0, fStatPair ? top / fStatPair : 0);
+				fStatTwo = fStatFlips = fStatPair = fStatLooks = 0;
+				fStatLookNs = 0;
+			}
+		}
 		if (gScanMiss && (fCmdLateCopies || fCmdLateDrops || fCmdFlipTimeouts)) {
 			hakios_tl("fbshow: command TE misses: %u copied without a window, %u superseded, %u flip timeouts\n",
 			    fCmdLateCopies, fCmdLateDrops, fCmdFlipTimeouts);
