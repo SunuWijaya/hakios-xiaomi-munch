@@ -382,6 +382,12 @@ loc_poll	u
 logsave	u
 logsave_dark_ms	u
 logsave_rotate	u
+lowbatt	k
+lowbatt_force_s	k
+lowbatt_mv	k
+lowbatt_off	k
+lowbatt_reads	k
+lowbatt_test	k
 lsd_hrn	u
 m2v_utrace	u
 machine_name	k

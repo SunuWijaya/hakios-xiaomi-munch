@@ -368,6 +368,12 @@ LOC_POLL	arg	loc_poll	User space	u	loc_enable.m
 LOGSAVE	arg	logsave	User space	u	logsave.c	Capture the console into RAM-backed /private/var/log/hakios on Munch. Set 0 to disable.
 LOGSAVE_DARK_MS	arg	logsave_dark_ms	User space	u	logsave.c	Poll the console every 200–2000 ms while blanked. Omit for the normal 100 ms interval.
 LOGSAVE_ROTATE	arg	logsave_rotate	User space	u	logsave.c	Rotate logs at the requested size in MiB and compress closed segments. Default 16; 0 writes one file per boot.
+LOWBATT	arg	lowbatt	User space	k	hakios.lowbatt.c	1 enables the clean shutdown when the battery is empty (off by default): with no charger read, 0 % in two readings in a row or under lowbatt_mv in lowbatt_reads readings in a row; the panel goes off, reboot_kernel(RB_HALT) syncs and unmounts, then PSCI SYSTEM_OFF (SYSTEM_RESET if refused; the loader if both are). Ported from xiongnemo/hakios-alioth 5f4d1356.
+LOWBATT_FORCE_S	arg	lowbatt_force_s	User space	k	hakios.lowbatt.c	Seconds after the shutdown began before the data volume is synced and loader_return() is forced; 10-600, default 60.
+LOWBATT_MV	arg	lowbatt_mv	User space	k	hakios.lowbatt.c	Voltage in mV under which a reading counts as low with lowbatt=1; 3000-3800, default 3400.
+LOWBATT_OFF	arg	lowbatt_off	User space	k	hakios.lowbatt.c	0 ends the lowbatt shutdown in the loader instead of PSCI SYSTEM_OFF, so the full log can be fetched over USB; default 1 powers off.
+LOWBATT_READS	arg	lowbatt_reads	User space	k	hakios.lowbatt.c	Consecutive readings under lowbatt_mv before the shutdown starts; 1-30, default 3.
+LOWBATT_TEST	arg	lowbatt_test	User space	k	hakios.lowbatt.c	1 (or N >= 2 seconds): from 60 s (or N s) after boot every reading counts as 0 % and 100 mV under lowbatt_mv, the charger still read as it is; test only, off by default.
 LSD_HRN	arg	lsd_hrn	User space	u	inject_lsd.m	0 leaves +[LSHRNSupport deviceConfiguredForHRN] as it is (lsd waits for mobileactivationd, the clipboard and identifierForVendor hang); default 1 answers NO at once (alioth b651072).
 M2V_UTRACE	arg	m2v_utrace	User space	u	HakiosMetalCA.m	Turnip's GPU trace of every render pass (u_trace) into a file, printed during the run
 MACHINE_NAME	arg	machine_name	CPU, memory and boot	k	GenericARMPE.cpp	

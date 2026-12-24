@@ -12,10 +12,11 @@ Without `--worktree`, the runner reads the kernel sources from `HEAD`. Use `--re
 
 | Test | Coverage |
 | --- | --- |
-| `psci_sleep_test` | CPU_OFF and the sleep token, keeping shared interrupts enabled, bounded wait for secondaries, late refusal, virtual timer cadence, power-key and VBUS wake, wake deadline, test timer, missing key reads, loader stop, and watchdog timing. |
+| `psci_sleep_test` | CPU_OFF and the sleep token, keeping shared interrupts enabled, bounded wait for secondaries, late refusal, virtual timer cadence, power-key and VBUS wake, wake deadline, test timer, missing key reads, loader stop, watchdog timing, and the SYSTEM_OFF / SYSTEM_RESET calls. |
 | `gic_v3_irq_test` | Per-core shutdown and CPU_ON reinitialization, priority masking, SPI bounds, extended interrupt IDs, distributor mapping and SGI affinity. |
 | `buttons_test` | PM8150 PON and GPIO6 plus PM8150B USB input through the SPMI observer. Checks short and sustained read failures, debounce after recovery, a completed wake press, and read-only wake-source polling. |
 | `cpufreq_sleep_test` | Opt-in through `syssleep=1` with `cpufreq=1`, CPU-frequency vote save and restore for shared and per-core EPSS registers, and the lowest permitted Munch row. |
+| `lowbatt_test` | `drivers/power/hakios.lowbatt.c`: `lowbatt=1` (off by default). Readings handed in as the battery drivers hand them (SOC, mV, battery seen, charger 1 / 0 / -1 not read): off without the boot-arg, 0 % in 2 readings in a row, voltage under `lowbatt_mv` in `lowbatt_reads` readings, charger there or not read starts both counts again, single bad or failed voltage reads ignored, missing battery ignored, starts once; the shutdown thread puts the panel off then asks `reboot_kernel(RB_HALT)`; the guard waits `lowbatt_force_s`, syncs the data volume and calls `loader_return()`; `lowbatt_off=0` ends in the loader; `lowbatt_test=1` / `=N` pretends low readings from 60 s / N s with the charger still as read. In `psci_sleep_test`: `psci_smp_system_off()` / `_reset()` ask for 0x84000008 / 0x84000009 and return refusals. |
 | `battery_time_test` | Default off, unplugged and charging estimates, reset on charger or clock change, warm-up, minimum current, unavailable data, bounds, and the microamp averaging fix. |
 
 The mutation runner changes one line in a scratch copy and expects at least one scenario to fail. A live RAM boot is needed to verify the IOKit sleep callbacks, calendar updates, actual PSCI firmware, PMIC and interrupt timing.

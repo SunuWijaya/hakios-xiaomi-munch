@@ -26,3 +26,8 @@ driver PMIC
 driver BATTGUARD
 	file    bsd/dev/hakios.battguard.c
 	help    the run handed back to the loader before the battery is flat (battery_stop=<percent>)
+
+standard bsd/dev/hakios.lowbatt.c
+	help    the clean shutdown when the battery is empty (lowbatt=1, off by default): the gauge at 0 % or the
+	help    voltage low in consecutive readings with no charger, then reboot_kernel(RB_HALT) and PSCI SYSTEM_OFF
+	help    (loader_return.c); ported from xiongnemo/hakios-alioth 5f4d1356

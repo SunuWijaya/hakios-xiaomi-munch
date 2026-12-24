@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **924 arguments**: 696 read by the kernel, 43 by the loader, 254 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **930 arguments**: 702 read by the kernel, 43 by the loader, 254 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -73,6 +73,12 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `logsave` | Capture the console into RAM-backed /private/var/log/hakios on Munch. Set 0 to disable. |
 | `logsave_dark_ms` | Poll the console every 200–2000 ms while blanked. Omit for the normal 100 ms interval. |
 | `logsave_rotate` | Rotate logs at the requested size in MiB and compress closed segments. Default 16; 0 writes one file per boot. |
+| `lowbatt` | 1 enables the clean shutdown when the battery is empty (off by default): with no charger read, 0 % in two readings in a row or under lowbatt_mv in lowbatt_reads readings in a row; the panel goes off, reboot_kernel(RB_HALT) syncs and unmounts, then PSCI SYSTEM_OFF (SYSTEM_RESET if refused; the loader if both are). Ported from xiongnemo/hakios-alioth 5f4d1356. |
+| `lowbatt_force_s` | Seconds after the shutdown began before the data volume is synced and loader_return() is forced; 10-600, default 60. |
+| `lowbatt_mv` | Voltage in mV under which a reading counts as low with lowbatt=1; 3000-3800, default 3400. |
+| `lowbatt_off` | 0 ends the lowbatt shutdown in the loader instead of PSCI SYSTEM_OFF, so the full log can be fetched over USB; default 1 powers off. |
+| `lowbatt_reads` | Consecutive readings under lowbatt_mv before the shutdown starts; 1-30, default 3. |
+| `lowbatt_test` | 1 (or N >= 2 seconds): from 60 s (or N s) after boot every reading counts as 0 % and 100 mV under lowbatt_mv, the charger still read as it is; test only, off by default. |
 | `lsd_hrn` | 0 leaves +[LSHRNSupport deviceConfiguredForHRN] as it is (lsd waits for mobileactivationd, the clipboard and identifierForVendor hang); default 1 answers NO at once (alioth b651072). |
 | `mad_eap` | 1 makes the 802.1X client's MobileActivation query return an unavailable result immediately. Default 0. |
 | `mad_fast` | 0 disables the immediate unactivated identity reply to apsd. Default 1. |
@@ -821,7 +827,7 @@ On the upstream K40, the first three checks passed on December 10 (ready after 4
 | `ufs_probe` | LU | `init.c`, `loader.c` | `CONFIG_UFS_PROBE` |  |
 | `var_hfs_new` | LU | `init.c`, `loader.c` | `CONFIG_VAR_HFS_NEW` |  |
 
-## User space (298)
+## User space (304)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -901,6 +907,12 @@ On the upstream K40, the first three checks passed on December 10 (ready after 4
 | `logsave` | U | `logsave.c` | `CONFIG_LOGSAVE` |  |
 | `logsave_dark_ms` | U | `logsave.c` | `CONFIG_LOGSAVE_DARK_MS` |  |
 | `logsave_rotate` | U | `logsave.c` | `CONFIG_LOGSAVE_ROTATE` |  |
+| `lowbatt` | K | `hakios.lowbatt.c` | `CONFIG_LOWBATT` |  |
+| `lowbatt_force_s` | K | `hakios.lowbatt.c` | `CONFIG_LOWBATT_FORCE_S` |  |
+| `lowbatt_mv` | K | `hakios.lowbatt.c` | `CONFIG_LOWBATT_MV` |  |
+| `lowbatt_off` | K | `hakios.lowbatt.c` | `CONFIG_LOWBATT_OFF` |  |
+| `lowbatt_reads` | K | `hakios.lowbatt.c` | `CONFIG_LOWBATT_READS` |  |
+| `lowbatt_test` | K | `hakios.lowbatt.c` | `CONFIG_LOWBATT_TEST` |  |
 | `lsd_hrn` | U | `inject_lsd.m` | `CONFIG_LSD_HRN` |  |
 | `m2v_utrace` | U | `HakiosMetalCA.m` | `CONFIG_M2V_UTRACE` |  |
 | `mad_eap` | U | `inject_mad.m` | `CONFIG_MAD_EAP` |  |

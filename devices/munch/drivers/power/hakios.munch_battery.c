@@ -72,6 +72,7 @@ extern void hakios_var_save_on_return(void);
 extern void hakios_adreno_stop(void);
 extern void hakios_wifi_stop(void);
 extern void hakios_adsp_stop(void);
+extern void hakios_lowbatt_reading(int soc, int mv, int present, int charger);  /* bsd/dev/hakios.lowbatt.c (lowbatt=1) */
 
 extern lck_mtx_t hakios_munch_usb_power_lock;
 extern bool hakios_munch_charge_sink_allowed(void);
@@ -474,6 +475,7 @@ battery_thread(__unused void *parameter, __unused wait_result_t result)
 			struct hakios_battery_state b;
 			int16_t current = (int16_t)v[2];
 			bool discharging = v[4] & STATUS_DISCHARGING, full = v[4] & STATUS_FULL;
+			bool charger_read = false;
 
 			bzero(&b, sizeof(b));
 			b.size = sizeof(b);
@@ -500,6 +502,7 @@ battery_thread(__unused void *parameter, __unused wait_result_t result)
 				b.usb_voltage_uv = b.external ? 5000000 : 0;
 				b.usb_current_ua = !b.external ? 0 : b.usb_type == 1 ? 500000 : 1500000;
 				pmic = true;
+				charger_read = true;
 			} else {
 				/* without the charger's word, the gauge's: not discharging, and current going in or the battery full */
 				b.external = !discharging && (current > 0 || full);
@@ -521,6 +524,11 @@ battery_thread(__unused void *parameter, __unused wait_result_t result)
 				}
 			}
 			hakios_battery_report(&b);
+			/*
+			 * The low-battery shutdown (lowbatt=1) looks at these readings: the charger only as read, so a failed
+			 * read of the PM8150B is "not known" and never starts the counts.
+			 */
+			hakios_lowbatt_reading(v[0], v[1], 1, charger_read ? (b.external ? 1 : 0) : -1);
 			battery_guard(v[0], current);
 		}
 		do {

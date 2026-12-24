@@ -72,6 +72,7 @@ core    bsd/dev/hakios.socinfo.c
 power   bsd/dev/hakios.thermal.c
 power   bsd/dev/hakios.pmic.c
 power   bsd/dev/hakios.battguard.c
+power   bsd/dev/hakios.lowbatt.c
 bluetooth bsd/dev/hakios.bt.c
 
 usb      bsd/dev/hakios.usb.c

@@ -4,9 +4,10 @@
 # the kernel's files are laid out in a scratch directory, as committed (default) or as they are in the working tree.
 
 HT_ROOT=$(cd "$HERE/../../.." && pwd)
-HT_TESTS="psci_sleep_test gic_v3_irq_test buttons_test cpufreq_sleep_test battery_time_test"
+HT_TESTS="psci_sleep_test gic_v3_irq_test buttons_test cpufreq_sleep_test battery_time_test lowbatt_test"
 HT_SOURCES="xnu/files/osfmk/arm64/psci_smp.c xnu/files/osfmk/arm64/psci_smp.h xnu/files/osfmk/arm64/gic_v3_irq.c
 	drivers/input/hakios.buttons.c drivers/power/hakios.cpufreq.c drivers/power/hakios.battery.cpp
+	drivers/power/hakios.lowbatt.c
 	xnu/files/bsd/sys/hakios.input.h xnu/files/bsd/sys/hakios.version.h"
 HT_DSU_SOURCES="xnuloader/dsu_place.c xnuloader/dsu_sha256.h"
 HT_CP_SOURCES="devices/munch/drivers/power/hakios.munch_cp.c devices/munch/drivers/power/hakios.munch_pd.c
@@ -18,7 +19,7 @@ HT_STUBS="mach/mach_types.h mach/vm_types.h kern/clock.h kern/cpu_number.h kern/
 	libkern/kernel_mach_header.h libkern/libkern.h machine/atomic.h machine/machine_routines.h arm/caches_internal.h
 	arm/cpu_data_internal.h arm/cpu_internal.h arm/machine_cpu.h arm/machine_routines.h arm/rtclock.h arm64/proc_reg.h
 	os/atomic_private.h pexpert/pexpert.h pexpert/device_tree.h pexpert/arm64/board_config.h vm/pmap.h vm/vm_kern.h
-	sys/systm.h sys/sysctl.h"
+	sys/systm.h sys/sysctl.h sys/reboot.h"
 HT_IOKIT_STUBS="IOKit/IOLib.h IOKit/IOPlatformExpert.h IOKit/pwr_mgt/IOPM.h IOKit/pwr_mgt/IOPMPowerSource.h
 	libkern/c++/OSBoolean.h libkern/c++/OSDictionary.h libkern/c++/OSNumber.h libkern/c++/OSSymbol.h"
 HT_CC=${CC:-cc}

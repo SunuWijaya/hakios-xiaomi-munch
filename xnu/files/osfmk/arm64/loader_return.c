@@ -95,6 +95,7 @@ extern void hakios_usb_quiesce(void);
 extern void hakios_nfc_quiesce(void) __attribute__((weak));
 extern void hakios_otg_quiesce(void);
 extern void hakios_var_save_on_return(void);   /* drivers/storage/hakios.ufs.c: the data volume into the flash */
+extern volatile int hakios_lowbatt_off;        /* drivers/power/hakios.lowbatt.c: 1 = a low-battery shutdown ends powered off */
 void loader_checkpoint(uint64_t n);
 
 /* Also referenced from the early exception vector in start.s. */
@@ -452,6 +453,30 @@ loader_log_append_msgbuf(void)
 	}
 }
 
+#if defined(GENERIC_PSCI_SMP)
+/*
+ * The end of a low-battery shutdown (lowbatt=1, drivers/power/hakios.lowbatt.c): everything quiet as at every run's
+ * end, then the system off -- PSCI SYSTEM_OFF -- instead of the jump back to the loader; SYSTEM_RESET if the firmware
+ * refuses that. Comes back only if it refuses both: the loader then, as before. One processor, interrupts off: the
+ * lines go to the loader's log only.
+ */
+static void
+loader_return_power_off(void)
+{
+	char line[160];
+	int64_t status;
+
+	loader_log_puts("\nlowbatt: everything quiet: the system off (PSCI SYSTEM_OFF)\n");
+	status = psci_smp_system_off();
+	snprintf(line, sizeof(line), "lowbatt: SYSTEM_OFF refused (%lld): a reset instead (PSCI SYSTEM_RESET)\n",
+	    (long long)status);
+	loader_log_puts(line);
+	status = psci_smp_system_reset();
+	snprintf(line, sizeof(line), "lowbatt: SYSTEM_RESET refused too (%lld): back to the loader\n", (long long)status);
+	loader_log_puts(line);
+}
+#endif
+
 void
 loader_return(void)
 {
@@ -469,6 +494,11 @@ loader_return(void)
 #endif
 	/* oosexgang/hakios-xnu-kernel 27b8103d: do not re-enter a driver quiesce after a panic. */
 	if (quiescing) {
+#if defined(GENERIC_PSCI_SMP)
+		if (hakios_lowbatt_off) {
+			loader_return_power_off();
+		}
+#endif
 		loader_jump(0, 0);
 		return;
 	}
@@ -525,6 +555,11 @@ loader_return(void)
 	RETURN_TRACE("camera_quiesce");
 	hakios_mic_quiesce();          /* (what the microphones' path did, said again: it happens in the log's middle) */
 	RETURN_TRACE("mic_quiesce");
+#if defined(GENERIC_PSCI_SMP)
+	if (hakios_lowbatt_off) {
+		loader_return_power_off();      /* (the panel is left as it is: dark since the shutdown began) */
+	}
+#endif
 	/*
 	 * A panic's text is first collected in the panic buffer and only later
 	 * flushed to the console; if the console itself is what failed, that
@@ -602,6 +637,9 @@ extern void hakios_munch_torch_stop(void) __attribute__((weak));       /* the PO
 static void
 loader_return_wake_panel(void)
 {
+	if (hakios_lowbatt_off) {
+		return;                         /* the panel was put to sleep for the low-battery shutdown: keep it dark */
+	}
 	if (hakios_munch_panel_power != NULL) {
 		(void)hakios_munch_panel_power(true);
 	}
