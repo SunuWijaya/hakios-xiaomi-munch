@@ -17,6 +17,7 @@ on the Adreno 642L, at 100 to 104 frames a second in page swipes on a 120 Hz pan
 | [On the phone](getting-started/phone.md) | the POCO X5 Pro 5G, in RAM with `fastboot boot`, back to Android with a reboot |
 | [Windows](windows.md) | the same from a Windows PC: what runs in WSL 2, what in Git Bash; a measured Metal run |
 | [Installing beside Android](dual-boot.md) | HakiOS as a second system, a menu at every start, your data kept ([in Russian](ru/dual-boot.md)) |
+| [Dual boot from boot_a (munch)](munch-dualboot.md) | Android's own boot image with iOS once on `reboot rtc`: ported from alioth, not tried on the POCO F4 yet |
 | [Building from source](getting-started/building.md) | when you change something |
 
 ## Porting: bring a device

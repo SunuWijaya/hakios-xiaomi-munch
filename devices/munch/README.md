@@ -143,9 +143,19 @@ and verbose Bluetooth daemon logs.
 The image returns to the loader after five minutes. Previous warm kernel
 restarts sometimes hung while configuring the UART.
 
+## Dual boot from boot_a (ported, not tried on the phone)
+
+Android's own boot image in `boot_a` with a small selector at 0x40 of its kernel, the UEFI and the loader appended:
+every ordinary start is Android as before, and `su -c 'svc power reboot rtc'` starts iOS once, with no computer.
+How it works, how to build and test it in RAM first, how to undo it (`fastboot flash boot_a <the boot_a read just
+before>`): [docs/munch-dualboot.md](../../docs/munch-dualboot.md). This is a port of alioth's design and has not been
+tried on the POCO F4 yet; nothing is flashed without the phone owner's decision. The default loader is unchanged
+(`LOADER_BOOTPART=1` builds the dual-boot loader).
+
 ## Rules of this port
 
-- Only `fastboot boot` and RAM. No `fastboot flash`, no writes to any partition.
+- Only `fastboot boot` and RAM. No `fastboot flash`, no writes to any partition. Dual boot is the opt-in exception,
+  documented in [docs/munch-dualboot.md](../../docs/munch-dualboot.md) and never done automatically.
 - The modem's file systems, when cellular gets that far, are to be served read-only, with the modem's
   writes kept in memory.
 - Serial numbers, MAC addresses, IMEI and firmware stay out of the repository.
