@@ -223,6 +223,10 @@ struct air_resource {
 struct air_varying {
    const char *name;  /* the AIR name that links vertex to fragment */
    unsigned slot;     /* gl_varying_slot assigned by the translator */
+   /* (2026-12-23, from xiongnemo/hakios-alioth e4c7443f's air_varying.link; `name` is the argument's name on
+    * the fragment side): the name both stages give it, air.vertex_output's and air.fragment_input's own string
+    * ("user(locn0)", "generated(10texcoord0ADv2_f)") -- for link_varyings_by_name in air_metal.c */
+   const char *link;
    unsigned components;
    bool flat, centroid, sample, no_perspective;
 };

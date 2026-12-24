@@ -2893,6 +2893,17 @@ mesa_available(void)
 			}
 			rw_print("metal_draw_lean=1: a draw checks and binds again only what can differ from the draw before\n");
 		}
+		/* (2026-12-23, Yamanote Rush's title screen) a render pipeline's vertex outputs linked to its fragment
+		 * inputs by the name both stages give them, as Metal links them (air_metal.c link_varyings_by_name):
+		 * a fragment stage that skips one of the vertex outputs read the next one in its place -- Unity's UI
+		 * clipped by a RectMask2D took the world position for its mask and was drawn with alpha 0 */
+		if ((at = strstr(args, "metal_link_names=1")) != NULL && (at == args || at[-1] == ' ')) {
+			if (getenv("HAKIOS_METAL_LINK_NAMES") == NULL) {
+				setenv("HAKIOS_METAL_LINK_NAMES", "1", 0);
+			}
+			rw_print("metal_link_names=1: vertex outputs go to the slots the fragment stage reads them at, "
+			    "by name\n");
+		}
 		/* (2026-12-22; the default since 12-23) every multisample texture made without UBWC compression,
 		 * still tiled (air_metal.c rwa_device.msaa_no_ubwc; rwa_texture_create says why: Yamanote Rush's 4x
 		 * scene target came out as noise wherever it went through memory, and right without UBWC).

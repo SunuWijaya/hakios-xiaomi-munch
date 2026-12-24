@@ -1583,7 +1583,7 @@ make_io_var(struct air_ctx *c, nir_variable_mode mode, const struct air_type *t,
  * the runtime links the two sides by name (docs/air.md section 7.5)
  */
 static void
-add_varying(struct air_ctx *c, const char *name, unsigned slot, unsigned comps,
+add_varying(struct air_ctx *c, const char *name, const char *link, unsigned slot, unsigned comps,
             const struct air_md *node)
 {
    struct air_shader_info *info = c->info;
@@ -1591,6 +1591,7 @@ add_varying(struct air_ctx *c, const char *name, unsigned slot, unsigned comps,
                              info->num_varyings + 1);
    info->varyings[info->num_varyings++] = (struct air_varying) {
       .name = name, .slot = slot, .components = comps,
+      .link = link,
       .flat = md_key(node, "air.flat") >= 0,
       .centroid = md_key(node, "air.centroid") >= 0,
       .sample = md_key(node, "air.sample") >= 0,
@@ -3053,7 +3054,9 @@ translate_input(struct air_ctx *c, const struct air_md *node, unsigned *next_var
       var->data.centroid = md_key(node, "air.centroid") >= 0;
       var->data.sample = md_key(node, "air.sample") >= 0;
       if (c->nir->info.stage == MESA_SHADER_FRAGMENT)
-         add_varying(c, name, slot, air_nir_components(t), node);
+         add_varying(c, name, md_key(node, "air.fragment_input") >= 0
+                                 ? md_str(node, md_key(node, "air.fragment_input") + 1) : NULL,
+                     slot, air_nir_components(t), node);
       c->params[param] = air_val_ssa(c, nir_load_var(&c->b, var));
       return true;
    }
@@ -3112,8 +3115,8 @@ translate_output(struct air_ctx *c, const struct air_md *node, unsigned field,
       location = VARYING_SLOT_VIEWPORT;
    } else if (md_key(node, "air.vertex_output") >= 0) {
       location = VARYING_SLOT_VAR0 + (*next_varying)++;
-      add_varying(c, md_str(node, md_key(node, "air.vertex_output") + 1), location,
-                  air_nir_components(t), node);
+      const char *link = md_str(node, md_key(node, "air.vertex_output") + 1);
+      add_varying(c, link, link, location, air_nir_components(t), node);
    } else {
       for (unsigned i = 0; i < node->num_ops; i++) {
          const char *s = md_str(node, i);
@@ -6116,8 +6119,10 @@ air_shader_info_copy(void *mem_ctx, struct air_shader_info *info, const struct a
    if (info->num_varyings) {
       info->varyings = ralloc_memdup(mem_ctx, info->varyings,
                                      info->num_varyings * sizeof(*info->varyings));
-      for (unsigned i = 0; i < info->num_varyings; i++)
+      for (unsigned i = 0; i < info->num_varyings; i++) {
          info->varyings[i].name = ralloc_strdup(mem_ctx, info->varyings[i].name);
+         info->varyings[i].link = ralloc_strdup(mem_ctx, info->varyings[i].link);
+      }
    }
    if (info->num_vertex_attributes) {
       info->vertex_attributes =

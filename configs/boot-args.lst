@@ -442,6 +442,7 @@ metal_index_walk	u
 metal_ir3_threads	u
 metal_keep_desc	u
 metal_lazy_memoryless	u
+metal_link_names	u
 metal_luma_boost	u
 metal_m2v	u
 metal_memoryless	u
