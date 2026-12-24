@@ -329,10 +329,11 @@ gl_bundle_function(CFBundleRef bundle, CFStringRef name)
 			opengles = dlopen(OPENGLES_DIR "/OpenGLES", RTLD_LAZY | RTLD_NOLOAD);
 		}
 		p = opengles != NULL ? dlsym(opengles, fn) : NULL;
-		/* (12-22, our phone, PiliPlus: the three NULLs were glQueryCounterEXT, glBufferStorageEXT and
-		 * glBindImageTexture -- names Apple's OpenGLES never exports: iOS says OpenGL ES 3.0, ours says 3.2 with
-		 * those extensions, so libmpv wants them. Mesa's own entry points, then: they act on the context Mesa has
-		 * current on this thread, which our EAGLContext's +setCurrentContext: made it, with the same object names) */
+		/* (12-22, our phone, PiliPlus: the three NULLs were glQueryCounterEXT, glBufferStorageEXT
+		 * and glBindImageTexture -- names Apple's OpenGLES never exports: iOS says OpenGL ES 3.0,
+		 * ours 3.2 with those extensions, so libmpv wants them. Mesa's own entry points, then:
+		 * they act on the context Mesa has current on this thread, which our EAGLContext's
+		 * +setCurrentContext: made it, with the same object names) */
 		if (p == NULL && atomic_load_explicit(&app_gl, memory_order_acquire)) {
 			if (osmesa_proc == NULL) {
 				void *osmesa = dlopen(OSMESA, RTLD_LAZY | RTLD_NOLOAD);
