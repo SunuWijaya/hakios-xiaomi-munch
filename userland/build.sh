@@ -876,11 +876,13 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 				$DYN -dynamiclib -install_name /redwood/lib/libhakios.appgl.dylib -Iobj -framework CoreFoundation \
 					-framework IOKit -framework IOSurface -lobjc $M/libOSMesa.8.dylib -o obj/libhakios.appgl.dylib \
 					src/eagl_app.c src/gl_osmesa_app.c src/ca_probe.c
-				$DYN -dynamiclib -install_name /redwood/lib/libhakios.appgl-inject.dylib -lobjc \
+				$DYN -dynamiclib -install_name /redwood/lib/libhakios.appgl-inject.dylib -framework CoreFoundation -lobjc \
 					-o obj/libhakios.appgl-inject.dylib src/inject_appgl.c
 				# Ported from xiongnemo/hakios-alioth 89ed784 (devices/redmi-k40/overlays/userland/build.sh), MIT.
 				# Init selects this injector for appgl_media=1 so only that boot loads CoreVideo early.
-				$DYN -dynamiclib -install_name /redwood/lib/libhakios.appgl-bridge.dylib -lobjc -weak_framework CoreVideo \
+				# (CoreFoundation since 2026-12-22: OpenGLES's bundle lookups watched, #16)
+				$DYN -dynamiclib -install_name /redwood/lib/libhakios.appgl-bridge.dylib -framework CoreFoundation -lobjc \
+					-weak_framework CoreVideo \
 					-DAPPGL_CORE_VIDEO -o obj/libhakios.appgl-bridge.dylib src/inject_appgl.c
 			fi
 			$DYN -framework CoreFoundation -framework IOKit $M/libOSMesa.8.dylib -o obj/gl_test src/gl_test.c

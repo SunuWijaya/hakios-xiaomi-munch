@@ -64,6 +64,7 @@ APP_HANG_TRACE	arg	app_hang_trace	User space	u	munch_locationd.m
 APP_IMAGES	arg	app_images	User space	u	inject_ui.c	
 APPCI	arg	appci	User space	u	inject_appgl.c	Keep the app backend out of Core Image
 APPGL	arg	appgl	User space	u	inject_appgl.c	Disable the app OpenGL ES backend
+APPGL_BUNDLE	arg	appgl_bundle	User space	u	inject_appgl.c	1 (off by default): an app with our OpenGL ES of its own that looks gl* functions up by name through OpenGLES's bundle (`CFBundleGetBundleWithIdentifier("com.apple.opengles")`, then `CFBundleGetFunctionPointerForName`: media_kit's video output, libmpv, issue #16) gets them: a bundle not found for that identifier is made from OpenGLES.framework's path, and a name it answers NULL for is looked up in OpenGLES's own image (its exports go through our table, as the app's own gl* calls do). Without it, only a log: the first answers of both calls for OpenGLES (`hakios-appgl: APP: OpenGLES's bundle ...` on the console), in apps with our OpenGL ES (`userland/src/inject_appgl.c`). Ported from xiongnemo/hakios-alioth 51ae2c3a.
 APPGL_DISCARD	arg	appgl_discard	GPU and display	u	eagl.c,eagl_app.c	all of it passed on.
 APPGL_ERRORS	arg	appgl_errors	GPU and display	u	eagl.c,eagl_app.c	the first 60 errors logged, with the call (the application no longer gets them)
 APPGL_FINISH	arg	appgl_finish	GPU and display	u	eagl.c,eagl_app.c	

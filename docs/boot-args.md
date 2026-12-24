@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **941 arguments**: 704 read by the kernel, 43 by the loader, 263 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **942 arguments**: 704 read by the kernel, 43 by the loader, 264 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -13,6 +13,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | Argument | Behavior |
 |---|---|
 | `airplane` | 1 starts iOS in airplane mode with Wi-Fi kept on (the three settings iOS writes, each only when absent; alioth e6aec69). Default 0. |
+| `appgl_bundle` | 1 (off by default): an app with our OpenGL ES of its own that looks gl* functions up by name through OpenGLES's bundle (`CFBundleGetBundleWithIdentifier("com.apple.opengles")`, then `CFBundleGetFunctionPointerForName`: media_kit's video output, libmpv, issue #16) gets them: a bundle not found for that identifier is made from OpenGLES.framework's path, and a name it answers NULL for is looked up in OpenGLES's own image (its exports go through our table, as the app's own gl* calls do). Without it, only a log: the first answers of both calls for OpenGLES (`hakios-appgl: APP: OpenGLES's bundle ...` on the console), in apps with our OpenGL ES (`userland/src/inject_appgl.c`). Ported from xiongnemo/hakios-alioth 51ae2c3a. |
 | `bb_state` | 1 publishes IOKit bootstage and BasebandState for the alternate X55 CommCenter bridge. Default 0. |
 | `blk_wfe` | 1 enables an event-stream wait in the loader's block mailbox loop. Default 0. |
 | `board_pil_cdsp` | Physical base of the cDSP firmware carveout. The munch device tree gives 0x87800000. |
@@ -843,7 +844,7 @@ On the upstream K40, the first three checks passed on December 10 (ready after 4
 | `ufs_probe` | LU | `init.c`, `loader.c` | `CONFIG_UFS_PROBE` |  |
 | `var_hfs_new` | LU | `init.c`, `loader.c` | `CONFIG_VAR_HFS_NEW` |  |
 
-## User space (313)
+## User space (314)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -857,6 +858,7 @@ On the upstream K40, the first three checks passed on December 10 (ready after 4
 | `app_images` | U | `inject_ui.c` | `CONFIG_APP_IMAGES` |  |
 | `appci` | U | `inject_appgl.c` | `CONFIG_APPCI` |  |
 | `appgl` | U | `inject_appgl.c` | `CONFIG_APPGL` |  |
+| `appgl_bundle` | U | `inject_appgl.c` | `CONFIG_APPGL_BUNDLE` |  |
 | `appgl_lazy` | U | `inject_appgl.c` | `CONFIG_APPGL_LAZY` |  |
 | `appgl_media` | U | `init.c` | `CONFIG_APPGL_MEDIA` |  |
 | `appmodel` | U | `inject_ui.c` | `CONFIG_APPMODEL` |  |

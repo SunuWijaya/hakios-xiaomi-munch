@@ -236,6 +236,7 @@ def _sentence(text, limit=150):
 UNFINISHED = re.compile(r"(,|\band|\bor|\bwhich is what|\bthe|\bof|\bto|\bwith|\bin|\bfor|\bis|\bas|\ba|\bby|\bwhere|\bthat|\bnot|\bit|\(\w*)$")
 
 MUNCH_FEATURE_ARGS = {
+    "appgl_bundle": "1 (off by default): an app with our OpenGL ES of its own that looks gl* functions up by name through OpenGLES's bundle (`CFBundleGetBundleWithIdentifier(\"com.apple.opengles\")`, then `CFBundleGetFunctionPointerForName`: media_kit's video output, libmpv, issue #16) gets them: a bundle not found for that identifier is made from OpenGLES.framework's path, and a name it answers NULL for is looked up in OpenGLES's own image (its exports go through our table, as the app's own gl* calls do). Without it, only a log: the first answers of both calls for OpenGLES (`hakios-appgl: APP: OpenGLES's bundle ...` on the console), in apps with our OpenGL ES (`userland/src/inject_appgl.c`). Ported from xiongnemo/hakios-alioth 51ae2c3a.",
     "board_pil_cdsp": "Physical base of the cDSP firmware carveout. The munch device tree gives 0x87800000.",
     "board_pil_cdsp_size": "Size of the cDSP firmware carveout in bytes. The munch device tree gives 0x01400000.",
     "cdsp": "Set to 1 to run the six compute DSP checks after root mount. Default off.",

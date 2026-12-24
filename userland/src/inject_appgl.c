@@ -9,6 +9,7 @@
  *
  * Installed apps only, plus System Check (see eligible_path()).
  */
+#include <CoreFoundation/CoreFoundation.h>
 #include <dispatch/dispatch.h>
 #include <dlfcn.h>
 #include <fcntl.h>
@@ -22,6 +23,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/sysctl.h>
 #include <unistd.h>
 
@@ -202,14 +204,151 @@ cv_cache_create(const void *allocator, const void *cache_attributes, void *conte
 	}
 	return result;
 }
+#endif
+
+/*
+ * #16 (2026-12-22): media_kit's video output (libmpv's OpenGL renderer; PiliPlus with hardware decoding) looks every
+ * gl* function up by name -- CFBundleGetBundleWithIdentifier("com.apple.opengles"), then
+ * CFBundleGetFunctionPointerForName -- and in an application with OpenGL ES of its own (app_gl) got NULL every time:
+ * "Cannot get OpenGLES function pointer!", libmpv's "not supported", and the application ended. What the two calls
+ * answer for OpenGLES's bundle is said here, the first times (only a log; in an application with app_gl, or with it
+ * wanted lazily). Boot-arg appgl_bundle=1 (off until tried): a bundle not found for "com.apple.opengles" is made from
+ * OpenGLES.framework's path, and a name that bundle answers NULL for is looked up in OpenGLES's own image (dlopen
+ * RTLD_NOLOAD, dlsym) -- whose gl* exports go through the table libhakios.appgl.dylib puts in the thread's slot, the
+ * same functions the application's own gl* calls reach.
+ */
+#define OPENGLES_DIR            "/System/Library/Frameworks/OpenGLES.framework"
+static int appgl_bundle = -1;           /* (-1: the boot-args not read yet) */
+
+static bool
+gl_used(void)
+{
+	return gl_lazy_wanted || atomic_load_explicit(&app_gl, memory_order_acquire);
+}
+
+static bool
+is_opengles_id(CFStringRef identifier)
+{
+	char name[64];
+
+	return identifier != NULL && CFStringGetCString(identifier, name, sizeof(name), kCFStringEncodingUTF8) &&
+	    strcasecmp(name, "com.apple.opengles") == 0;
+}
+
+static bool
+gl_bundle_fix(void)
+{
+	if (appgl_bundle < 0) {
+		char arguments[4096] = "";
+		size_t size = sizeof(arguments) - 1;
+
+		(void)sysctlbyname("kern.bootargs", arguments, &size, NULL, 0);
+		appgl_bundle = strstr(arguments, "appgl_bundle=1") != NULL;
+	}
+	return appgl_bundle == 1;
+}
+
+static CFBundleRef
+gl_bundle_with_identifier(CFStringRef identifier)
+{
+	static unsigned told;
+	static CFBundleRef made;                /* (kept: CFBundleGetBundleWithIdentifier's answer is not owned) */
+	CFBundleRef bundle = CFBundleGetBundleWithIdentifier(identifier);
+	CFBundleRef found = bundle;
+
+	if (!gl_used() || !is_opengles_id(identifier)) {
+		return bundle;
+	}
+	if (bundle == NULL && gl_bundle_fix()) {
+		if (made == NULL) {
+			CFURLRef url = CFURLCreateFromFileSystemRepresentation(NULL, (const UInt8 *)OPENGLES_DIR,
+			    (CFIndex)strlen(OPENGLES_DIR), true);
+
+			if (url != NULL) {
+				made = CFBundleCreate(NULL, url);
+				CFRelease(url);
+			}
+		}
+		bundle = made;
+	}
+	if (told++ < 3) {
+		char message[256];
+
+		snprintf(message, sizeof(message),
+		    "OpenGLES's bundle asked for by its identifier: %p%s", (void *)found, found != NULL ? "" :
+		    bundle != NULL ? ", NOT FOUND: made from its path (appgl_bundle=1)" :
+		    ", NOT FOUND (appgl_bundle=1 would make it from its path)");
+		report(message);
+	}
+	return bundle;
+}
+
+static void *
+gl_bundle_function(CFBundleRef bundle, CFStringRef name)
+{
+	static unsigned found_told, missed_told;
+	static void *opengles;
+	void *p = CFBundleGetFunctionPointerForName(bundle, name);
+	char fn[96] = "";
+
+	if (!gl_used() || (p != NULL && found_told >= 2)) {
+		return p;
+	}
+	if (name != NULL) {
+		(void)CFStringGetCString(name, fn, sizeof(fn), kCFStringEncodingUTF8);
+	}
+	if (bundle == NULL) {                   /* (what media_kit asks when the identifier found no bundle) */
+		if (missed_told++ < 8) {
+			char message[192];
+
+			snprintf(message, sizeof(message), "a function asked of no bundle: %s -> NULL", fn);
+			report(message);
+		}
+		return p;
+	}
+	if (!is_opengles_id(CFBundleGetIdentifier(bundle))) {
+		return p;
+	}
+	if (p != NULL) {
+		char message[192];
+
+		found_told++;
+		snprintf(message, sizeof(message), "OpenGLES's bundle: %s -> %p", fn, p);
+		report(message);
+		return p;
+	}
+	if (gl_bundle_fix() && fn[0] != '\0') {
+		if (opengles == NULL) {
+			opengles = dlopen(OPENGLES_DIR "/OpenGLES", RTLD_LAZY | RTLD_NOLOAD);
+		}
+		p = opengles != NULL ? dlsym(opengles, fn) : NULL;
+	}
+	if (missed_told++ < 8) {
+		char message[256];
+
+		if (gl_bundle_fix()) {
+			snprintf(message, sizeof(message), "OpenGLES's bundle: %s -> NULL (its executable loaded: %s); "
+			    "OpenGLES's image: %p", fn, CFBundleIsExecutableLoaded(bundle) ? "yes" : "no", p);
+		} else {
+			snprintf(message, sizeof(message), "OpenGLES's bundle: %s -> NULL (its executable loaded: %s; "
+			    "appgl_bundle=1 would ask OpenGLES's image)", fn,
+			    CFBundleIsExecutableLoaded(bundle) ? "yes" : "no");
+		}
+		report(message);
+	}
+	return p;
+}
 
 /* This library is inserted through DYLD_INSERT_LIBRARIES. */
 __attribute__((used, section("__DATA,__interpose"))) static const struct {
 	const void *replacement, *original;
 } interposed[] = {
+#ifdef APPGL_CORE_VIDEO
 	{ (const void *)cv_cache_create, (const void *)CVOpenGLESTextureCacheCreate },
-};
 #endif
+	{ (const void *)gl_bundle_with_identifier, (const void *)CFBundleGetBundleWithIdentifier },
+	{ (const void *)gl_bundle_function, (const void *)CFBundleGetFunctionPointerForName },
+};
 
 static void
 app_gl_load(const char *reason)

@@ -65,6 +65,7 @@ app_hang_trace	u
 app_images	u
 appci	u
 appgl	u
+appgl_bundle	u
 appgl_discard	u
 appgl_errors	u
 appgl_finish	u
