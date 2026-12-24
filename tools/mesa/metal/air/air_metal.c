@@ -306,8 +306,9 @@ struct rwa_device {
     * draw's BACK reference (-setStencilFrontReferenceValue:backReferenceValue:) -- what turnip and the other Metal
     * layers program. Off: only when the two faces' descriptors differ, as before. */
    bool stencil_twoface;
-   /* (2026-12-22, Yamanote Rush) HAKIOS_METAL_MSAA_UBWC=0 (alioth_metal.m metal_msaa_ubwc=0): every multisample
-    * texture made without UBWC compression (PIPE_BIND_CONST_BW: still tiled; rwa_texture_create says why) */
+   /* (2026-12-22, Yamanote Rush) every multisample texture made without UBWC compression (PIPE_BIND_CONST_BW: still
+    * tiled; rwa_texture_create says why). The default since 2026-12-23 (owner: what is fixed is the default);
+    * HAKIOS_METAL_MSAA_UBWC=1 (alioth_metal.m metal_msaa_ubwc=1): compressed, as before */
    bool msaa_no_ubwc;
 };
 
@@ -1729,8 +1730,8 @@ device_switches(struct rwa_device *device)
    device->stencil_ref_mask = e && e[0] == '0';
    e = getenv("HAKIOS_METAL_STENCIL_TWOFACE");   /* (2026-12-22: rwa_device.stencil_twoface) */
    device->stencil_twoface = e && e[0] == '1';
-   e = getenv("HAKIOS_METAL_MSAA_UBWC");     /* (2026-12-22: rwa_device.msaa_no_ubwc, on with "0" only) */
-   device->msaa_no_ubwc = e && e[0] == '0';
+   e = getenv("HAKIOS_METAL_MSAA_UBWC");     /* (2026-12-23: rwa_device.msaa_no_ubwc, off with "1" only) */
+   device->msaa_no_ubwc = !(e && e[0] == '1');
 }
 
 struct rwa_device *
@@ -3051,7 +3052,8 @@ texture_of_shape(struct rwa_device *device, const struct rwa_texture_shape *shap
     * bandwidth compression" (freedreno_resource.c get_best_layout: UBWC off, still tiled), added after the format
     * queries above, which are not about layout. Images bound for a kernel are made uncompressed as well (rwa_dispatch).
     *
-    * (2026-12-22, HAKIOS_METAL_MSAA_UBWC=0, boot-arg metal_msaa_ubwc=0) No UBWC for a MULTISAMPLE texture either.
+    * (2026-12-22; the default since 12-23, HAKIOS_METAL_MSAA_UBWC=1 / boot-arg metal_msaa_ubwc=1 for UBWC as before)
+    * No UBWC for a MULTISAMPLE texture either.
     * Yamanote Rush's 4x RG11B10Float scene target (and its 4x Depth32Float_Stencil8) came out as noise wherever it went
     * through memory: with metal_tile_resolve=0 (every 4x pass stored, then resolved by u_blitter) the whole picture
     * was noise with the outlines showing (arm F); the same with FD_MESA_DEBUG=noubwc was completely right (arm G), at
