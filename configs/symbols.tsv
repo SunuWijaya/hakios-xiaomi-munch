@@ -433,6 +433,7 @@ METAL_PTR_SLOTS	arg	metal_ptr_slots	User space	u	alioth_metal.m	Translates point
 METAL_RUN_THREAD	arg	metal_run_thread	User space	u	alioth_metal.m	
 METAL_SKIP	arg	metal_skip	User space	u	HakiosMetalCA.m	
 METAL_SPEC_CONTROL	arg	metal_spec_control	User space	u	HakiosMetalCA.m	analyze the shader to specialize only on its control bytes
+METAL_SPLIT_LOCALS	arg	metal_split_locals	User space	u	alioth_metal.m	1 (off by default) makes each local array of a shader that is only loaded and stored as 32-bit words through its own element pointers an array of its own (uint[] or uvec4[]), instead of bytes of the one scratch block every local shared; ir3 keeps it in registers (up to 256 bytes) or as constant data, where scratch was private memory for every pixel. Part of the translation cache's key. Ported from xiongnemo/hakios-alioth a5b2ef66.
 METAL_STATE_STREAM	arg	metal_state_stream	User space	u	alioth_metal.m	freedreno streams a draw's state groups out of the submit's own BOs -- no BO reference and release per group, no table lookup for a BO it just
 METAL_STATS	arg	metal_stats	User space	u	alioth_metal.m	
 METAL_STRICT	arg	metal_strict	User space	u	alioth_metal.m	

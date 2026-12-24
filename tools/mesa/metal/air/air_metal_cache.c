@@ -139,6 +139,8 @@ air_translate_disk(struct air_disk_cache *cache, void *mem_ctx, const void *bitc
       _mesa_sha1_update(&sha, "out-once", 8);
    if (air_fc_locations_enabled())    /* (metal_fc_locations=1: the same) */
       _mesa_sha1_update(&sha, "fc-locations", 12);
+   if (air_split_locals_enabled())    /* (2026-12-21, metal_split_locals=1: the same) */
+      _mesa_sha1_update(&sha, "split-locals", 12);
    if (air_simd32_width()) {          /* (alioth W10 P3.5, metal_simd32: the cluster's width is part of the key) */
       char k[16];
       _mesa_sha1_update(&sha, k, (size_t)snprintf(k, sizeof(k), "simd32-%u", air_simd32_width()));
