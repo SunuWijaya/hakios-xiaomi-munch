@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **957 arguments**: 705 read by the kernel, 43 by the loader, 278 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **958 arguments**: 705 read by the kernel, 43 by the loader, 279 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -88,6 +88,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `lsd_hrn` | 0 leaves +[LSHRNSupport deviceConfiguredForHRN] as it is (lsd waits for mobileactivationd, the clipboard and identifierForVendor hang); default 1 answers NO at once (alioth b651072). |
 | `mad_eap` | 1 makes the 802.1X client's MobileActivation query return an unavailable result immediately. Default 0. |
 | `mad_fast` | 0 disables the immediate unactivated identity reply to apsd. Default 1. |
+| `metal_draw_phases` | 1 (off): a diagnostic of where one draw's processor time goes. Every 2 s while command buffers run (with or without metal_stats=1) a `stats: draw phases:` line gives the draws and, in microseconds a draw: the driver's own part before it calls the compiler library (the draw's arguments gathered), the call, and inside the library its phases -- a pipeline's first draw waiting for its shaders' compile, the draw's checks, the binding checks, the framebuffer, the fixed state (viewport, blend, depth/stencil, rasterizer, scissor, shaders), the vertex buffers, the stages' resources with their constant buffers, their shader buffers / images / sampler views / samplers, freedreno's `draw_vbo`, the clears and the rest -- and what the lock and the call itself add. For Yamanote Rush's frame rate: metal_stats=1 says 55-85 us a draw in the library, and 60 frames a second leave about 20 us. Sets HAKIOS_METAL_DRAW_PHASES=1 for the library; about 20 clock reads a draw while on. Ported from xiongnemo/hakios-alioth 5391edcb. |
 | `metal_draw_trace` | N seconds (1-86400), or `file` (off): a diagnostic that says one frame's whole draw list on the console as `draw trace:` lines. Made for Yamanote Rush, whose UI hints are drawn nowhere: Unity's UI masks use the stencil, and metal_stats=1's pass shapes say nothing of the draws inside a pass. About N seconds after a Metal process's first command buffer, the next frame -- from one `-presentDrawable:` to the next, or the next 8 command buffers if the process does not present -- is said in encode order: each render pass's attachments (MTLPixelFormat number, sample count, size, load and store actions, clear values, resolve and how), draw count and final depth/stencil store actions; each draw's pipeline (each stage's function name with the hash metal_dump_air=1 puts in its air-NAME-HASH.bc file name), primitive, vertex/index/instance counts, cull and winding, depth/stencil state with reference values, blend and write mask per attachment, scissor and viewport, fragment textures and samplers; compute kernels and grids; blit kinds. A texture is named `#` and six hex digits. A copy goes to drawtrace-PID-K.txt in the process's temporary directory. A file `hk-draw-trace` there records the next frame (looked for once a second, deleted when seen); metal_draw_trace=file is that trigger only. At most 4000 lines a frame. Off, the cost is one test a draw; the present hooks are added only when it is on. Ported from xiongnemo/hakios-alioth 215d0dd4. |
 | `metal_draw_trace_procs` | NAME[,NAME...]: limits metal_draw_trace to processes whose name (getprogname) contains one of the NAMEs (as hkdrm_rd=); without it every Metal process traces. Ported from xiongnemo/hakios-alioth 215d0dd4. |
 | `metal_drawable_peek` | 1 (off) is a diagnostic: once the GPU has finished a command buffer that drew or blitted into an IOSurface (a drawable), the driver reads that surface back and logs what it holds -- 64 points of a grid: how many are not black, how many have no opacity, and its centre -- at most one peek: line every 2 s a process (the first 4 at once). It tells whether a picture that looks wrong on the screen is already wrong in the surface or is right there. It reads the surface's memory on the completion queue, so it costs time. |
@@ -861,7 +862,7 @@ On the upstream K40, the first three checks passed on December 10 (ready after 4
 | `ufs_probe` | LU | `init.c`, `loader.c` | `CONFIG_UFS_PROBE` |  |
 | `var_hfs_new` | LU | `init.c`, `loader.c` | `CONFIG_VAR_HFS_NEW` |  |
 
-## User space (328)
+## User space (329)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -966,6 +967,7 @@ On the upstream K40, the first three checks passed on December 10 (ready after 4
 | `metal_damage` | U | `HakiosMetalCA.m` | `CONFIG_METAL_DAMAGE` |  |
 | `metal_defer` | U | `HakiosMetalCA.m` | `CONFIG_METAL_DEFER` |  |
 | `metal_draw_lean` | U | `alioth_metal.m` | `CONFIG_METAL_DRAW_LEAN` |  |
+| `metal_draw_phases` | U | `alioth_metal.m` | `CONFIG_METAL_DRAW_PHASES` |  |
 | `metal_draw_trace` | U | `alioth_metal.m` | `CONFIG_METAL_DRAW_TRACE` |  |
 | `metal_draw_trace_procs` | U | `alioth_metal.m` | `CONFIG_METAL_DRAW_TRACE_PROCS` |  |
 | `metal_drawable_peek` | U | `alioth_metal.m` | `CONFIG_METAL_DRAWABLE_PEEK` |  |
