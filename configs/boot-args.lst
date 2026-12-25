@@ -446,6 +446,7 @@ metal_lazy_memoryless	u
 metal_link_names	u
 metal_luma_boost	u
 metal_m2v	u
+metal_max_samples	u
 metal_memoryless	u
 metal_memoryless_pool	u
 metal_msaa_clear	u

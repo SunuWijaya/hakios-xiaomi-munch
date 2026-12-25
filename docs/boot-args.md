@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **956 arguments**: 705 read by the kernel, 43 by the loader, 277 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **957 arguments**: 705 read by the kernel, 43 by the loader, 278 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -97,6 +97,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `metal_gpu_times` | The default since 2026-12-23: GPUStartTime / GPUEndTime from the GPU's own clock (its 19.2 MHz always-on counter, through HakiosGPU's kHakiosFenceTimes and rwa_fence_wait_times); metal_gpu_times=0 gives the host's times, as before. While on, every command buffer's work goes to the kernel at its commit (as metal_submit_now=1), so one submission is one command buffer; the driver turns the ticks into mach time with an offset learnt from when buffers are seen done (the smallest gap; learnt again if the GPU's counter starts over). Graphics gate 1222-225802 with it on: metal.gputime passes, metal.stress longest GPU time 70 -> 35 ms, Scene gpu_span p95 16.4 -> 14.5 ms. The GPU's start is kept no earlier than kernelEndTime and its end no later than when the buffer was seen done (Apple's order; the offset's error kept out, since 2026-12-23). Ported from xiongnemo/hakios-alioth 2ffaaa81, 309ab7fa and 7c75ae94. |
 | `metal_honest_caps` | On by default: 0 restores the earlier placeholder device capability answers; default answers NO for capabilities this driver does not implement and reports this process's own memory counts. |
 | `metal_link_names` | The default since 2026-12-23; metal_link_names=0 brings back each stage's own numbering, as before 2026-12-23. By default a render pipeline's vertex outputs are linked to its fragment inputs by the name both stages give them (`[[user(...)]]`), as Metal links them (air_metal.c link_varyings_by_name). Without it each stage numbers its own varyings in the order it declares them, so a fragment stage that skips one of the vertex outputs, or reads them in another order, reads the wrong ones. Yamanote Rush: Unity's UI clipped by a RectMask2D (the vertex stage writes COLOR0, TEXCOORD0, TEXCOORD1, TEXCOORD2; the fragment stage reads COLOR0, TEXCOORD0, TEXCOORD2) took the world position for its clip mask and was drawn with alpha 0: the title screen's start button had no label, and the scrolling board and a panel were empty. With metal_link_names=0 the console says each pipeline whose stages disagree (`metal: varyings by name: ...`, the first four, then every power of two); System Check metal.varyings.names. On the phone (as metal_link_names=1): Yamanote Rush's Start Training label and hints came back. Ported from xiongnemo/hakios-alioth 9968b88c and 1f5cda55. |
+| `metal_max_samples` | 4 (all of 1, 2, 4): a test road; sample counts above N (1 or 2) are answered unsupported by -supportsTextureSampleCount:, so an application that picks the highest count the device says it supports -- Unity's MSAA setting -- asks for fewer. Only the answer changes; a texture of more samples asked without the question is still made. For Yamanote Rush's frame rate: its 4x scene pass (RG11B10F + D32S8, 36 bytes a pixel) fills the tiles 60 times at 886x1918 and costs about 50 ms of GPU time a frame; 2x is about 30 tile loads, 1x about 15. Ported from xiongnemo/hakios-alioth f9f13d8a. |
 | `metal_memoryless` | 0 disables the Metal memoryless render-target capability. Default 1. |
 | `metal_memoryless_pool` | 1 (off by default) keeps the memory of a memoryless texture that goes and gives it to the next memoryless texture of the same device, shape (format, type, size, levels, samples, usage) and kind (tile-only or not), up to 4 of them and 256 MB, let go of after 2 s unused and all at once under memory pressure; its old contents are discarded first, metal_stats=1 adds a 'stats: memoryless pool:' line. Ported from xiongnemo/hakios-alioth 2b957ce3 (later left off on alioth: it works, but nothing measured got better). |
 | `metal_msaa_ubwc` | The default since 2026-12-23: every Metal multisample texture (colour and depth/stencil) is made without UBWC compression, still tiled; metal_msaa_ubwc=1 makes them compressed again, as before (HAKIOS_METAL_MSAA_UBWC=1, rwa_device.msaa_no_ubwc, PIPE_BIND_CONST_BW). In Yamanote Rush the 4x RG11B10Float scene target came out as noise wherever it went through memory, and right with freedreno's compression off (noubwc). Ported from xiongnemo/hakios-alioth b6a98b14 and 7e6666dd. |
@@ -860,7 +861,7 @@ On the upstream K40, the first three checks passed on December 10 (ready after 4
 | `ufs_probe` | LU | `init.c`, `loader.c` | `CONFIG_UFS_PROBE` |  |
 | `var_hfs_new` | LU | `init.c`, `loader.c` | `CONFIG_VAR_HFS_NEW` |  |
 
-## User space (327)
+## User space (328)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -994,6 +995,7 @@ On the upstream K40, the first three checks passed on December 10 (ready after 4
 | `metal_link_names` | U | `alioth_metal.m` | `CONFIG_METAL_LINK_NAMES` |  |
 | `metal_luma_boost` | U | `HakiosMetalCA.m` | `CONFIG_METAL_LUMA_BOOST` |  |
 | `metal_m2v` | U | `HakiosMetalCA.m` | `CONFIG_METAL_M2V` |  |
+| `metal_max_samples` | U | `alioth_metal.m` | `CONFIG_METAL_MAX_SAMPLES` |  |
 | `metal_memoryless` | U | `alioth_metal.m` | `CONFIG_METAL_MEMORYLESS` |  |
 | `metal_memoryless_pool` | U | `alioth_metal.m` | `CONFIG_METAL_MEMORYLESS_POOL` |  |
 | `metal_msaa_clear` | U | `alioth_metal.m` | `CONFIG_METAL_MSAA_CLEAR` |  |
