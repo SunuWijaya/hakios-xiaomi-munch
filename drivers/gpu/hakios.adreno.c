@@ -5368,7 +5368,8 @@ gpu_submit(struct gpu_space *switch_to, const uint64_t *addresses, const uint32_
  * on the core given up, the GMU in reset, GX off, the RPMh channel asleep -- and the wake of gpu_sleep (steps 14-17,
  * 20, 21). Then the fence word is set to the last submission, so that every waiter is let go; the waits of the
  * client whose work it was, on the work that was lost, fail, and so do its submissions from then on
- * (hakios_gpu_space_faulted()); everyone else goes on. At most 3 times a minute; then the GPU is left as before.
+ * (hakios_gpu_space_faulted(); with gpu_hang_forgive=1 only the lost ones fail, as Linux's msm); everyone else goes on.
+ * At most 3 times a minute; then the GPU is left as before.
  */
 void hakios_gpu_report(const char *why);
 bool hakios_gpu_hung(void);
@@ -5382,6 +5383,27 @@ static unsigned gpu_failed_count;
 static uint64_t gpu_recovered_at[3];
 static uint32_t hang_seen[4];
 static uint64_t hang_still_since;
+
+/*
+ * (2026-12-23) boot-arg gpu_hang_forgive=1 (off by default): THE CLIENT WHOSE WORK HUNG THE GPU GOES ON after it is
+ * brought back -- only the submissions that were lost fail -- as Linux's msm does (a fault is counted against the
+ * submit queue, nothing is refused). Yamanote Rush's hang (12-23 runs) comes on a random frame of a static scene after
+ * minutes of the same frames, and the game stayed frozen only because every submission it made after the reset was
+ * refused. The 3-a-minute limit above stays: a client that hangs the GPU every frame is still left as before.
+ */
+static bool
+gpu_hang_forgive(void)
+{
+	static int forgive = -1;
+
+	if (forgive < 0) {
+		uint32_t value = 0;
+
+		PE_parse_boot_argn("gpu_hang_forgive", &value, sizeof(value));
+		forgive = value != 0;
+	}
+	return forgive != 0;
+}
 
 bool
 hakios_gpu_hung(void)
@@ -5487,7 +5509,7 @@ hakios_gpu_recover(void)
 	if (ok) {
 		gpu_failed[gpu_failed_count].after = done;
 		gpu_failed[gpu_failed_count++].upto = gpu_fence;
-		if (blamed != NULL) {
+		if (blamed != NULL && !gpu_hang_forgive()) {
 			blamed->faulted = true;
 		}
 		gpu_timed = gpu_fence;           /* skipped commands never wrote timestamp pairs */
@@ -5503,8 +5525,9 @@ hakios_gpu_recover(void)
 		gpu_recovery_failed = true;
 	}
 	absolutetime_to_nanoseconds(mach_absolute_time() - began, &ns);
-	printf("adreno: %s after %llu ms; submissions %u to %u are lost\n", ok ? "THE GPU IS BACK" : "THE GPU DID NOT COME BACK",
-	    ns / NSEC_PER_MSEC, done + 1, gpu_fence);
+	printf("adreno: %s after %llu ms; submissions %u to %u are lost%s\n", ok ? "THE GPU IS BACK" : "THE GPU DID NOT COME BACK",
+	    ns / NSEC_PER_MSEC, done + 1, gpu_fence,
+	    ok && gpu_hang_forgive() && blamed != NULL ? "; its client goes on (gpu_hang_forgive=1)" : "");
 	return ok;
 }
 

@@ -324,6 +324,7 @@ gpu_cached	k
 gpu_dcvs	k
 gpu_exact	k
 gpu_fixes	k
+gpu_hang_forgive	k
 gpu_hwcg	k
 gpu_inval_scan	k
 gpu_irq	k
