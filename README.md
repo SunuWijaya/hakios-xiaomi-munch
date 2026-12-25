@@ -181,6 +181,10 @@ port: GPU, Metal, display and camera code this port is adapted from),
 (freedreno, ir3), Apple's open-source releases (xnu and friends), and Qualcomm's and Xiaomi's published Linux
 kernel sources for the hardware details.
 
+Touch on a replacement screen with a FocalTech part: [@songchiyu](https://github.com/songchiyu), who found
+that such a part's empty report slots are zeros, read as a finger held at 0, 0, and fixed it in the input path
+(`touch_skip_zero`, [issue #18](https://github.com/xiongnemo/hakios-alioth/issues/18)).
+
 ## Licenses
 
 The XNU patch and the files derived from it are under the Apple Public Source License 2.0 ([LICENSE.APSL](LICENSE.APSL)),
