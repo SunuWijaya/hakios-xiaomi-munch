@@ -113,7 +113,7 @@ main(void)
 	size_t size = sizeof(args) - 1;
 
 	if (sysctlbyname("kern.bootargs", args, &size, NULL, 0) != 0 ||
-	    boot_arg_number(args, "munch_wifi_autojoin=") != 1 ||
+	    boot_arg_number_default(args, "munch_wifi_autojoin=", 1) == 0 ||
 	    boot_arg_number(args, "wifi=") != 1) {
 		return 0;
 	}

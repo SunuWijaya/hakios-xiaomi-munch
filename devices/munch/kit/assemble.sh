@@ -560,7 +560,7 @@ for word in $profile; do
 done
 args="loader_return_after=86400 epoch=$(date +%s) wifi_mac=$mac ${panel_arg}fb_backlight=1${line} sb_delay=8"
 # run156's tested user-space set: smoother Metal completion, proximity, NFC reader
-args="$args metal_wait_qos=1 prox=1 nfc=2"
+args="$args metal_wait_qos=1 nfc=2"
 # The userland below is always built with WEATHER=1; its Open-Meteo adapter only starts with weather_standin=1
 args="$args weather_standin=1"
 if [ "$CELLULAR" = 1 ]; then
@@ -593,7 +593,9 @@ if allowlist is None:
     sys.exit("assemble: missing PowerShell boot-argument allowlist")
 allowed = set(re.findall(r"'([a-z0-9_]+)'", allowlist.group(1)))
 # Stage the regular launcher with this kit's Wi-Fi options understood.
-wifi_args = {"wifi_file": wifi_file, "wifi_rssi_event": wifi_rssi_event}
+wifi_args = {"wifi_file": wifi_file, "wifi_rssi_event": wifi_rssi_event, "wifi_rssi_bounds": "1"}
+if wifi_file == "1":
+    wifi_args.setdefault("munch_wifi_autojoin", "1")
 missing = [key for key in wifi_args if key not in allowed]
 if missing:
     i = allowlist.end(1)
@@ -712,24 +714,27 @@ if [ "$SETTINGS_KEEP" = 0 ]; then
 		echo "#   lang=zh-Hans    Simplified Chinese (lang=zh-Hant: Traditional Chinese; no lang=: English)"
 		echo "#   more: docs/boot-args.md in the source"
 		echo "#"
-		echo "#   Optional, off by default: remove the # in front of a line below to turn it on"
+		echo "#   Optional overrides: remove the # in front of a line below to change a default"
 		echo "#   metal_plugin=1: Apple's own Metal discovery gives the port's driver to the allowed apps too (default: on for Apple Maps only; metal_plugin=0 turns it off; System Check's Metal device test passes by default)"
 		echo "#   sleep_census=1: log which parts keep the phone awake while the screen is off (for heat and battery reports)"
 		echo "#   dt_serial=XXXXXXXX: the serial number iOS shows (8-20 of A-Z, 0-9) in place of MCH0REDMIK40S;"
 		echo "#       it changes the UDID too. Keep it in this file only: get-log hides it, never share it"
 		echo "#panel_hz=60"
 		echo "#fb_hz=60"
-		echo "#fb_compose=1"
-		echo "#idle_set=1"
-		echo "#bt_idle=0"
-		echo "#amp_lead_ms=40"
-		echo "#cpufreq_hwtop=1"
-		echo "#gl_wrap_once=1"
 		echo "#cpus=8"
-		echo "#wifi_mimo=1"
-		echo "#wifi_ht_ampdu=3"
-		echo "#lowbatt=1"
-		echo "#lowbatt_off=0"
+		echo "#lowbatt_off=1"
+		echo "#fb_compose=0"
+		echo "#idle_set=0"
+		echo "#amp_lead_ms=0"
+		echo "#cpufreq_hwtop=0"
+		echo "#gl_wrap_once=0"
+		echo "#fr_min=0"
+		echo "#state_shaders=0"
+		echo "#wifi_mimo=0"
+		echo "#wifi_ht_ampdu=0"
+		echo "#lowbatt=0"
+		echo "#prox=0"
+		echo "#ir=0"
 		echo "#gpu_umem=0"
 		echo "#bt_hid=0"
 		echo "#usbsh_fork=0"

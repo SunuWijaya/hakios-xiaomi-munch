@@ -225,7 +225,7 @@ __attribute__((used, section("__DATA,__interpose"))) static const struct {
  */
 typedef struct { float minimum, maximum, preferred; } fr_range;
 static IMP fr_link_range_original, fr_link_fps_original, fr_link_interval_original, fr_animation_range_original;
-static unsigned fr_min;
+static unsigned fr_min = 120;
 static bool fr_log;
 static os_unfair_lock fr_lock = OS_UNFAIR_LOCK_INIT;
 

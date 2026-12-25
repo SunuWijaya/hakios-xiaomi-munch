@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **999 arguments**: 716 read by the kernel, 43 by the loader, 309 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **996 arguments**: 716 read by the kernel, 43 by the loader, 306 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -13,6 +13,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | Argument | Behavior |
 |---|---|
 | `airplane` | 1 starts iOS in airplane mode with Wi-Fi kept on (the three settings iOS writes, each only when absent; alioth e6aec69). Default 0. |
+| `amp_lead_ms` | Hold sound start back N ms (0-200) while TFA9874 amplifiers wake so clicks are not clipped. Default 40 (munch defaults). |
 | `appgl_bundle` | The default since 2026-12-23 (appgl_bundle=0 turns it off): an app with our OpenGL ES of its own that looks gl* functions up by name through OpenGLES's bundle (`CFBundleGetBundleWithIdentifier("com.apple.opengles")`, then `CFBundleGetFunctionPointerForName`: media_kit's video output, libmpv, issue #16) gets them: a bundle not found for that identifier is made from OpenGLES.framework's path, and a name it answers NULL for is looked up in OpenGLES's own image (its exports go through our table, as the app's own gl* calls do), then in Mesa (`OSMesaGetProcAddress`: names Apple's OpenGLES never exported, which our OpenGL ES 3.2 and its extensions offer and iOS's 3.0 does not). With appgl_bundle=0, only a log: the first answers of both calls for OpenGLES (`hakios-appgl: APP: OpenGLES's bundle ...` on the console), in apps with our OpenGL ES (`userland/src/inject_appgl.c`). PiliPlus 2.2.1 played video with hardware decoding on with it, for the reporter and here. Ported from xiongnemo/hakios-alioth 51ae2c3a, 450b1d70 and b50f0caf. |
 | `bb_state` | 1 publishes IOKit bootstage and BasebandState for the alternate X55 CommCenter bridge. Default 0. |
 | `blk_wfe` | 1 enables an event-stream wait in the loader's block mailbox loop. Default 0. |
@@ -20,6 +21,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `board_pil_cdsp_size` | Size of the cDSP firmware carveout in bytes. The munch device tree gives 0x01400000. |
 | `bt_hid` | 0 disables Bluetooth HID keyboard/mouse forwarding via libhakios.bthid.dylib; on by default (userland/src/inject.c, src/inject_bthid.c). From xiongnemo/hakios-alioth (Akhdaa munch port, fixed in Akhdaa 06cdd3ef). |
 | `bt_hid_test` | 1 injects test Bluetooth keyboard/mouse events when bt_hid is active. From xiongnemo/hakios-alioth (Akhdaa munch port). |
+| `bt_idle` | Bluetooth UART worker nap interval in ms while the controller sleeps (IBS). Keep 0 on POCO F4 if QCA6390 fails to acknowledge in-band wake. Default 0 (munch defaults). |
 | `bt_rpa` | 1 sets LE random address before LE Create Connection (safe no-op on munch Skywalk H4BC). From xiongnemo/hakios-alioth (Akhdaa munch port). |
 | `bt_trace` | 1 logs bluetoothd HCI/SMP traffic (safe no-op on munch Skywalk H4BC). From xiongnemo/hakios-alioth (Akhdaa munch port). |
 | `bt_vsc` | 0 disables bluetoothd 0xfd48 vendor command rewrite (safe no-op on munch Skywalk H4BC). From xiongnemo/hakios-alioth (Akhdaa munch port). |
@@ -56,6 +58,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `cdsp_wait` | Seconds to wait for the DSP ready indication. Default 5. |
 | `corenfc` | Core NFC service is enabled when nfc=2. Set 0 to disable the service. |
 | `corenfc_ndef` | 1 enables Core NFC NDEF reader sessions. Requires nfc=2. Default 0. |
+| `cpufreq_hwtop` | 1 caps each CPU group's frequency table at the clock read back from hardware (fixes inflated average MHz reports). Default 1. |
 | `ddr_cpu_pct` | Busiest core load in a CPU group that requests full memory bandwidth with demand enabled. Range 10–100 percent. Default 70. |
 | `ddr_demand` | 1 adjusts the display-on MC0 and SH0 vote to GPU load, CPU load and input. Requires cpufreq=1, ddr=2 and a running CPU governor. kern.hakios.ddr_demand toggles it and kern.hakios.ddr_vote reports the vote. Default 0. |
 | `ddr_hold_ms` | Time a busy sample or display wake holds the full memory vote with demand enabled. Clamped to 250–60000 ms. Default 2000. |
@@ -67,9 +70,11 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `dsu_newfs` | 1 permits first-time formatting of a newly claimed DSU HFS+ data area. Default 0. |
 | `dt_buttons` | 0 suppresses the loader's buttons and multi-touch nodes on Munch. Default 1. |
 | `exec_env` | Comma-separated NAME=VALUE pairs appended to every program's environment. The Munch kernel defaults to CA_FRAME_RATE_POLICY=2,CA_ACCEL_BACKING=0,CA_DISABLE_DETACHED=1; an exec_env on the line replaces the default whole. CA_DISABLE_DETACHED=1 keeps CoreAnimation from giving an app's full-screen CAMetalLayer a display layer of its own. Ported from xiongnemo/hakios-alioth 11a0db48. |
-| `fb_compose` | 1 puts a frame of two whole-display layers -- an app's full-screen CAMetalLayer under CoreAnimation's own frame -- into the panel's memory in one pass: each pixel written once, layer 1 blended over layer 0 only where it has something to show, the panel's memory never read back. Includes fb_layers_up=1. Off by default. A line every 5 s reports frames of two layers and what fb_compose did. Ported from xiongnemo/hakios-alioth 19a9ab8f. |
+| `fb_compose` | 1 puts a frame of two whole-display layers -- an app's full-screen CAMetalLayer under CoreAnimation's own frame -- into the panel's memory in one pass: each pixel written once, layer 1 blended over layer 0 only where it has something to show, the panel's memory never read back. Includes fb_layers_up=1. On by default in munch defaults (fb_compose=0 turns it off). A line every 5 s reports frames of two layers and what fb_compose did. Ported from xiongnemo/hakios-alioth 19a9ab8f. |
 | `fb_layers_up` | 1 stacks CoreAnimation's layers with layer 0 (an app's full-screen CAMetalLayer) at the bottom and each higher layer blended over the ones below; a multi-layer swap is then never scanned out of layer 0 or hidden under an opaque layer 0. Off by default: layer 0 stays on top. Composes such frames on the processors (14-20 ms a frame). Ported from xiongnemo/hakios-alioth 664f1f13. |
 | `fpd_hfs` | 0 disables File Provider eligibility for the Munch RAM or HFS+ data volume. Default 1. |
+| `fr_min` | Raise UIKit frame-rate request ceilings to at least N fps (e.g. 120). Default 120. |
+| `gl_wrap_once` | 1 hashes static CGImage-backed IOSurfaces once instead of every frame. Default 1. |
 | `gov_idle_pct` | Set the CPU load threshold for governor idle waits to 10–90%. Omit to keep the built-in threshold. |
 | `gov_why` | Report why the CPU governor could not take an idle wait. Set 0 to suppress the report. |
 | `gpu_acd` | 0 / 1 (off): an experiment (munch only), the vendor's adaptive clocking (ACD, which stretches the GPU clock when its supply droops): the phone's own per-level `qcom,acd-level` values from munch's device tree (0xa02b5ffd for 305-490 MHz, 0x802b5ffd for 525-670 MHz) sent to the GMU as an ACD table and the feature turned on (as the vendor's driver does; Linux does not for the A650). The always-on processor is not told, so the supply keeps its full margin; refused by the GMU, the GPU goes on without ACD. Ported from xiongnemo/hakios-alioth 6e535556. |
@@ -87,6 +92,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `haptic_trim` | Override the Munch AW86927 resonance trim (0–63). Omit for the stock trim. |
 | `hfs_fpfs` | 0 disables the HFS+ and RAM sync-root compatibility and the two neutral VFS read replies. Default 1. |
 | `hkdrm_rd` | A process name part (off): diagnostic, for naming the packet a GPU hang stops at: every GPU submission of a process whose name contains one of the `NAME`s (Yamanote Rush: `YamanoteRush`) is written to its tmp directory as `hkrd-FENCE.rd` (freedreno's .rd format, as Mesa's cffdump and crashdec read it; FENCE is the kernel's number of the submission, the one its hang report says), the last 64 kept. In it: the submitted command buffers and what they point to (indirect buffers, draw-state groups), what their CP_LOAD_STATE6 packets load from memory (the shaders the GPU was given, texture and sampler descriptors, constants), and since 2026-12-23 the buffers of UBO descriptors given in the packet itself, up to 1024 vec4s each (what a shader reads with an index of its own: URP's urp_ZBins and urp_Tiles); not vertex, index or texture data. When a wait for the GPU runs out after a second or more (the core stuck), the kept files of the 32 fences before the one waited for are written again as `hkrd-FENCE-late.rd`, every range read from memory as it is then: what the GPU reads, beside what it was given (rd-diff.py compares them). Every submission costs a file, so it is slower. Ported from xiongnemo/hakios-alioth 8bd5d7ff, daf70981, c3605519, 083d8bf0 and 96550315. |
+| `idle_set` | 1 enables the measured idle polling intervals (glink, wifi, sound, mdm, haptic, net, mic, torch, and bt_idle). Use idle_set=1 bt_idle=0 on POCO F4 to keep QCA6390 Bluetooth awake. Default 1 (munch defaults). |
 | `iokit_miss` | 0 suppresses the bounded IOKit missing-provider class census. Default 1. |
 | `ir` | IR blaster on QUP0 SE2 (GPIO116, /dev/hakios-ir): 0 off, 1 probe/status only, 2 send frames via SE DMA. |
 | `keys_dark_ms` | Poll buttons every 20–100 ms while the panel is blanked. Omit for the normal interval. |
@@ -95,10 +101,10 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `logsave` | Capture the console into RAM-backed /private/var/log/hakios on Munch. Set 0 to disable. |
 | `logsave_dark_ms` | Poll the console every 200–2000 ms while blanked. Omit for the normal 100 ms interval. |
 | `logsave_rotate` | Rotate logs at the requested size in MiB and compress closed segments. Default 16; 0 writes one file per boot. |
-| `lowbatt` | 1 enables the clean shutdown when the battery is empty (off by default): with no charger read, 0 % in two readings in a row or under lowbatt_mv in lowbatt_reads readings in a row; the panel goes off, reboot_kernel(RB_HALT) syncs and unmounts, then PSCI SYSTEM_OFF (SYSTEM_RESET if refused; the loader if both are). Ported from xiongnemo/hakios-alioth 5f4d1356. |
+| `lowbatt` | 1 enables the clean shutdown when the battery is empty (on by default in munch defaults; lowbatt=0 turns it off): with no charger read, 0 % in two readings in a row or under lowbatt_mv in lowbatt_reads readings in a row; the panel goes off, reboot_kernel(RB_HALT) syncs and unmounts, then PSCI SYSTEM_OFF (SYSTEM_RESET if refused; the loader if both are). Ported from xiongnemo/hakios-alioth 5f4d1356. |
 | `lowbatt_force_s` | Seconds after the shutdown began before the data volume is synced and loader_return() is forced; 10-600, default 60. |
 | `lowbatt_mv` | Voltage in mV under which a reading counts as low with lowbatt=1; 3000-3800, default 3400. |
-| `lowbatt_off` | 0 ends the lowbatt shutdown in the loader instead of PSCI SYSTEM_OFF, so the full log can be fetched over USB; default 1 powers off. |
+| `lowbatt_off` | With lowbatt=1: 1 powers off via PSCI SYSTEM_OFF, 0 returns to the loader so logs stay fetchable over USB. Default 0 (munch defaults). |
 | `lowbatt_reads` | Consecutive readings under lowbatt_mv before the shutdown starts; 1-30, default 3. |
 | `lowbatt_test` | 1 (or N >= 2 seconds): from 60 s (or N s) after boot every reading counts as 0 % and 100 mV under lowbatt_mv, the charger still read as it is; test only, off by default. |
 | `lsd_hrn` | 0 leaves +[LSHRNSupport deviceConfiguredForHRN] as it is (lsd waits for mobileactivationd, the clipboard and identifierForVendor hang); default 1 answers NO at once (alioth b651072). |
@@ -159,11 +165,13 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `munch_cc_trace` | 1 logs which CommCenter XPC requests each client sends and the shape of each answer (class or nil, error code; never a value), for the first few calls of each. Default 0. |
 | `munch_cell` | 1 turns on the tested cellular profile in one switch (as alioth's dualsim=1): SIM (one SIM, as on alioth; munch_dsds=1 adds the second), signal, SMS, calls and airplane mode through the X55 and the stock CommCenter (impl2), modem NV writes guarded; an argument also given on the line keeps its own value. Default 0. |
 | `munch_dsds` | 1 turns on dual SIM (as alioth's dualsim=1): the CommCenter DSDS shim, dual SIM capability, a stable label per slot and the second SIM's GW session; 2 also logs CommCenter's label probes; default 0, one SIM. |
+| `munch_wifi_autojoin` | 1 enables hk_wifijoin to re-associate known networks through wifid. Default 1. |
 | `nfc` | 0 disables NFC, 1 runs the NCI handshake, and 2 starts the reader. Default 0 on Munch. |
 | `nfc_poll_v` | 1 adds diagnostic NFC-V polling with nfc=2. Default 0. |
 | `otg_fast_ms` | Sample USB host faults every 2–100 ms. Omit for the normal 250 ms interval. |
-| `prox` | 1 looks up SEE proximity and enables HID proximity if the service is available. Default 0. |
+| `prox` | 1 looks up SEE proximity and enables HID proximity if the service is available. Default 1 (munch defaults). |
 | `sensor_dark` | 1 samples orientation and light once per second while blanked. Default 0. |
+| `state_shaders` | 1 saves compiled shaders and Metal translations inside saved app states. Default 1. |
 | `surf_events` | 1 enables MiniIOSurface shared events and listener delivery. Default 0. |
 | `sysapps_rescan` | 1 rescans and re-registers /Applications/*.app when the system image changes on a kept data volume; 2 rescans every boot. |
 | `tap_to_wake` | 0 seeds the switch off, 1 retains the iOS initial setting. By default Munch seeds the switch on if it has no saved value. |
@@ -181,8 +189,11 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `usbsh_fork` | 0 (default 1 since 2026-12-23): usbsh's TCP port (2323, the computer's way in over usbmux or Wi-Fi) serves every connection in a process of its own, and a peer that has gone no longer holds a write for ever (60 s). With 0 it serves them one after another, as before 2026-12-23: one connection that never ended (a program that did not finish, a hang-up that never arrived) held all the others, and the kernel logged `connection -> 2323 refused (Operation timed out)` for minutes | the old way stopped answering three times in Yamanote Rush runs on 2026-12-23; on alioth the new way answered through a graphics gate and a whole Yamanote Rush run that evening (console, GPU trace, shader modules and draw traces all fetched); not yet tried on munch. Munch's usbsh did not have the TCP listener yet; it is ported here from alioth with the fork fix. Ported from xiongnemo/hakios-alioth 0161029d and 4e9a0493. |
 | `var_hfs_new` | 1 permits DSU HFS+ formatting when the first block is empty. The loader injects 2 on a fresh claim. Default 0. |
 | `wifi_file` | 1 joins /redwood/fw/network automatically at boot; 0 waits for Settings > Wi-Fi. From xiongnemo/hakios-alioth (Akhdaa munch port). |
+| `wifi_ht_ampdu` | HT A-MPDU length factor (1-3: 16, 32, 64 KB; 0 keeps driver default). Default 3. |
 | `wifi_leave_quiet` | 1 suppresses link-down when a Wi-Fi leave finds no active link. Default 0. |
+| `wifi_mimo` | 1 enables 2-stream Wi-Fi SMPS (MIMO) capability. Default 1. |
 | `wifi_ps_dark` | 1 enables station power saving while the panel is blanked. Default 0. |
+| `wifi_rssi_bounds` | 1 answers wifid's RSSI_BOUNDS (106) request so auto-join accepts known networks. Default 1. |
 | `wifi_rssi_event` | 1 sends APPLE80211_M_RSSI_CHANGED on link-up and every 5 s (keeps status bar Wi-Fi bars accurate). From xiongnemo/hakios-alioth (Akhdaa munch port). |
 
 ## GPU and display (207)
@@ -918,7 +929,7 @@ On the upstream K40, the first three checks passed on December 10 (ready after 4
 | `ufs_probe` | LU | `init.c`, `loader.c` | `CONFIG_UFS_PROBE` |  |
 | `var_hfs_new` | LU | `init.c`, `loader.c` | `CONFIG_VAR_HFS_NEW` |  |
 
-## User space (360)
+## User space (357)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -957,19 +968,16 @@ On the upstream K40, the first three checks passed on December 10 (ready after 4
 | `caenv` | U | `inject.c`, `inject_sb.c` | `CONFIG_CAENV` |  |
 | `cam_af_sample` | U | `camera_device.c` | `CONFIG_CAM_AF_SAMPLE` |  |
 | `cam_bigout` | U | `camera_device.c` | `CONFIG_CAM_BIGOUT` |  |
-| `cam_gather` | U | `camera_device.c` | `CONFIG_CAM_GATHER` |  |
 | `cam_graphlog` | U | `inject_media.c` | `CONFIG_CAM_GRAPHLOG` |  |
 | `cam_layerlog` | U | `inject_ui.c` | `CONFIG_CAM_LAYERLOG` |  |
 | `cam_nofence` | U | `inject_media.c` | `CONFIG_CAM_NOFENCE` |  |
 | `cam_noprimary` | U | `inject_media.c` | `CONFIG_CAM_NOPRIMARY` |  |
 | `cam_phy_base` | K | `hakios.munch_camera.c` | `CONFIG_CAM_PHY_BASE` |  |
-| `cam_pieces` | U | `camera_device.c` | `CONFIG_CAM_PIECES` |  |
 | `cam_profile` | U | `camera_device.c` | `CONFIG_CAM_PROFILE` |  |
 | `cam_rails` | K | `hakios.munch_camera.c` | `CONFIG_CAM_RAILS` |  |
 | `cam_rgb` | U | `camera_device.c` | `CONFIG_CAM_RGB` |  |
 | `cam_sat` | U | `camera_device.c` | `CONFIG_CAM_SAT` |  |
 | `cam_sinklog` | U | `inject_media.c` | `CONFIG_CAM_SINKLOG` |  |
-| `cam_stats` | U | `camera_device.c` | `CONFIG_CAM_STATS` |  |
 | `cam_tone` | U | `camera_device.c` | `CONFIG_CAM_TONE` |  |
 | `cblog` | U | `inject.c` | `CONFIG_CBLOG` |  |
 | `cc_d22` | U | `munch_commcenter_dsds.c` | `CONFIG_CC_D22` |  |

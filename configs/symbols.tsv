@@ -28,7 +28,7 @@ AF_PROBE	arg	af_probe	User space	u	camera_device.c	Log CMCapture focus metadata 
 AF_STATUS	arg	af_status	User space	u	camera_device.c	Report tap focus progress, and with 2 include stability and lens position (default off)
 AIRPLANE	arg	airplane	User space	u	init.c	1 starts iOS in airplane mode with Wi-Fi kept on (the three settings iOS writes, each only when absent; alioth e6aec69). Default 0.
 AMP_HOLD_MS	arg	amp_hold_ms	Audio and battery	k	hakios.sound.c	
-AMP_LEAD_MS	arg	amp_lead_ms	Audio and battery	k	hakios.sound.c	
+AMP_LEAD_MS	arg	amp_lead_ms	Audio and battery	k	hakios.sound.c	Hold sound start back N ms (0-200) while TFA9874 amplifiers wake so clicks are not clipped. Default 40 (munch defaults).
 AMP_LOOK_MS	arg	amp_look_ms	Audio and battery	k	hakios.sound.c	
 ANIM_MAX	arg	anim_max	User space	u	inject_sb.c	
 APFS_CHEAP	arg	apfs_cheap	Storage and APFS	k	apfs_vfsops.c	
@@ -102,7 +102,7 @@ BT	arg	bt	User space	k	hakios.bt.c
 BT_AGAIN	arg	bt_again	User space	k	hakios.bt.c	the second look this many seconds later (0: no second look; 30)
 BT_HID	arg	bt_hid	User space	u	inject.c,inject_bthid.c	0 disables Bluetooth HID keyboard/mouse forwarding via libhakios.bthid.dylib; on by default (userland/src/inject.c, src/inject_bthid.c). From xiongnemo/hakios-alioth (Akhdaa munch port, fixed in Akhdaa 06cdd3ef).
 BT_HID_TEST	arg	bt_hid_test	User space	u	inject_bthid.c	1 injects test Bluetooth keyboard/mouse events when bt_hid is active. From xiongnemo/hakios-alioth (Akhdaa munch port).
-BT_IDLE	arg	bt_idle	User space	k	hakios.munch_bt.c	
+BT_IDLE	arg	bt_idle	User space	k	hakios.munch_bt.c	Bluetooth UART worker nap interval in ms while the controller sleeps (IBS). Keep 0 on POCO F4 if QCA6390 fails to acknowledge in-band wake. Default 0 (munch defaults).
 BT_IRQ	arg	bt_irq	User space	k	hakios.munch_bt.c	
 BT_RPA	arg	bt_rpa	User space	u	inject_bthid.c	1 sets LE random address before LE Create Connection (safe no-op on munch Skywalk H4BC). From xiongnemo/hakios-alioth (Akhdaa munch port).
 BT_TRACE	arg	bt_trace	User space	u	inject_bthid.c	1 logs bluetoothd HCI/SMP traffic (safe no-op on munch Skywalk H4BC). From xiongnemo/hakios-alioth (Akhdaa munch port).
@@ -122,7 +122,6 @@ CAM_FAKE	arg	cam_fake	Cameras	k	hakios.camera.c
 CAM_FAKE_FPS	arg	cam_fake_fps	Cameras	k	hakios.camera.c	
 CAM_FRAMES	arg	cam_frames	Cameras	k	hakios.camera.c	
 CAM_GAIN	arg	cam_gain	Cameras	k	hakios.camera.c	
-CAM_GATHER	arg	cam_gather	User space	u	camera_device.c	
 CAM_GRAPHLOG	arg	cam_graphlog	User space	u	inject_media.c	1 logs the first two pictures and every hundredth picture at each capture graph output, including destination, size, pixel format and latency. Default 0.
 CAM_IMX582	arg	cam_imx582	Cameras	k	hakios.camera.c	Select the Munch IMX582 rear sensor at 4000x3000 with cam=5
 CAM_KEEP_MB	arg	cam_keep_mb	Cameras	k	hakios.camera.c	
@@ -132,7 +131,6 @@ CAM_NOFENCE	arg	cam_nofence	User space	u	inject_media.c	1 disables fence support
 CAM_NOPRIMARY	arg	cam_noprimary	User space	u	inject_media.c	On by default (since 2026-12-17): primary capture rect modification is disabled in mediaserverd, giving Magnifier a sized preview without the stitcher. 0 turns it off.
 CAM_PATTERN	arg	cam_pattern	Cameras	k	hakios.camera.c	
 CAM_PHY_BASE	hex	cam_phy_base	User space	k	hakios.munch_camera.c	
-CAM_PIECES	arg	cam_pieces	User space	u	camera_device.c	
 CAM_PROFILE	arg	cam_profile	User space	u	camera_device.c	Report per-stage timing for camera frames
 CAM_RAILS	arg	cam_rails	User space	k	hakios.munch_camera.c	
 CAM_RGB	arg	cam_rgb	User space	u	camera_device.c	Enable the RGB run renderer and the live preview and QoS comparisons
@@ -141,7 +139,6 @@ CAM_SENSOR	arg	cam_sensor	Cameras	k	hakios.camera.c
 CAM_SETTLE	arg	cam_settle	Cameras	k	hakios.camera.c	
 CAM_SHUTTER	arg	cam_shutter	Cameras	k	hakios.camera.c	
 CAM_SINKLOG	arg	cam_sinklog	User space	u	inject_media.c	1 traces the preview sink, image queue payload, enqueue attempts, primary rect and first displayed frame in mediaserverd. Default 0.
-CAM_STATS	arg	cam_stats	User space	u	camera_device.c	
 CAM_TONE	arg	cam_tone	User space	u	camera_device.c	Blend a contrast curve into sRGB gamma (0–100, default 0)
 CAM_VBLANK	arg	cam_vblank	Cameras	k	hakios.camera.c	
 CBLOG	arg	cblog	User space	u	inject.c	CoreBrightness's own words on the console
@@ -179,7 +176,7 @@ CORENFC_NDEF	arg	corenfc_ndef	NFC and sensors	u	corenfc_server.m	1 enables Core 
 CPU0_RAM	arg	cpu0_ram	CPU, memory and boot	kl	loader.c,loader_return.c	Inherit the loader's untimed Munch APSS watchdog lease (default 0)
 CPU_SUSPEND	arg	cpu_suspend	User space	k	psci_smp.c	a power-down state comes back at the reset vector -- LowResetVectorBase, which finds this core's
 CPU_SUSPEND_MIN	arg	cpu_suspend_min	User space	k	psci_smp.c	
-CPUFREQ_HWTOP	arg	cpufreq_hwtop	CPU, memory and boot	k	hakios.cpufreq.c	
+CPUFREQ_HWTOP	arg	cpufreq_hwtop	CPU, memory and boot	k	hakios.cpufreq.c	1 caps each CPU group's frequency table at the clock read back from hardware (fixes inflated average MHz reports). Default 1.
 CPUFREQ_PRIME_MHZ	arg	cpufreq_prime_mhz	CPU, memory and boot	k	hakios.cpufreq.c	
 CPUGOV	arg	cpugov	CPU, memory and boot	k	hakios.cpufreq.c	
 CPULOAD	arg	cpuload	CPU, memory and boot	k	hakios.cpufreq.c	every MS milliseconds, how busy each of our cores was meanwhile, in percent, to the loader's log (tools/frames.py shows it per gesture)
@@ -212,7 +209,7 @@ FB_CA_HZ	arg	fb_ca_hz	GPU and display	k	MiniIOMobileFramebuffer.cpp	the refresh 
 FB_CLEAR_SYNC	arg	fb_clear_sync	GPU and display	k	MiniIOMobileFramebuffer.cpp	compose a cleared layer on black before publishing the remaining layers (default 0)
 FB_CMD_SYNC	arg	fb_cmd_sync	GPU and display	k	MiniIOMobileFramebuffer.cpp	stage single-buffer Munch composition and wait for a command-mode copy window (default 0)
 FB_COLOR	arg	fb_color	GPU and display	k	MiniIOMobileFramebuffer.cpp	iOS color transforms on Munch. If the PCC probe fails, use composition. fb_color=2 forces composition.
-FB_COMPOSE	arg	fb_compose	GPU and display	k	MiniIOMobileFramebuffer.cpp	1 puts a frame of two whole-display layers -- an app's full-screen CAMetalLayer under CoreAnimation's own frame -- into the panel's memory in one pass: each pixel written once, layer 1 blended over layer 0 only where it has something to show, the panel's memory never read back. Includes fb_layers_up=1. Off by default. A line every 5 s reports frames of two layers and what fb_compose did. Ported from xiongnemo/hakios-alioth 19a9ab8f.
+FB_COMPOSE	arg	fb_compose	GPU and display	k	MiniIOMobileFramebuffer.cpp	1 puts a frame of two whole-display layers -- an app's full-screen CAMetalLayer under CoreAnimation's own frame -- into the panel's memory in one pass: each pixel written once, layer 1 blended over layer 0 only where it has something to show, the panel's memory never read back. Includes fb_layers_up=1. On by default in munch defaults (fb_compose=0 turns it off). A line every 5 s reports frames of two layers and what fb_compose did. Ported from xiongnemo/hakios-alioth 19a9ab8f.
 FB_CORNER	arg	fb_corner	GPU and display	k	MiniIOMobileFramebuffer.cpp	
 FB_DIFF	arg	fb_diff	GPU and display	k	MiniIOMobileFramebuffer.cpp	which pixels of the panel each frame changed (it costs: the panel's memory is slow to read)
 FB_DIRECT	arg	fb_direct	GPU and display	kl	MiniIOMobileFramebuffer.cpp,loader.c	
@@ -254,7 +251,7 @@ FBTRACE	arg	fbtrace	GPU and display	k	MiniIOMobileFramebuffer.cpp	log the first 
 FBWIDTH	arg	fbwidth	GPU and display	ku	MiniIOMobileFramebuffer.cpp,inject_sb.c	
 FPD_HFS	arg	fpd_hfs	User space	u	inject_fpd.m	0 disables File Provider eligibility for the Munch RAM or HFS+ data volume. Default 1.
 FR_LOG	arg	fr_log	User space	u	inject_ui.c	
-FR_MIN	arg	fr_min	User space	u	inject_ui.c	
+FR_MIN	arg	fr_min	User space	u	inject_ui.c	Raise UIKit frame-rate request ceilings to at least N fps (e.g. 120). Default 120.
 FR_MIN_ALL	arg	fr_min_all	User space	u	inject_ui.c	the applications' own too). After a home-screen swipe the page settles at 30 Hz for 0.25-1.5 s (logs/040002-catriple.log
 GAMUT	arg	gamut	Loader	l	loader.c	
 GL	arg	gl	User space	u	inject.c,inject_sb.c	not even with a GPU; gl=1: also without one, by Mesa's software driver (slow; for working on eagl.c in QEMU)
@@ -265,7 +262,7 @@ GL_IR3_THREADS	arg	gl_ir3_threads	GPU and display	u	gl_osmesa.c,gl_osmesa_app.c
 GL_NODEFER	arg	gl_nodefer	GPU and display	u	gl_osmesa.c,gl_osmesa_app.c	
 GL_RESTORE_SYSMEM_DRAWS	arg	gl_restore_sysmem_draws	GPU and display	u	gl_osmesa.c,gl_osmesa_app.c	
 GL_STATE_STREAM	arg	gl_state_stream	GPU and display	u	gl_osmesa.c,gl_osmesa_app.c	
-GL_WRAP_ONCE	arg	gl_wrap_once	GPU and display	u	eagl.c,eagl_app.c	
+GL_WRAP_ONCE	arg	gl_wrap_once	GPU and display	u	eagl.c,eagl_app.c	1 hashes static CGImage-backed IOSurfaces once instead of every frame. Default 1.
 GLBLIT	arg	glblit	GPU and display	u	eagl.c,eagl_app.c	the surface's memory, as before
 GLCENSUS	arg	glcensus	GPU and display	u	eagl.c,eagl_app.c	
 GLCHECK	arg	glcheck	GPU and display	u	eagl.c,eagl_app.c	
@@ -369,7 +366,7 @@ HDB_SCREEN	arg	hdb_screen	GPU and display	k	MiniIOMobileFramebuffer.cpp	allow a 
 HFS_FPFS	arg	hfs_fpfs	CPU, memory and boot	k	(patch),ramfs.c	0 disables the HFS+ and RAM sync-root compatibility and the two neutral VFS read replies. Default 1.
 HKDRM_RD	arg	hkdrm_rd	User space	u	hakios.drm.c	A process name part (off): diagnostic, for naming the packet a GPU hang stops at: every GPU submission of a process whose name contains one of the `NAME`s (Yamanote Rush: `YamanoteRush`) is written to its tmp directory as `hkrd-FENCE.rd` (freedreno's .rd format, as Mesa's cffdump and crashdec read it; FENCE is the kernel's number of the submission, the one its hang report says), the last 64 kept. In it: the submitted command buffers and what they point to (indirect buffers, draw-state groups), what their CP_LOAD_STATE6 packets load from memory (the shaders the GPU was given, texture and sampler descriptors, constants), and since 2026-12-23 the buffers of UBO descriptors given in the packet itself, up to 1024 vec4s each (what a shader reads with an index of its own: URP's urp_ZBins and urp_Tiles); not vertex, index or texture data. When a wait for the GPU runs out after a second or more (the core stuck), the kept files of the 32 fences before the one waited for are written again as `hkrd-FENCE-late.rd`, every range read from memory as it is then: what the GPU reads, beside what it was given (rd-diff.py compares them). Every submission costs a file, so it is slower. Ported from xiongnemo/hakios-alioth 8bd5d7ff, daf70981, c3605519, 083d8bf0 and 96550315.
 HW	arg	hw	USB	ku	hakios.otg.c,hakios.usb.c,init.c,inject.c,inject_prefs.c,inject_sb.c,inject_search.m	
-IDLE_SET	arg	idle_set	User space	k	hakios.idle.h	
+IDLE_SET	arg	idle_set	User space	k	hakios.idle.h	1 enables the measured idle polling intervals (glink, wifi, sound, mdm, haptic, net, mic, torch, and bt_idle). Use idle_set=1 bt_idle=0 on POCO F4 to keep QCA6390 Bluetooth awake. Default 1 (munch defaults).
 IOKIT_MISS	arg	iokit_miss	CPU, memory and boot	k	(patch)	0 suppresses the bounded IOKit missing-provider class census. Default 1.
 IOREPORT	arg	ioreport	User space	k	MiniIOReport.cpp	
 IPA_INSPECT	arg	ipa_inspect	User space	u	ipa_inspect_boot.h	Show an IPA compatibility report before installation (RAM-only, default 0)
@@ -388,10 +385,10 @@ LOC_POLL	arg	loc_poll	User space	u	loc_enable.m
 LOGSAVE	arg	logsave	User space	u	logsave.c	Capture the console into RAM-backed /private/var/log/hakios on Munch. Set 0 to disable.
 LOGSAVE_DARK_MS	arg	logsave_dark_ms	User space	u	logsave.c	Poll the console every 200–2000 ms while blanked. Omit for the normal 100 ms interval.
 LOGSAVE_ROTATE	arg	logsave_rotate	User space	u	logsave.c	Rotate logs at the requested size in MiB and compress closed segments. Default 16; 0 writes one file per boot.
-LOWBATT	arg	lowbatt	User space	k	hakios.lowbatt.c	1 enables the clean shutdown when the battery is empty (off by default): with no charger read, 0 % in two readings in a row or under lowbatt_mv in lowbatt_reads readings in a row; the panel goes off, reboot_kernel(RB_HALT) syncs and unmounts, then PSCI SYSTEM_OFF (SYSTEM_RESET if refused; the loader if both are). Ported from xiongnemo/hakios-alioth 5f4d1356.
+LOWBATT	arg	lowbatt	User space	k	hakios.lowbatt.c	1 enables the clean shutdown when the battery is empty (on by default in munch defaults; lowbatt=0 turns it off): with no charger read, 0 % in two readings in a row or under lowbatt_mv in lowbatt_reads readings in a row; the panel goes off, reboot_kernel(RB_HALT) syncs and unmounts, then PSCI SYSTEM_OFF (SYSTEM_RESET if refused; the loader if both are). Ported from xiongnemo/hakios-alioth 5f4d1356.
 LOWBATT_FORCE_S	arg	lowbatt_force_s	User space	k	hakios.lowbatt.c	Seconds after the shutdown began before the data volume is synced and loader_return() is forced; 10-600, default 60.
 LOWBATT_MV	arg	lowbatt_mv	User space	k	hakios.lowbatt.c	Voltage in mV under which a reading counts as low with lowbatt=1; 3000-3800, default 3400.
-LOWBATT_OFF	arg	lowbatt_off	User space	k	hakios.lowbatt.c	0 ends the lowbatt shutdown in the loader instead of PSCI SYSTEM_OFF, so the full log can be fetched over USB; default 1 powers off.
+LOWBATT_OFF	arg	lowbatt_off	User space	k	hakios.lowbatt.c	With lowbatt=1: 1 powers off via PSCI SYSTEM_OFF, 0 returns to the loader so logs stay fetchable over USB. Default 0 (munch defaults).
 LOWBATT_READS	arg	lowbatt_reads	User space	k	hakios.lowbatt.c	Consecutive readings under lowbatt_mv before the shutdown starts; 1-30, default 3.
 LOWBATT_TEST	arg	lowbatt_test	User space	k	hakios.lowbatt.c	1 (or N >= 2 seconds): from 60 s (or N s) after boot every reading counts as 0 % and 100 mV under lowbatt_mv, the charger still read as it is; test only, off by default.
 LSD_HRN	arg	lsd_hrn	User space	u	inject_lsd.m	0 leaves +[LSHRNSupport deviceConfiguredForHRN] as it is (lsd waits for mobileactivationd, the clipboard and identifierForVendor hang); default 1 answers NO at once (alioth b651072).
@@ -656,7 +653,7 @@ MUNCH_PASSCODE	arg	munch_passcode	Security stand-ins	klu	MiniAppleKeyStore.cpp,i
 MUNCH_TORCH	arg	munch_torch	Loader	kl	hakios.munch_torch.c,loader.c	a look: the module's type, subtype and status, its channel at the arbiter and whether it is ours
 MUNCH_TORCH_MA	arg	munch_torch_ma	User space	k	hakios.munch_torch.c	
 MUNCH_TORCH_SECS	arg	munch_torch_secs	User space	k	hakios.munch_torch.c	
-MUNCH_WIFI_AUTOJOIN	arg	munch_wifi_autojoin	User space	u	hk_wifijoin.c	
+MUNCH_WIFI_AUTOJOIN	arg	munch_wifi_autojoin	User space	u	hk_wifijoin.c	1 enables hk_wifijoin to re-associate known networks through wifid. Default 1.
 MUNCH_WIFI_IRQ	arg	munch_wifi_irq	User space	k	hakios.munch_mhi.c	
 NET_IDLE	arg	net_idle	Network	k	hakios.net.c	
 NFC	arg	nfc	NFC and sensors	ku	corenfc_server.m,hakios.munch_nfc.c	0 disables NFC, 1 runs the NCI handshake, and 2 starts the reader. Default 0 on Munch.
@@ -727,7 +724,7 @@ PROF_AFTER	arg	prof_after	User space	k	hakios_prof.c
 PROF_NAME	arg	prof_name	User space	k	hakios_prof.c	
 PROF_SECS	arg	prof_secs	User space	k	hakios_prof.c	
 PROF_US	arg	prof_us	User space	k	hakios_prof.c	
-PROX	arg	prox	NFC and sensors	ku	hakios.munch_slpi.c,inject.c	1 looks up SEE proximity and enables HID proximity if the service is available. Default 0.
+PROX	arg	prox	NFC and sensors	ku	hakios.munch_slpi.c,inject.c	1 looks up SEE proximity and enables HID proximity if the service is available. Default 1 (munch defaults).
 PSCI_PROBE	arg	psci_probe	CPU, memory and boot	k	loader_return.c	
 RAMFS_KEEP_MB	arg	ramfs_keep_mb	User space	k	ramfs.c	
 RAMFS_MB	arg	ramfs_mb	User space	k	ramfs.c	
@@ -800,7 +797,7 @@ SOUND_RECLAIM	arg	sound_reclaim	Audio and battery	k	hakios.sound.c	Take over an 
 SOUND_SECS	arg	sound_secs	Audio and battery	k	hakios.sound.c	
 SOUND_STEP_PAUSE_MS	arg	sound_step_pause_ms	Audio and battery	k	hakios.sound.c	
 SPEAKER_PROBE	arg	speaker_probe	Audio and battery	k	hakios.munch_speaker.c,hakios.speaker.c	reads the pins and nothing else
-STATE_SHADERS	arg	state_shaders	User space	u	ipainstall.m	
+STATE_SHADERS	arg	state_shaders	User space	u	ipainstall.m	1 saves compiled shaders and Metal translations inside saved app states. Default 1.
 SURF_CLEAR	arg	surf_clear	GPU and display	k	MiniIOSurface.cpp	kept memory is given out as it is (to see what the clearing costs; a surface is then not all zeroes)
 SURF_EVENTS	arg	surf_events	GPU and display	k	MiniIOSurface.cpp	1 enables MiniIOSurface shared events and listener delivery. Default 0.
 SURF_WRAP	arg	surf_wrap	GPU and display	k	MiniIOSurface.cpp	
@@ -919,7 +916,7 @@ WIFI_FILE	arg	wifi_file	Wi-Fi	k	hakios.wifi.c	1 joins /redwood/fw/network automa
 WIFI_FINE	arg	wifi_fine	Wi-Fi	k	hakios.wifi.c	such a step waits like that before every single write and call
 WIFI_HE	arg	wifi_he	Wi-Fi	k	lx_80211.c	Use the driver's station HE capabilities on the selected band (Munch wifi=1 default; 0 disables HE)
 WIFI_HOLD	arg	wifi_hold	Wi-Fi	k	lx_bus.c	
-WIFI_HT_AMPDU	arg	wifi_ht_ampdu	Wi-Fi	k	lx_80211.c	
+WIFI_HT_AMPDU	arg	wifi_ht_ampdu	Wi-Fi	k	lx_80211.c	HT A-MPDU length factor (1-3: 16, 32, 64 KB; 0 keeps driver default). Default 3.
 WIFI_IDLE	arg	wifi_idle	Wi-Fi	k	hakios.munch_mhi.c,hakios.wifi.c,lx_base.c,lx_bus.c	
 WIFI_IRQ	arg	wifi_irq	Wi-Fi	k	lx_bus.c	
 WIFI_JOIN	arg	wifi_join	Wi-Fi	k	lx_bus.c	
@@ -930,7 +927,7 @@ WIFI_LOUD	arg	wifi_loud	Wi-Fi	k	hakios.wifi.c
 WIFI_LX	arg	wifi_lx	Wi-Fi	k	hakios.wifi.c,lx_bus.c	
 WIFI_LX_STEP	arg	wifi_lx_step	Wi-Fi	k	lx_base.c	
 WIFI_MAC	arg	wifi_mac	Wi-Fi	k	hakios.wifi.c	the radio's own address for the driver (hakios_wifi_radio_address() below; xl takes it from a file that is not in the repository)
-WIFI_MIMO	arg	wifi_mimo	Wi-Fi	k	lx_80211.c	
+WIFI_MIMO	arg	wifi_mimo	Wi-Fi	k	lx_80211.c	1 enables 2-stream Wi-Fi SMPS (MIMO) capability. Default 1.
 WIFI_MISSION	arg	wifi_mission	Wi-Fi	k	hakios.wlfw.c	
 WIFI_MON_MS	arg	wifi_mon_ms	Wi-Fi	k	lx_base.c	
 WIFI_NEW	arg	wifi_new	Wi-Fi	k	hakios.wifi.c	steps K and later have not been seen to work (default: the last one)
@@ -943,7 +940,7 @@ WIFI_RADIO_READ	arg	wifi_radio_read	Wi-Fi	k	hakios.wifi.c	step 16 does read (2: 
 WIFI_READY	arg	wifi_ready	Wi-Fi	k	hakios.wlfw.c	
 WIFI_RETRY	arg	wifi_retry	Wi-Fi	k	hakios.sta.c	
 WIFI_RETURN	arg	wifi_return	Wi-Fi	k	hakios.wifi.c	when all is over, go back to the loader instead of starting the system
-WIFI_RSSI_BOUNDS	arg	wifi_rssi_bounds	Wi-Fi	k	hakios.apple80211.c	
+WIFI_RSSI_BOUNDS	arg	wifi_rssi_bounds	Wi-Fi	k	hakios.apple80211.c	1 answers wifid's RSSI_BOUNDS (106) request so auto-join accepts known networks. Default 1.
 WIFI_RSSI_EVENT	arg	wifi_rssi_event	Wi-Fi	k	hakios.apple80211.c	1 sends APPLE80211_M_RSSI_CHANGED on link-up and every 5 s (keeps status bar Wi-Fi bars accurate). From xiongnemo/hakios-alioth (Akhdaa munch port).
 WIFI_RSSI_THRESHOLD	arg	wifi_rssi_threshold	Wi-Fi	k	hakios.apple80211.c	
 WIFI_SAE	arg	wifi_sae	Wi-Fi	k	hakios.apple80211.c,lx_80211.c	

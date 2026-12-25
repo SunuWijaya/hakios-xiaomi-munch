@@ -921,8 +921,8 @@ render_options(void)
 	if (!camera_args_valid) {
 		return;
 	}
-	unsigned long pieces = boot_arg("cam_pieces"), step = boot_arg("cam_stats");
-	unsigned long gather = boot_arg("cam_gather");
+	unsigned long pieces = boot_arg_or("cam_pieces", 32), step = boot_arg_or("cam_stats", 8);
+	unsigned long gather = boot_arg_or("cam_gather", 1);
 
 	if (pieces >= 1 && pieces <= 64) {
 		render_pieces = (uint32_t)pieces;

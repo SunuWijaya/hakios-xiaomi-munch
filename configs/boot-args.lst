@@ -128,7 +128,6 @@ cam_fake	k
 cam_fake_fps	k
 cam_frames	k
 cam_gain	k
-cam_gather	u
 cam_graphlog	u
 cam_imx582	k
 cam_keep_mb	k
@@ -138,7 +137,6 @@ cam_nofence	u
 cam_noprimary	u
 cam_pattern	k
 cam_phy_base	k
-cam_pieces	u
 cam_profile	u
 cam_rails	k
 cam_rgb	u
@@ -147,7 +145,6 @@ cam_sensor	k
 cam_settle	k
 cam_shutter	k
 cam_sinklog	u
-cam_stats	u
 cam_tone	u
 cam_vblank	k
 cblog	u

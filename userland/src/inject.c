@@ -1960,7 +1960,7 @@ input_thread(__unused void *arg)
 		if (sysctlbyname("kern.bootargs", arguments, &size, NULL, 0) == 0) {
 			touch_latency = strstr(arguments, "touch_lat=1") != NULL;
 			light_wanted = has_boot_arg(arguments, "hw=munch") && has_boot_arg(arguments, "slpi=1");
-			prox_wanted = light_wanted && has_boot_arg(arguments, "prox=1");
+			prox_wanted = light_wanted && !boot_word(arguments, "prox=0");
 			wake_unconditional = has_boot_arg(arguments, "touch_wake=1") || has_boot_arg(arguments, "touch_wake=2");
 			bt_hid = !boot_word(arguments, "bt_hid=0");
 			usb_pointer_context = strstr(arguments, "pointer_ctx=0") == NULL;
