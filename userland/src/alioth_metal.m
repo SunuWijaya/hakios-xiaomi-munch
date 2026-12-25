@@ -2958,6 +2958,15 @@ mesa_available(void)
 			setenv("HAKIOS_FD_GMEM_CCU", "0", 0);
 			rw_print("metal_gmem_ccu=0: bins up to the whole GMEM, under the CCU's colour cache (as before 12-23)\n");
 		}
+		/* (2026-12-24, the default) a framebuffer fetch in the tiles reads a colour buffer multisampled in the tiles
+		 * over a one-sample texture (a memoryless MSAA attachment resolved at the store) with the samples the bins
+		 * hold (tools/mesa/metal/fd6-fbread-msrtt.patch says why: Apple Maps' satellite view, issue #11).
+		 * metal_fbread_samples=0 (HAKIOS_FD_FBREAD_SAMPLES=0): the texture's one sample, as before */
+		if (bootarg_off(args, "metal_fbread_samples") && getenv("HAKIOS_FD_FBREAD_SAMPLES") == NULL) {
+			setenv("HAKIOS_FD_FBREAD_SAMPLES", "0", 0);
+			rw_print("metal_fbread_samples=0: a framebuffer fetch in the tiles reads an MSRTT colour buffer as one "
+			    "sample (as before 12-24)\n");
+		}
 		/* (2026-12-23) metal_zonly_sysmem=1: freedreno renders a pass that draws into a depth (or depth/stencil)
 		 * attachment only -- no colour, one sample -- of 1 Mpx or more in system memory, not in tiles: a shadow map
 		 * (Yamanote's 4096x2048 z32 pass, 7.35 ms a frame in 33 tiles, 2.3 ms in system memory; metal_gpu_trace=1).

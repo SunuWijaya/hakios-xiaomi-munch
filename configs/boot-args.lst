@@ -435,6 +435,7 @@ metal_ds_blit	u
 metal_ds_real	u
 metal_dump	u
 metal_dump_air	u
+metal_fbread_samples	u
 metal_fd_debug	u
 metal_fd_trace	u
 metal_fd_vsc	u
