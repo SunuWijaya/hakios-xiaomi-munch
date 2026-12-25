@@ -1063,6 +1063,39 @@ seconds_since(uint64_t then)
 	return (READ_SYSREG(CNTVCT_EL0) - then) / READ_SYSREG(CNTFRQ_EL0);
 }
 
+/*
+ * Ported from xiongnemo/hakios-alioth e4628a4 (w23-loader-idle).
+ * If the loader stays idle with no command, no transfer moving, and no kernel
+ * running for idle_reset_minutes (default 10), trigger a cold reset back to
+ * Android. "fastboot oem idle-reset MIN" sets 1..240 minutes, or 0 to disable.
+ */
+static uint32_t idle_reset_minutes = 10;
+static uint64_t idle_moved_at;
+
+static void
+idle_moved(void)
+{
+	idle_moved_at = READ_SYSREG(CNTVCT_EL0);
+}
+
+static void
+idle_reset_check(void)
+{
+	if (idle_reset_minutes == 0 || running_live != NULL || run_active) {
+		return;
+	}
+	if (idle_moved_at == 0) {
+		idle_moved();
+		return;
+	}
+	if (seconds_since(idle_moved_at) < (uint64_t)idle_reset_minutes * 60) {
+		return;
+	}
+	print("idle: no command for %d minutes and no kernel running: cold reset (Android starts)\n",
+	    (uint64_t)idle_reset_minutes);
+	reboot();
+}
+
 /* Reverse a stretch of memory in place. */
 static void
 reverse(char *p, uint64_t n)
@@ -2624,6 +2657,7 @@ run_on_other_cpu(uint64_t mpidr, uint64_t entry, uint64_t boot_args_pa, const st
 	}
 	running_live = NULL;
 	run_active = 0;
+	idle_moved();
 
 	if (event_stream) {
 		__asm__ volatile ("msr cntkctl_el1, %0\nisb" : : "r" (saved_cntkctl) : "memory");
@@ -4545,6 +4579,7 @@ run_kernel(int have_checkpoint, uint64_t checkpoint, int from_usb)
 #if defined(LOADER_BOOTPART)
 /*   fastboot oem handoff          what boot_a's dual-boot tail saw          */
 #endif
+/*   fastboot oem idle-reset MIN   reset after MIN idle minutes (10; 0 off) */
 /*   fastboot reboot               cold reset                               */
 /*   fastboot oem poweroff         the phone off (EfiResetShutdown)        */
 
@@ -4712,11 +4747,16 @@ usb_wait(uint8_t endpoint)
 			return -1;
 		}
 		if (msg == UsbDeviceEventTransferNotification && data.transfer.endpoint_index == endpoint) {
-			return data.transfer.status == UsbDeviceTransferStatusCompleteOK ? (int64_t)data.transfer.bytes_completed : -1;
+			if (data.transfer.status != UsbDeviceTransferStatusCompleteOK) {
+				return -1;
+			}
+			idle_moved();
+			return (int64_t)data.transfer.bytes_completed;
 		}
 		if (READ_SYSREG(CNTVCT_EL0) - last_pet > freq) {
 			last_pet = READ_SYSREG(CNTVCT_EL0);
 			wdt_pet();
+			idle_reset_check();
 		}
 	}
 }
@@ -5012,6 +5052,25 @@ fb_command(char *cmd)
 		} else if (starts_with(cmd, "oem handoff")) {
 			bootpart_command();     /* the boot_a tail's record (dual boot), read only */
 #endif
+		} else if (starts_with(cmd, "oem idle-reset")) {
+			const char *a = cmd + 14;
+			uint64_t min;
+
+			while (*a == ' ') {
+				a++;
+			}
+			if (*a < '0' || *a > '9' || (min = parse_number(a, 10)) > 240) {
+				fb_reply("FAIL", "minutes: 0 (never) to 240");
+				return;
+			}
+			idle_reset_minutes = (uint32_t)min;
+			idle_moved();
+			if (min == 0) {
+				print("idle: no reset when idle, from now on\n");
+			} else {
+				print("idle: a cold reset (Android) after %d minutes with no command and no kernel running\n", min);
+			}
+			fb_reply("OKAY", "");
 		} else if (starts_with(cmd, "oem peek ")) {
 			/* Ported from xiongnemo/hakios-alioth 7a97bc0 loader/loader.c. */
 			const char *arg = cmd + sizeof("oem peek ") - 1;
@@ -5148,6 +5207,7 @@ usb_command_loop(void)
 		memcpy(cmd, usb_rx_buf, (size_t)n);
 		cmd[n] = 0;
 		fb_command(cmd);
+		idle_moved();
 	}
 }
 

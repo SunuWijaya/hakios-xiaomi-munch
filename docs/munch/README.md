@@ -12,3 +12,10 @@ Device-specific documentation for running iOS 16.5 (`20F66`) on the Xiaomi POCO 
 | [../porting/munch-x55-power.md](../porting/munch-x55-power.md) | SDX55 modem power notes |
 | [../../devices/munch/README.md](../../devices/munch/README.md) | Manual build guide and hardware notes |
 | [../../devices/munch/kit/README.md](../../devices/munch/kit/README.md) | Bootable kit assembly guide |
+
+## Loader idle reset
+
+When left idle in the USB loader with no command, no transfer progress, and no
+kernel running for 10 minutes, `xnuloader` triggers a cold reset back to
+Android. Running `fastboot oem idle-reset MIN` adjusts the timeout for the
+current loader session (`1` to `240` minutes, or `0` to disable).
