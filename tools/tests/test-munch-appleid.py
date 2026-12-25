@@ -72,6 +72,23 @@ class MunchAppleIdTest(unittest.TestCase):
         self.assertIn("obj/munch_anisetted", block)
         self.assertIn("sapd-ios", block)
 
+    def test_kit_build_enables_appleid_but_not_sapd(self):
+        kit = (ROOT / "devices/munch/kit/build-kit.sh").read_text()
+        self.assertIn("tools/mk-appleid-deps.sh", kit)
+        self.assertIn("APPLEID=1", kit)
+        self.assertIn("MUNCH_FAIRPLAY=1", kit)
+        self.assertLess(kit.index("tools/mk-appleid-deps.sh"), kit.index("bash userland/build.sh"))
+        self.assertNotIn("tools/sapd", kit)
+        self.assertNotIn("sap-assets", kit)
+        mk = (ROOT / "tools/make-kit.sh").read_text()
+        for name in ("sapd-ios", "apple-assets-v2", "CoreFP"):
+            self.assertIn(name, mk)
+        for wf in ("kit.yml", "dev.yml"):
+            text = (ROOT / ".github/workflows" / wf).read_text()
+            self.assertIn("cmake", text)
+            self.assertNotIn("build-ios.sh", text)
+            self.assertNotIn("tools/appleid/setup.sh", text)
+
 
 if __name__ == "__main__":
     unittest.main()

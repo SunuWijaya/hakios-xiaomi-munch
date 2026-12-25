@@ -134,6 +134,10 @@ bad=$(cd "$OUT" && find . \( -path '*/fw-*' -o -name '*.ipsw' -o -name '*.im4p' 
 	-o -iname '*mdm1m9kefs*' -o -name '*.mbn' -o -name '*.bbfw' -o -name 'Mav17*' -o -name 'munch-voice-*.bin' \
     -o -name 'dyld_shared_cache_arm*' -o -name 'usb-udid' -o -name '*.dmg' -o -name '*.mdt' -o -name '*.tlv' -o -name '*.img' \) -print -quit)
 [ -z "$bad" ] || die "refused: a forbidden file is in the kit"
+# no sapd or its SAP assets: those are built locally at assembly time and never go in the public kit
+bad_sap=$(cd "$OUT" && find . \( -name 'sapd-ios' -o -name 'CoreFP' -o -name 'CoreFP.icxs' \
+	-o -name 'CommerceKit' -o -name 'CommerceCore' -o -path '*/apple-assets-v2' -o -path '*/apple-assets-v2/*' \) -print -quit)
+[ -z "$bad_sap" ] || die "refused: a sapd or SAP file is in the kit"
 # grep -q stops at the first match. A read error also refuses the kit.
 check_absent() {
     local status=0
