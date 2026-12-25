@@ -471,6 +471,7 @@ metal_ptr_slots	u
 metal_quad_helpers	u
 metal_run_thread	u
 metal_skip	u
+metal_skip_draws	u
 metal_spec_control	u
 metal_split_locals	u
 metal_state_stream	u

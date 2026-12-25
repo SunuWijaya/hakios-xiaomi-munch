@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **965 arguments**: 707 read by the kernel, 43 by the loader, 284 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **966 arguments**: 707 read by the kernel, 43 by the loader, 285 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -114,6 +114,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `metal_present_after_gpu` | 1 (off) is a test road: a command buffer's scheduled handlers -- a present is one -- are delivered once the GPU has finished it, not once it is submitted. The GPU's one ring puts a frame before the window server's reading of it, but not before the display's own reading of a surface it was handed straight as a layer (an app's full-screen CAMetalLayer); if a picture is shown before it is finished (torn, half drawn), this should take that away, with presents coming later. |
 | `metal_ptr_slots` | 1 (off by default): the Metal translator takes a pointer kept in a local (its byte offset kept there, where it points remembered while translating) and arrays of textures (array<texture2d<T>, N> bound as N textures, an element chosen at run time). Since 2026-12-22 also when the local is reached through a function's pointer argument whose offset the call site knows: a struct of device pointers built in a local and passed to a function of the module, where the pointers are read back. Corpus with the phone's switches: 8,588 -> 9,063 translated (144 by the same day's store through a chosen pointer, 331 through a known offset); none lost. Ported from xiongnemo/hakios-alioth 3e3f76d9. |
 | `metal_quad_helpers` | On by default: 0 turns off helper invocations for fragment stages that take derivatives (air_finalize.c fs_takes_derivatives). |
+| `metal_skip_draws` | PREFIX[,PREFIX...] (off): pipeline label prefixes, at most 8; a space in a label written `_`. A test road: every draw whose render pipeline's label begins with one of them is left out, in any pass (a draw that carries its pass's clears is still drawn all the same: the clears would go with it). The first draw left out of each prefix is said once. Made for Yamanote Rush's GPU hang, which comes in the first command buffer that draws with `YR/CabGlass` (the cab's window, met when the camera enters the cab) and in no buffer without it: metal_skip_draws=YR/CabGlass says whether that pipeline's draw is what hangs. Ported from xiongnemo/hakios-alioth e921e4c3. |
 | `metal_split_locals` | On by default since 2026-12-21 (`=0` turns it off): each local array of a shader that is only loaded and stored as 32-bit words through its own element pointers becomes an array of its own (uint[] or uvec4[]), instead of bytes of the one scratch block every local shared; ir3 keeps it in registers (up to 256 bytes) or as constant data, where scratch was private memory for every pixel. Part of the translation cache's key. Ported from xiongnemo/hakios-alioth a5b2ef66 and 11a0db48. |
 | `metal_stencil_clamp` | On by default since 2026-12-22; 0 masks again: a stencil reference above 255 is clamped to 255 as Apple's Metal does (259 tests and replaces as 255); =0 masks it to its low byte as before 2026-12-22 (259 became 3). System Check 47 metal.stencil.ref passes on the phone. Ported from xiongnemo/hakios-alioth 67d1495c. |
 | `metal_stencil_twoface` | The default since 2026-12-23; metal_stencil_twoface=0 gives the back face a stencil state of its own only when the two faces' descriptors differ, as before 2026-12-23 -- and fd6 gives back faces their own reference only then, so one descriptor drawn with two references tests back faces against the front one. By default the back face's stencil state is enabled whenever the stencil test is, so back-facing triangles test against the draw's back reference (-setStencilFrontReferenceValue:backReferenceValue:), as turnip and the other Metal layers program both faces. System Check metal.stencil.ref and metal.apple.stencil.refs pass with it on. Ported from xiongnemo/hakios-alioth 67d1495c and 7a090277. |
@@ -871,7 +872,7 @@ On the upstream K40, the first three checks passed on December 10 (ready after 4
 | `ufs_probe` | LU | `init.c`, `loader.c` | `CONFIG_UFS_PROBE` |  |
 | `var_hfs_new` | LU | `init.c`, `loader.c` | `CONFIG_VAR_HFS_NEW` |  |
 
-## User space (334)
+## User space (335)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -1026,6 +1027,7 @@ On the upstream K40, the first three checks passed on December 10 (ready after 4
 | `metal_quad_helpers` | U | `alioth_metal.m` | `CONFIG_METAL_QUAD_HELPERS` |  |
 | `metal_run_thread` | U | `alioth_metal.m` | `CONFIG_METAL_RUN_THREAD` |  |
 | `metal_skip` | U | `HakiosMetalCA.m` | `CONFIG_METAL_SKIP` |  |
+| `metal_skip_draws` | U | `alioth_metal.m` | `CONFIG_METAL_SKIP_DRAWS` |  |
 | `metal_spec_control` | U | `HakiosMetalCA.m` | `CONFIG_METAL_SPEC_CONTROL` |  |
 | `metal_split_locals` | U | `alioth_metal.m` | `CONFIG_METAL_SPLIT_LOCALS` |  |
 | `metal_state_stream` | U | `alioth_metal.m` | `CONFIG_METAL_STATE_STREAM` |  |
