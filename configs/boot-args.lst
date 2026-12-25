@@ -436,8 +436,11 @@ metal_ds_real	u
 metal_dump	u
 metal_dump_air	u
 metal_fbread_samples	u
+metal_fd_ccu_once	u
 metal_fd_debug	u
+metal_fd_lrzfb	u
 metal_fd_magic	u
+metal_fd_mv_track	u
 metal_fd_nonpos_pad	u
 metal_fd_regs	u
 metal_fd_syncdraw	u
