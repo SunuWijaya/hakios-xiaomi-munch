@@ -309,6 +309,7 @@ GNSS_STILL	arg	gnss_still	User space	u	gnss_feed.m	Caps delivery to one fix ever
 GOV_IDLE	arg	gov_idle	CPU, memory and boot	k	hakios.cpufreq.c	
 GOV_IDLE_PCT	arg	gov_idle_pct	CPU, memory and boot	k	hakios.cpufreq.c	Set the CPU load threshold for governor idle waits to 10–90%. Omit to keep the built-in threshold.
 GOV_WHY	arg	gov_why	CPU, memory and boot	k	hakios.cpufreq.c	Report why the CPU governor could not take an idle wait. Set 0 to suppress the report.
+GPU_ACD	arg	gpu_acd	GPU and display	k	hakios.adreno.c	0 / 1 (off): an experiment (munch only), the vendor's adaptive clocking (ACD, which stretches the GPU clock when its supply droops): the phone's own per-level `qcom,acd-level` values from munch's device tree (0xa02b5ffd for 305-490 MHz, 0x802b5ffd for 525-670 MHz) sent to the GMU as an ACD table and the feature turned on (as the vendor's driver does; Linux does not for the A650). The always-on processor is not told, so the supply keeps its full margin; refused by the GMU, the GPU goes on without ACD. Ported from xiongnemo/hakios-alioth 6e535556.
 GPU_ANIM_FLOOR	arg	gpu_anim_floor	GPU and display	k	hakios.adreno.c	the lowest speed of the 3D core while the UI animates, munch only (0, the default: none)
 GPU_CACHED	arg	gpu_cached	GPU and display	k	hakios.gpu.cpp	
 GPU_DCVS	arg	gpu_dcvs	GPU and display	k	hakios.adreno.c	

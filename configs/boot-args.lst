@@ -319,6 +319,7 @@ gov_idle	k
 gov_idle_pct	k
 gov_why	k
 gpu	k
+gpu_acd	k
 gpu_anim_floor	k
 gpu_cached	k
 gpu_dcvs	k

@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **973 arguments**: 712 read by the kernel, 43 by the loader, 287 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **974 arguments**: 713 read by the kernel, 43 by the loader, 287 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -67,6 +67,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `fpd_hfs` | 0 disables File Provider eligibility for the Munch RAM or HFS+ data volume. Default 1. |
 | `gov_idle_pct` | Set the CPU load threshold for governor idle waits to 10–90%. Omit to keep the built-in threshold. |
 | `gov_why` | Report why the CPU governor could not take an idle wait. Set 0 to suppress the report. |
+| `gpu_acd` | 0 / 1 (off): an experiment (munch only), the vendor's adaptive clocking (ACD, which stretches the GPU clock when its supply droops): the phone's own per-level `qcom,acd-level` values from munch's device tree (0xa02b5ffd for 305-490 MHz, 0x802b5ffd for 525-670 MHz) sent to the GMU as an ACD table and the feature turned on (as the vendor's driver does; Linux does not for the A650). The always-on processor is not told, so the supply keeps its full margin; refused by the GMU, the GPU goes on without ACD. Ported from xiongnemo/hakios-alioth 6e535556. |
 | `gpu_hang_forgive` | 1 (off): after the GPU has hung and been brought back (`gpu_recover`), the app whose work hung it goes on: only the submissions that were lost fail, as on Linux's msm driver. Without it every submission that app makes afterwards is refused, so its picture stays frozen until it is restarted. The limit of three recoveries a minute stays. Made for Yamanote Rush, whose hang comes on a random frame of a still scene after minutes of the same frames. Ported from xiongnemo/hakios-alioth e3a52813. |
 | `gpu_hang_map` | 0 / 1 (off): who waits on whom in a GPU hang: 48 counters of the fixed-function blocks (PC, VFD, HLSQ, VPC, TSE, RAS, LRZ, RB: busy, working, stalled on / starved by their neighbours, plus HLSQ's VS/FS mode-switch wait, the VPC's local memory full waiting for interpolation to end and its WIT full, LRZ busy and stalled on the RB's bary planes, the RB busy and starved of bary planes) set at every start of the core; the hang watch's lines (`gpu_hang_s=`) then also say which of them moved each second (`X>Y`: X stalled on Y, `X<Y`: X starved by Y) and RBBM_STATUS1-3, and under `gpu_perf_s=` each profile line has them too (a baseline). Ported from xiongnemo/hakios-alioth 75c551c6 and 6bd8a481. |
 | `gpu_hang_s` | 2: how many seconds the GPU may stand still (the fence, the ring's read pointer and its place in the first-level command buffer unmoved) before the kernel calls it hung and brings it back; 1-120. Whatever N is, once the GPU has stood still for a second the kernel logs a line every second: the status, where it is in the second-level command buffer, and what the shader processors did since the last line (cycles busy, with the ALUs working, stalled on the VPC, stalled on the RB -- their counters 20-23). A diagnostic for Yamanote Rush's hang: ALU cycles going on means a shader still running (a draw that takes seconds), none means a deadlock. A second line gives the counters 12-19 (`gpu_hang_sp=`). Ported from xiongnemo/hakios-alioth 18cd2ab6 and 54f883bd. |
@@ -155,7 +156,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `wifi_leave_quiet` | 1 suppresses link-down when a Wi-Fi leave finds no active link. Default 0. |
 | `wifi_ps_dark` | 1 enables station power saving while the panel is blanked. Default 0. |
 
-## GPU and display (205)
+## GPU and display (206)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -286,6 +287,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `gltrace_uniforms` | U | `eagl.c`, `eagl_app.c` | `CONFIG_GLTRACE_UNIFORMS` |  |
 | `glwait` | U | `eagl.c`, `eagl_app.c` | `CONFIG_GLWAIT` |  |
 | `gpu` | K | `hakios.adreno.c` | `CONFIG_GPU` |  |
+| `gpu_acd` | K | `hakios.adreno.c` | `CONFIG_GPU_ACD` |  |
 | `gpu_anim_floor` | K | `hakios.adreno.c` | `CONFIG_GPU_ANIM_FLOOR` |  |
 | `gpu_cached` | K | `hakios.gpu.cpp` | `CONFIG_GPU_CACHED` |  |
 | `gpu_dcvs` | K | `hakios.adreno.c` | `CONFIG_GPU_DCVS` |  |
