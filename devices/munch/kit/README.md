@@ -10,6 +10,7 @@ Modelled on [xiongnemo/hakios-alioth](https://github.com/xiongnemo/hakios-alioth
 | `prebuilt/userland/` | Our programs and libraries for iOS, Mesa's OSMesa, the Metal plug-in |
 | `prebuilt/apps/` | System Check 1.5, built from [xiongnemo/ios-system-check](https://github.com/xiongnemo/ios-system-check) 00cee91 (MIT, its licence beside it) |
 | `prebuilt/silicium/` | Mu-Silicium's UEFI for munch (`SILICIUM_UEFI.fd`), its boot shim and device tree |
+| `prebuilt/dualboot-tail.bin` | The dual boot's tail (`devices/munch/dualboot`): the same bytes for every phone, for the package's `dualboot.py` |
 | `prebuilt/BUILD`, `SHA256SUMS` | What it was built from |
 | `source/` | The repository at that commit: the scripts that assemble the package, and the source of everything above |
 | `assemble.bat`, `assemble.sh` | Make the package |
@@ -129,6 +130,30 @@ calibration. On a Windows drive under WSL, restrict access to your account with 
   Airplane Mode. The modem needs a cold start (power the phone
   fully off first) and its first start still fails now and then.
 - iOS runs from RAM: settings and data are gone after a reboot.
+
+## Starting without a computer (optional)
+
+With the DSU installed, iOS can also start from the phone alone ([the dual boot](../../../docs/munch-dualboot.md)):
+`boot_a` keeps Android's own boot image and gets a small tail, the UEFI with the port's loader, and an iOS bundle -- the
+package's `run-payload.bin` with `settings.txt` and the read-only DSU boot (`dsu_boot=1`, data in RAM) -- in its free
+space. Every start is still Android; the [iOS Boot app](https://github.com/xiongnemo/alioth-boot-switch/releases) (0.4
+or newer) restarts into iOS once; shutting down or restarting iOS gives Android again. Tried on alioth on the phone
+(2026-12-23) with its keep-data bundle; this port is for munch's read-only DSU boot and is not yet tried on the POCO F4.
+
+assemble also builds the dual-boot loader (`LOADER_BOOTPART=1`, the same iPhone identity) into `dualboot/`, with the
+UEFI, the tail (`prebuilt/dualboot-tail.bin`), `mkdualboot.py` and `check.py`. Then:
+
+1. `dualboot.bat make` (macOS / Linux `python3 dualboot.py make`; it runs in WSL with the package's adb.exe) checks root,
+   slot a and the DSU (that it holds this package's system image, by SHA-256), backs up `boot_a` once to
+   `/sdcard/Documents/iOSBoot/boot_a-original.img` exactly as the app does, builds `dualboot\boot_a-dualboot.img` from
+   that backup, checks it with `check.py`, and puts it beside the backup. `--args "k=v ..."` adds kernel arguments;
+   `--dry-run` writes nothing to the phone.
+2. In the app: **Install the dual boot** (it checks that the image was built from its backup and that `boot_a` is still
+   that backup, writes and reads back), then **Start iOS**.
+
+Undo: the app's **Restore boot_a**, or `fastboot flash boot_a dualboot\boot_a-original.img`. Only `boot_a` is ever
+written. After a new package: `update-dsu.bat`, `dualboot.bat make` again, Install. The loader keeps no log of an
+untethered start: when iOS does not come up, `start-keep-data.bat` (from the PC) shows why.
 
 ## Maintainer build from a tag or commit
 

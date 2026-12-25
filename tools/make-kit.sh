@@ -30,6 +30,11 @@ trap 'rm -rf -- "$stage"' EXIT
 OUT=$stage/$NAME
 mkdir -p "$OUT/prebuilt/userland" "$OUT/prebuilt/silicium" "$OUT/source"
 
+# (2026-12-23) the dual boot's tail (devices/munch/dualboot: our code alone, the same bytes for every phone), so
+# that assemble needs no llvm-objcopy for the untethered start; the package's dualboot.py builds the image with it
+bash devices/munch/dualboot/build-tail.sh "$OUT/prebuilt/dualboot-tail.bin" > /dev/null ||
+	die "the dual boot's tail did not build"
+
 # the kernel, its build user's name replaced by "build" padded to the same length (paths of panic messages, the version)
 python3 - hakios-kernel "$OUT/prebuilt/kernel-munch.bin" "$WHO" <<'EOF'
 import sys
@@ -112,6 +117,7 @@ chmod +x "$OUT/assemble.sh"
 {
 	echo "munch kit $VER, built $(date -u '+%Y-%m-%d %H:%M UTC')"
     echo "source: $commit"
+    echo "dualboot-tail.bin: devices/munch/dualboot (the untethered start's tail)"
 } > "$OUT/prebuilt/BUILD"
 # (and checked: nothing of a phone's left in it)
 for dtb in "$OUT/prebuilt/silicium/device-tree.dtb" "$OUT/source/devices/munch/prebuilt/device-tree.dtb"; do

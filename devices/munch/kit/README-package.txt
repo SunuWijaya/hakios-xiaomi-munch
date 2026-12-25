@@ -1,4 +1,4 @@
-iOS 16.5 on the POCO F4 (munch), in RAM
+iOS 16.5 on the POCO F4 (munch) -- a boot package (a RAM boot unless you choose otherwise)
 
   1. Connect the phone in Android (USB debugging on) or in fastboot (Power + Volume Down).
   2. Run start.bat and press Enter (1: boot in RAM; with Sileo in the package it then asks whether to boot with it).
@@ -53,3 +53,28 @@ Optional Android DSU boot and kept iOS data
   -Apply, then ask for confirmation. Supply the Android USB device privately
   using -Serial or ANDROID_SERIAL. Add -DryRun for a plan without a phone.
   After installation, boot-ios.ps1 -Dsu starts the read-only DSU test.
+
+Starting without a computer (optional)
+
+  With the DSU installed, iOS can also start from the phone alone, with the iOS Boot app
+  (https://github.com/xiongnemo/alioth-boot-switch/releases, 0.4 or newer). boot_a keeps Android's own boot image and
+  gets a small tail, the UEFI with our loader, and an iOS bundle (this package's kernel and root disk, with the
+  read-only DSU boot arguments, dsu_boot=1, and settings.txt) in its free space. Every start is still Android; the
+  app's "Start iOS" restarts into iOS once; shutting down or restarting iOS gives Android again. The system image is
+  the DSU's and iOS's data stays in RAM. Details:
+  https://github.com/xiongnemo/hakios-xiaomi-munch/blob/staging/docs/munch-dualboot.md
+
+    dualboot.bat            what the phone and this package have; reads only
+    dualboot.bat make       checks root, slot a, the DSU (and that it holds this package's system image); backs up
+                            boot_a to /sdcard/Documents/iOSBoot/boot_a-original.img once, exactly as the app does;
+                            builds dualboot\boot_a-dualboot.img from that backup, checks it, and puts it beside the
+                            backup. -- --args "k=v ..." adds kernel arguments; --dry-run writes nothing to the phone
+  Then in iOS Boot: "Install the dual boot" (it checks that the image was built from its backup and that boot_a is
+  still that backup, writes boot_a and reads it back), then "Start iOS". Undo: the app's "Restore boot_a", or
+  "fastboot flash boot_a dualboot\boot_a-original.img". Nothing but boot_a is ever written.
+  - It runs in WSL (python3), as assemble did, with this package's adb.exe; macOS/Linux: python3 dualboot.py make.
+  - After a new package, "update-dsu.bat" and "dualboot.bat make" again (the bundle must match the DSU's system
+    image), then Install in the app. A Magisk update that patches boot_a again drops the bundle (the app says so).
+  - The loader keeps no log of an untethered start: when iOS does not come up, start-keep-data.bat (from the PC, with
+    logs) shows why.
+  Ported from alioth (its dualboot.py was tried as a dry run there on 2026-12-23); not yet tried on the POCO F4.

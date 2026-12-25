@@ -85,7 +85,8 @@ Inside the kernel slot (offsets from the Image's first byte):
   (what it saw, EL, SCTLR_EL1, where things were); invalidates the I-cache; enters the UEFI with x0 = the device tree.
   The loader (`xnuloader/bootpart.c`, built with `LOADER_BOOTPART=1`) then reads the bundle from `boot_a` at 0x4000000 through the firmware's UFS driver
   (read only), checks its header and SHA-256, and runs it as the one-shot `fastboot boot ios-boot.img` does (system
-  image from the DSU, then the kernel). If anything is wrong it says why on the screen and resets after 10 seconds:
+  image from the DSU with `dsu_boot=1`, read-only into RAM; iOS's data stays in RAM, then the kernel). If anything is
+  wrong it says why on the screen and resets after 10 seconds:
   the restart reason is 0 then, so that start is Android.
 
 ## Building
@@ -100,8 +101,20 @@ python3 devices/munch/dualboot/check.py OUT/boot_a-dualboot.img --stock BOOT_A_R
 ```
 
 `IOS-PAYLOAD.bin` is an XNUP container with `kernel`, `ramdisk` and `cmdline` (as `xnuloader/mkpayload.py` makes the
-one-shot payload). The output holds Xiaomi's, Google's and Apple's files: keep it out of the repository. The default
-`loader.efi` is unchanged by all this (`LOADER_BOOTPART` is off unless asked for).
+one-shot payload). For munch's read-only DSU boot its `cmdline` carries `dsu_boot=1` and no storage, passcode or
+`epoch=` arguments (the loader supplies the phone's clock); iOS's data stays in RAM. The output holds Xiaomi's,
+Google's and Apple's files: keep it out of the repository. The default `loader.efi` is unchanged by all this
+(`LOADER_BOOTPART` is off unless asked for).
+
+The assembled kit package has `dualboot.py` and `dualboot.bat` (macOS / Linux `python3 dualboot.py make` or `status`),
+with the tools in `dualboot/`: `loader-bootpart.efi`, `SILICIUM_UEFI.fd`, `tail.bin` (from the kit's
+`prebuilt/dualboot-tail.bin`), `mkdualboot.py` and `check.py`. `dualboot.py make` builds the bundle from the package's
+`run-payload.bin` and `settings.txt` with `dsu_boot=1`, backs up `boot_a` once to
+`/sdcard/Documents/iOSBoot/boot_a-original.img` as the iOS Boot app does, writes `dualboot/boot_a-dualboot.img` and
+its manifest, checks them with `check.py`, pushes them beside the backup and verifies the image's SHA-256. It checks
+Android is on slot `_a`, the DSU is installed and disabled, and that the DSU's `system_gsi` holds this package's
+`system.apfs` (SHA-256); `--args "k=v ..."` adds kernel arguments and `--dry-run` writes nothing to the phone.
+`dualboot.py status` reads only.
 
 Host tests (made-up inputs only; also `.github/workflows/dualboot-check.yml`):
 `bash devices/munch/dualboot/test/run.sh` (with `PYTHON_UNICORN=` a Python that has `unicorn`).

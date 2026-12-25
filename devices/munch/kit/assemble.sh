@@ -443,6 +443,11 @@ fi
 log "3/4 boot: IPSW tree, loader, prebuilt Mu-Silicium UEFI (no EDK2 build)"
 (cd "$ROOT/xnuloader" && rm -f identity.h && bash mkidentity.sh "$ROOT/sysimage/DeviceTree.d22ap.im4p" && bash build.sh) \
 	> "$KIT/loader.log" 2>&1 || { tail -20 "$KIT/loader.log"; die "the loader did not build"; }
+# (2026-12-23, optional) the untethered start: the dual-boot loader -- the same identity, LOADER_BOOTPART=1, as
+# xnuloader/loader-bootpart.efi beside loader.efi -- for the package's dualboot.py
+DUALBOOT=1
+(cd "$ROOT/xnuloader" && LOADER_BOOTPART=1 bash build.sh) >> "$KIT/loader.log" 2>&1 ||
+	{ tail -5 "$KIT/loader.log"; echo "assemble: the dual-boot loader did not build: this package cannot start iOS without a computer"; DUALBOOT=0; }
 mkdir -p "$ROOT/devices/munch/prebuilt" && cp "$KIT"/prebuilt/silicium/* "$ROOT/devices/munch/prebuilt/"
 mkdir -p "$OUT/bin" "$OUT/apps"
 python3 "$ROOT/xnuloader/mkpayload.py" -o "$KIT/usb-payload.bin" loader.efi="$ROOT/xnuloader/loader.efi" --usb > /dev/null
@@ -672,14 +677,28 @@ if [ "${JB:-0}" = 1 ]; then
 fi
 echo "copying the system image ($(( $(stat -c %s "$U/system.apfs") >> 20 )) MB)"
 cp "$U/system.apfs" "$OUT/system.apfs"
+# the untethered start (dualboot.py make): what builds boot_a-dualboot.img from the phone's own boot_a -- the dual-boot
+# loader, the UEFI, the tail (the kit's prebuilt/, or built here), mkdualboot.py and check.py
+rm -rf "$OUT/dualboot/tail.bin" "$OUT/dualboot/loader-bootpart.efi"
+if [ $DUALBOOT = 1 ]; then
+	mkdir -p "$OUT/dualboot"
+	cp "$ROOT/xnuloader/loader-bootpart.efi" "$ROOT/devices/munch/prebuilt/SILICIUM_UEFI.fd" "$ROOT/devices/munch/tools/mkdualboot.py" \
+		"$ROOT/devices/munch/dualboot/check.py" "$OUT/dualboot/"
+	if [ -f "$KIT/prebuilt/dualboot-tail.bin" ]; then
+		cp "$KIT/prebuilt/dualboot-tail.bin" "$OUT/dualboot/tail.bin"
+	elif ! bash "$ROOT/devices/munch/dualboot/build-tail.sh" "$OUT/dualboot/tail.bin" > /dev/null 2>&1; then
+		echo "assemble: no tail for the dual boot (a kit before 2026-12-23, and no llvm-objcopy here): dualboot.py cannot build the image"
+	fi
+fi
 cp "$ROOT/devices/munch/kit/start.bat" "$ROOT/devices/munch/kit/get-log.bat" \
 	"$ROOT/devices/munch/kit/README-package.txt" "$OUT/"
 cp "$ROOT/docs/porting/munch-dsu.md" "$OUT/DSU.md"
 for launcher in boot-ios.ps1 apps-push.ps1 get-log.ps1 usbmux-winusb.py fetch-phone-log.ps1 fetch-phone-log.bat dsu-common.ps1 dsu.ps1 install-dsu.bat \
 	dsu-status.bat remove-dsu.bat \
-	reset-dsu-data.bat update-dsu.bat start-keep-data.bat; do
+	reset-dsu-data.bat update-dsu.bat start-keep-data.bat dualboot.py dualboot.bat; do
 	cp "$ROOT/devices/munch/kit/$launcher" "$OUT/"
 done
+chmod +x "$OUT/dualboot.py"
 rm -f "$OUT/dsu-data-ready.txt"
 cp "$ROOT/devices/munch/kit/settings.bat" "$OUT/"
 # cmd.exe reads batch files with LF line ends badly (a goto can miss its label): CRLF in the package
