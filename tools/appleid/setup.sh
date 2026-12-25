@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Build local Apple ID (mbedTLS + apple-auth) and sapd (ipatool + Unicorn + Apple SAP assets)
-# dependencies on Linux/WSL without requiring root. Nothing fetched or built here is committed.
+# dependencies on Linux/WSL. Nothing fetched or built here is committed. --bootstrap may use sudo apt-get
+# for missing host packages.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -30,9 +31,10 @@ Options:
   --rebuild     Rebuild appleid deps and sapd-ios even if outputs already exist
                 (with --sapd-only, only sapd-ios is rebuilt).
   --sapd-only   Skip the apple-auth/mbedTLS static deps step and only build sapd-ios + SAP assets.
-  --bootstrap   Download/install missing Go, CMake, Ninja, the pinned Theos iPhoneOS16.5 SDK,
-                iOSToolchain linker, and ldid into ~/.local and ~/theos (Linux x86_64), then check
-                host tools, SDK, and LD64.
+  --bootstrap   Install missing host build packages with apt (llvm, build-essential, patch, pkg-config,
+                libplist-dev, libssl-dev, xz-utils, plus curl/git/python3/clang if absent), download/install
+                missing Go, CMake, Ninja, the pinned Theos iPhoneOS16.5 SDK, iOSToolchain linker, and ldid
+                into ~/.local and ~/theos (Linux x86_64), then check host tools, SDK, and LD64.
   --help        Show this message.
 
 Environment overrides:
@@ -61,6 +63,101 @@ need_host_tool() {
 	}
 }
 
+# Our minimal pkg-config shim: match the marker line or the old unmarked shim content.
+pkg_config_shim() {
+	[ -f "$1" ] && grep -qF -e 'hakios pkg-config shim' -e '--version) echo 0.29.2' "$1" 2>/dev/null
+}
+
+add_apt_pkg() {
+	local p
+	for p in "${apt_packages[@]+"${apt_packages[@]}"}"; do
+		[ "$p" = "$1" ] && return 0
+	done
+	apt_packages+=("$1")
+}
+
+install_apt_packages() {
+	local pkgs=("$@")
+	local hint="sudo apt-get update -qq && sudo apt-get install -y ${pkgs[*]}"
+	echo "setup.sh: installing missing host packages with apt: ${pkgs[*]} (sudo may ask for your password)"
+	if ! command -v apt-get >/dev/null 2>&1; then
+		echo "setup.sh: apt-get is not available to install: ${pkgs[*]}" >&2
+		echo "setup.sh: on Debian/Ubuntu run: $hint" >&2
+		exit 1
+	fi
+	local apt=(apt-get)
+	if [ "$(id -u)" != 0 ]; then
+		if ! command -v sudo >/dev/null 2>&1; then
+			echo "setup.sh: missing host packages: ${pkgs[*]} (root or sudo needed to install them)" >&2
+			echo "setup.sh: run: $hint" >&2
+			exit 1
+		fi
+		apt=(sudo apt-get)
+	fi
+	if ! { "${apt[@]}" update -qq && "${apt[@]}" install -y -qq "${pkgs[@]}" >/dev/null; }; then
+		echo "setup.sh: apt-get could not install: ${pkgs[*]}" >&2
+		echo "setup.sh: install them manually: $hint" >&2
+		exit 1
+	fi
+}
+
+bootstrap_apt_prereqs() {
+	# A minimal pkg-config shim left by an earlier non-bootstrap run would shadow the real one and
+	# make the ldid build fail on plist/plist.h: remove it before checking for pkg-config.
+	if pkg_config_shim "$LOCAL_BIN/pkg-config"; then
+		echo "setup.sh: removing the old pkg-config shim at $LOCAL_BIN/pkg-config"
+		rm -f "$LOCAL_BIN/pkg-config"
+	fi
+	apt_packages=()
+	command -v curl >/dev/null 2>&1 || add_apt_pkg curl
+	command -v tar >/dev/null 2>&1 || add_apt_pkg tar
+	command -v python3 >/dev/null 2>&1 || add_apt_pkg python3
+	command -v clang >/dev/null 2>&1 || add_apt_pkg clang
+	command -v clang++ >/dev/null 2>&1 || add_apt_pkg clang
+	command -v git >/dev/null 2>&1 || add_apt_pkg git
+	for t in llvm-ar llvm-ranlib llvm-install-name-tool; do
+		command -v "$t" >/dev/null 2>&1 || add_apt_pkg llvm
+	done
+	command -v patch >/dev/null 2>&1 || add_apt_pkg patch
+	if ! command -v make >/dev/null 2>&1 || ! command -v g++ >/dev/null 2>&1; then
+		add_apt_pkg build-essential
+	fi
+	command -v xz >/dev/null 2>&1 || add_apt_pkg xz-utils
+	if ! command -v pkg-config >/dev/null 2>&1; then
+		# Real pkg-config (not the stub) is needed for libplist and libcrypto.
+		add_apt_pkg pkg-config
+		add_apt_pkg libplist-dev
+		add_apt_pkg libssl-dev
+	else
+		pkg-config --exists libplist-2.0 2>/dev/null || add_apt_pkg libplist-dev
+		pkg-config --exists libcrypto 2>/dev/null || add_apt_pkg libssl-dev
+	fi
+	if [ "${#apt_packages[@]}" -gt 0 ]; then
+		install_apt_packages "${apt_packages[@]}"
+	fi
+}
+
+verify_bootstrap_prereqs() {
+	local t
+	local missing=()
+	for t in curl tar python3 clang clang++ llvm-ar llvm-ranlib llvm-install-name-tool git make g++ patch xz pkg-config; do
+		command -v "$t" >/dev/null 2>&1 || missing+=("$t")
+	done
+	if [ "${#missing[@]}" -gt 0 ]; then
+		echo "setup.sh: missing required host tools after bootstrap: ${missing[*]}" >&2
+		echo "setup.sh: install them with: sudo apt-get install -y clang llvm build-essential patch pkg-config libplist-dev libssl-dev xz-utils curl git python3" >&2
+		exit 1
+	fi
+	pkg-config --exists libplist-2.0 2>/dev/null || {
+		echo "setup.sh: pkg-config cannot find libplist-2.0; install libplist-dev" >&2
+		exit 1
+	}
+	pkg-config --exists libcrypto 2>/dev/null || {
+		echo "setup.sh: pkg-config cannot find libcrypto; install libssl-dev" >&2
+		exit 1
+	}
+}
+
 ARCH=$(uname -m)
 
 if [ "$BOOTSTRAP" = 0 ]; then
@@ -70,10 +167,8 @@ if [ "$BOOTSTRAP" = 0 ]; then
 	[ -d "$SDK/System/Library/Frameworks" ] || { echo "setup.sh: missing iPhoneOS 16.5 SDK at $SDK" >&2; exit 1; }
 	[ -x "$LD64" ] || { echo "setup.sh: missing cctools ld64 at $LD64" >&2; exit 1; }
 else
-	# --bootstrap may add Go, CMake, Ninja, the SDK, ld64, and ldid itself; git/make/g++ are needed for that.
-	for t in curl tar patch python3 clang clang++ llvm-ar llvm-ranlib llvm-install-name-tool git make g++; do
-		need_host_tool "$t"
-	done
+	bootstrap_apt_prereqs
+	verify_bootstrap_prereqs
 fi
 
 if [ "$SAPD_ONLY" = 1 ]; then STEPS=2; else STEPS=3; fi
@@ -125,9 +220,14 @@ if ! command -v ninja >/dev/null 2>&1; then
 fi
 
 if ! command -v pkg-config >/dev/null 2>&1 && ! command -v pkgconf >/dev/null 2>&1; then
+	if [ "$BOOTSTRAP" = 1 ]; then
+		echo "setup.sh: pkg-config is still missing after bootstrap; install pkg-config" >&2
+		exit 1
+	fi
 	echo "[1/$STEPS] Installing minimal pkg-config shim into $LOCAL_BIN/pkg-config..."
 	cat > "$LOCAL_BIN/pkg-config" <<'EOF'
 #!/bin/sh
+# hakios pkg-config shim
 case "$1" in
     --version) echo 0.29.2; exit 0 ;;
 esac
@@ -197,7 +297,7 @@ if [ "$BOOTSTRAP" = 1 ]; then
 		git -C "$ldid_src" checkout -q --detach "$ldid_commit" ||
 			{ echo "setup.sh: failed to check out ldid $ldid_commit" >&2; exit 1; }
 		make -C "$ldid_src" -j"$(nproc)" ||
-			{ echo "setup.sh: failed to build ldid (needs host make and g++)" >&2; exit 1; }
+			{ echo "setup.sh: failed to build ldid (needs make, g++, pkg-config libplist-2.0 and libcrypto)" >&2; exit 1; }
 		install -m 755 "$ldid_src/ldid" "$LOCAL_BIN/ldid" ||
 			{ echo "setup.sh: failed to install ldid into $LOCAL_BIN" >&2; exit 1; }
 	fi

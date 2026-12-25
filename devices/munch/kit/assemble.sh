@@ -283,6 +283,10 @@ case "$SYSTEM_CHECK" in 0|1) ;; *) die "SYSTEM_CHECK must be 0 or 1" ;; esac
 case "$SENSORS" in 0|1) ;; *) die "SENSORS must be 0 or 1" ;; esac
 case "$CELLULAR" in 0|1) ;; *) die "CELLULAR must be 0 or 1" ;; esac
 case "$BACKUP" in 0|1) ;; *) die "BACKUP must be 0 or 1" ;; esac
+appleid=${APPLEID:-1}
+case "$appleid" in 0|1) ;; *) die "APPLEID must be 0 or 1" ;; esac
+munch_fairplay=${MUNCH_FAIRPLAY:-1}
+case "$munch_fairplay" in 0|1) ;; *) die "MUNCH_FAIRPLAY must be 0 or 1" ;; esac
 export SENSORS CELLULAR
 
 wifi_status=settings
@@ -529,21 +533,11 @@ EOF
 		echo "Cellular: calls left out (sysimage/rootfs.dmg was not kept); SIM, signal and SMS stay"
 	fi
 fi
-appleid=${APPLEID:-1}
-case "$appleid" in
-	0|1) ;;
-	*) die "APPLEID must be 0 or 1" ;;
-esac
-munch_fairplay=${MUNCH_FAIRPLAY:-1}
-case "$munch_fairplay" in
-	0|1) ;;
-	*) die "MUNCH_FAIRPLAY must be 0 or 1" ;;
-esac
 sapd_dir=""
 if [ "$appleid" = 1 ]; then
 	if [ -z "${SAPD_DIR+x}" ]; then
 		bash "$ROOT/tools/appleid/ensure-sapd.sh" ||
-			die "sapd is needed for the Apple ID layer: check network and host C/C++ tools, or assemble with APPLEID=0 or SAPD_DIR= to leave sapd out"
+			die "sapd is needed for the Apple ID layer: check network and host build packages (llvm, build-essential, pkg-config, libplist-dev, libssl-dev), or assemble with APPLEID=0 or SAPD_DIR= to leave sapd out"
 		sapd_dir=${SAPD_DIR:-$HOME/hakios-build/sapd}
 	else
 		sapd_dir=$SAPD_DIR

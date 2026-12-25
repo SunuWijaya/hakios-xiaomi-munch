@@ -12,7 +12,7 @@ if [ -x "$SAPD_DIR/sapd-ios" ] && [ -f "$SAPD_DIR/sap-cache/apple-assets-v2/Core
 fi
 
 if ! bash "${SAPD_SETUP_SCRIPT:-$ROOT/tools/appleid/setup.sh}" --sapd-only --bootstrap; then
-	echo "ensure-sapd: could not build sapd $SAPD_DIR (needs network and host C/C++ tools; set APPLEID=0 to assemble without Apple ID and sapd)" >&2
+	echo "ensure-sapd: could not build sapd $SAPD_DIR (needs network and Linux host build packages: llvm, build-essential, patch, pkg-config, libplist-dev, libssl-dev, xz-utils; set APPLEID=0 to assemble without Apple ID and sapd)" >&2
 	exit 1
 fi
 echo "sapd ready at $SAPD_DIR"
