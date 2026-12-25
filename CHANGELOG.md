@@ -22,6 +22,9 @@ changes to it; the scripts named fetch the release and put the changes on.
 ## Unreleased (`munch` / `staging`)
 
 - gpu, metal: ported `alioth` updates, including `metal_fd_sync_prog=1` (A650 program-overlap hang fix, on by default), `gpu_umem=1` (large client buffers in task memory, on by default; `gpu_umem=0` reverts to the fixed kernel pool), 3.5 GB client GPU VA space (`SPACE_TABLES=1800`), `gpu_hang_forgive=1`, `gpu_switch_wait=1`, `metal_fbread_samples=1`, and Apple Maps Metal discovery (`metal_plugin`).
+- display, userland: fixed `backboardd` `SIGABRT` on brightness slider commit (`CBSliderCommitTelemetry` on legacy backlight) and raised the remaining 1024-byte `kern.bootargs` buffers in `userland/src/inject.c` to 4096 bytes.
+- modem, gnss: exposed read-only `kern.hakios.gnss` (matching `alioth`) so diagnostic apps such as System Check can read satellite and fix telemetry while writeable `gnss_seed`/`gnss_xtra`/`gnss_time` remain entitlement-gated.
+- loader: ported `alioth` `w23-loader-idle` (`e4628a4`) 10-minute idle cold reset back to Android (`fastboot oem idle-reset MIN`, `0` disables).
 - display, power: added `fb_compose` framebuffer composition and `lowbatt` low-battery shutdown protection.
 - bluetooth: ported `bt_hid` (`libhakios.bthid.dylib`) for Bluetooth keyboards/mice and fixed `send_bthid()` passing a raw C string instead of `CFDictionaryRef` to `make_service_full()`.
 - usb, haptics: ported `usbsh_fork=1` (per-connection `fork()` for TCP `-l PORT`) and AW86927-safe `haptic_cap` software gain cap (excluding `alioth`'s AW8697 `haptic_bst_vo`).
