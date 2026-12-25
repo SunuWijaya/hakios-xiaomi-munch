@@ -440,6 +440,7 @@ metal_gmem_search	u
 metal_gpu_t2t	u
 metal_gpu_times	u
 metal_gpu_trace	u
+metal_half_f32	u
 metal_honest_caps	u
 metal_index_walk	u
 metal_ir3_threads	u
