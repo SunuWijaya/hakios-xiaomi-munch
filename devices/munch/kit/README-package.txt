@@ -77,4 +77,5 @@ Starting without a computer (optional)
     image), then Install in the app. A Magisk update that patches boot_a again drops the bundle (the app says so).
   - The loader keeps no log of an untethered start: when iOS does not come up, start-keep-data.bat (from the PC, with
     logs) shows why.
-  Ported from alioth (its dualboot.py was tried as a dry run there on 2026-12-23); not yet tried on the POCO F4.
+  Ported from alioth (its dualboot.py was tried as a dry run there on 2026-12-23); not yet tried on the POCO F4,
+  nor installed with iOS Boot from a kit-made image.

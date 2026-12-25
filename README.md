@@ -72,12 +72,12 @@ The [kit guide](devices/munch/kit/README.md#what-you-need) lists the requirement
 | Part | State | In short |
 |---|---|---|
 | Boot | works | `fastboot boot`, then the system image to RAM (about 100 s) |
-| Starting without a computer | ported, not tried on munch | The dual boot from `boot_a` ([docs/munch-dualboot.md](docs/munch-dualboot.md)): the image is built on a PC from the phone's own `boot_a` (`devices/munch/tools/mkdualboot.py`; it holds Apple's files, so it is never published). Tried on alioth on 2026-12-23 with alioth's [iOS Boot](https://github.com/xiongnemo/alioth-boot-switch) app 0.4 (a plain restart gave Android; the app's "start iOS" brought iOS up without a computer; shutting down in iOS gave Android again); on munch only the host tests have run |
+| Starting without a computer | ported, not tried on munch | The dual boot from `boot_a` ([docs/munch-dualboot.md](docs/munch-dualboot.md)): the image is built on a PC from the phone's own `boot_a` (`devices/munch/tools/mkdualboot.py`, or the kit's `dualboot.bat`; it holds Apple's files, so it is never published). Tried on alioth on 2026-12-23 with alioth's [iOS Boot](https://github.com/xiongnemo/alioth-boot-switch) app 0.4 (a plain restart gave Android; the app's "start iOS" brought iOS up without a computer; shutting down in iOS gave Android again), and the kit's dual-boot image as a dry run on alioth's phone (it reads the phone, builds and checks the image, writes nothing); not yet installed with iOS Boot from a kit-made image, and on munch only the host tests have run |
 | Display | works | 120 Hz by default in the kit (`PANEL_HZ=60` for 60 Hz); brightness, Auto-Brightness and Night Shift. The slider does not follow Auto-Brightness, as on hakios-alioth |
 | Touch, buttons | works | 10 fingers; power and volume |
 | CPU | works | all 8 cores; the clocks follow the load |
 | GPU | works | Adreno 650 through Mesa (OpenGL ES), 305 to 670 MHz. System Check's GPU tab: 83 of 83 pass |
-| Metal | works | in installed apps (`metal=1`). Apple's own Metal discovery finds the driver by default since 2026-12-24, for Apple Maps only (`metal_plugin=0` turns it off; `metal_plugin=1` gives it to the allowed apps as well; tested on alioth's phone, not yet on munch). System Check's Metal tab: everything passes except 3 skipped with `metal_plugin=1` in `settings.txt`; without the plug-in the Metal service test fails, because Apple's own Metal discovery does not find the driver. The desktop stays on OpenGL ES |
+| Metal | works | in installed apps (`metal=1`). Apple's own Metal discovery finds the driver by default since 2026-12-24, for Apple Maps only (`metal_plugin=0` turns it off; `metal_plugin=1` gives it to the allowed apps as well; tested on alioth's phone, not yet on munch). System Check's Metal tab: everything passes except 3 skipped with `metal_plugin=1` in `settings.txt`; on alioth's default build since 2026-12-24 `metal.services` passes too (the accelerator names the port's Metal plug-in; not yet tried on munch). The desktop stays on OpenGL ES |
 | Wi-Fi | works | QCA6390; joins a network from Settings |
 | Bluetooth | works | earbuds and speakers pair and play sound; the kit takes iOS's audio plug-in from your own IPSW. Other devices see the phone as "iPhone" |
 | Sound, microphone | works | both speakers; Voice Memos records |
@@ -109,9 +109,9 @@ Yamanote Rush (App Store), a Metal game, on the Metal driver adapted from alioth
 freedreno ir3 for the Adreno 650. On alioth it starts, drives and finishes a run (the driver's log at the end of a run
 is drawn over the blurred scene), drawn right with the 2026-12-23 fixes (in alioth since 2026-12-23, on by default;
 runs in rain too, which needed `metal_tile_unresolve`), and its vibration works: the rails rumble under the train as
-they should. Not there yet: 17 to 29 frames a second (the aim is 60), and after a few minutes the GPU still hangs and
-the picture goes black; once, a frame at a run's start showed bands of an older frame near the top. How Metal works on
-this port and what is missing: [Metal](#metal).
+they should. The GPU hang that stopped it after a few minutes is fixed (2026-12-24, on by default; tried on alioth's
+phone, not yet on munch). Not there yet: 17 to 29 frames a second (the aim is 60); once, a frame at a run's start
+showed bands of an older frame near the top. How Metal works on this port and what is missing: [Metal](#metal).
 
 Known problems: the music panel on the lock screen flickers (MediaRemoteUI crashes and is started again); a tear
 line can show while things move fast; about five minutes after the screen locks, iOS's background work keeps the
@@ -152,21 +152,27 @@ Tested on the POCO F4 (before 2026-12-24): installed apps draw with Metal (`meta
 everything except 3 skipped with `metal_plugin=1` in `settings.txt`, and without it the Metal service test fails
 because Apple's own Metal discovery does not find the driver. The desktop stays on OpenGL ES. On alioth (the K40 port
 this driver is adapted from) Map draws with Metal at about 60 fps, SceneKit, SpriteKit, Core Image and Flutter run on
-it, and System Check's Metal tab passed 125 of its 130 tests on a 2026-12-23 test build (4 skipped). On alioth's
-default build of 2026-12-24 the accelerator names the Metal plug-in by default (for Apple Maps only), Maps is in the
-system image, its map tiles load over Wi-Fi without a SIM and the standard map and satellite view draw right, and
-System Check's `metal.services` passes for the first time; not yet tried on munch. Yamanote Rush plays (Games, above).
+it, and System Check's Metal tab passed 125 of its 130 tests on a 2026-12-23 test build (4 skipped); the one that
+failed, `metal.services`, passes on the default build since 2026-12-24 (the accelerator names the port's Metal
+plug-in). On alioth's default build of 2026-12-24 Maps is in the system image (the accelerator names the Metal plug-in
+by default, for Apple Maps only), its map tiles load over Wi-Fi without a SIM and the standard map and satellite view
+draw right; not yet tried on munch. Yamanote Rush plays (Games, above).
 The Metal boot arguments (`metal_*`) are listed in
 [docs/boot-args.md](docs/boot-args.md#munch-feature-options).
+
+A GPU hang that stopped Yamanote Rush after 3 to 11 minutes is fixed (2026-12-24, on by default). The GPU's counters
+showed vertex and fragment work each waiting for the other while draws of two different programs were on the GPU at
+once; the driver now waits for the GPU to go idle before a draw whose program changes (`metal_fd_sync_prog`; `=0` turns
+it off). On alioth's phone the game then played 60 minutes without a hang; with `metal_fd_sync_prog=0` it hung 5 times
+in 30 minutes (2026-12-25). System Check 1.9's `metal.prog.overlap` checks for the overlap itself: it passes with the
+wait and fails without it. Should the GPU hang anyway, the kernel resets it after about 2 seconds and the app goes on
+drawing (`gpu_hang_forgive`, on by default). Not yet tried on munch.
 
 Not there yet (measured on alioth, the same driver):
 
 - **Speed in heavy 3D.** Yamanote Rush runs at 17 to 29 frames a second, held back by the GPU: its scene, drawn with
   4x multisampling, takes about 44 ms a frame because its 2.7 million triangles are processed again for every tile;
   sorting them into tiles (binning) and the shadow pass take about 7 ms each.
-- **A GPU hang in long play.** After 3 to 11 minutes of Yamanote Rush the GPU stops in the middle of the scene; its
-  counters show vertex and fragment work each waiting for the other. The kernel notices, the GPU recovers and the
-  system goes on; the game's picture stays black until the game is closed and opened again. Being worked on.
 - **The compositor on Metal** is off by default (below).
 
 ## Not here, by design
