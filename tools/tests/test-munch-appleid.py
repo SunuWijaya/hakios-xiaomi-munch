@@ -57,6 +57,21 @@ class MunchAppleIdTest(unittest.TestCase):
         build = (ROOT / "userland/build.sh").read_text()
         self.assertIn("libhakios.compat16.dylib AppStore appstored amsaccountsd installd", build)
 
+    def test_munch_appleid_defaults_on_and_prebuilt_needs_no_compiler(self):
+        build = (ROOT / "userland/build.sh").read_text()
+        # default for munch, explicit opt-out recognized
+        self.assertIn("appleid_set=${APPLEID+x}", build)
+        self.assertIn("APPLEID=${APPLEID:-0}", build)
+        self.assertIn('if is_munch && [ -z "$appleid_set" ]; then APPLEID=1; fi', build)
+        self.assertNotIn('[ "${APPLEID:-0}" = 1 ]', build)
+        # prebuilt guard around anisetted build/deps
+        start = build.index('if [ "$APPLEID" = 1 ]')
+        block = build[start:build.index('if [ "${MUNCH_PASSCODE:-0}" = 1 ]', start)]
+        self.assertIn('if [ -n "$PREBUILT" ]', block)
+        self.assertIn("xnu-clang++", block)
+        self.assertIn("obj/munch_anisetted", block)
+        self.assertIn("sapd-ios", block)
+
 
 if __name__ == "__main__":
     unittest.main()

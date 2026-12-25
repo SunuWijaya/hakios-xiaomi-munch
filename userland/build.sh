@@ -30,6 +30,10 @@
 #                      MUNCH_SMS=1   stage the imagent SMS bridge (requires a telephony profile)
 #                      MUNCH_TEL_OLD=1 register the legacy service for tel_old=1 on RAM boots
 #                      MUNCH_PASSCODE=1 stage stock keybagd for munch_passcode=1 RAM boots
+#                      APPLEID=0    leave out the Apple ID, iCloud and App Store layer (munch builds it in by default:
+#                                   src/appleid hooks, munch_anisetted, munch_fpdec and its FairPlay endpoints; sapd is
+#                                   staged from SAPD_DIR or $HOME/hakios-build/sapd when present. A source build needs
+#                                   xnu-deps/build/appleid from tools/mk-appleid-deps.sh; PREBUILT=1 copies the kit's files)
 #                      ZH_IME=1     Chinese IME data (LinguisticData, ~255 MiB, on re-extraction) and English fallback
 #                                   resources in zh_CN/zh-Hans.lproj (thyids 908d271); off by default for the RAM budget
 #                      MUNCH_COMMCENTER=1 stage the stock 20F66 CommCenter for the Munch RAM SIM profile
@@ -195,6 +199,13 @@ DARWIN_JOBS=${JOBS-"
 DARWIN_JOBS="$DARWIN_JOBS com.apple.mobiletimerd"
 # The device the image is for: the configuration's, or HAKIOS_DEVICE (a kit has no .config).
 is_munch() { [ "${HAKIOS_DEVICE:-}" = munch ] || grep -qx 'CONFIG_DEVICE="munch"' ../.config 2>/dev/null; }
+# munch: Apple ID, iCloud and App Store sign-in are on by default (src/appleid/, munch_anisetted, munch_fpdec);
+# APPLEID=0 leaves the whole layer out. Any explicit APPLEID is kept on every device.
+appleid_set=${APPLEID+x}
+APPLEID=${APPLEID:-0}
+if is_munch && [ -z "$appleid_set" ]; then APPLEID=1; fi
+# sapd is part of the Apple ID layer: an opt-out stages none of it, even if SAPD_DIR was set.
+if [ "$APPLEID" != 1 ]; then SAPD_DIR=; fi
 # munch: GNSS (Location Services on, the X55's GPS) is on by default: locationd's Mescal signer no longer waits on
 # fairplayd (src/munch_locationd_mescal.c), and the phone got a fix on 2026-12-14. GNSS=0 leaves it out.
 if [ -z "${GNSS+x}" ] && [ -z "$FLASHBOOT" ] && is_munch; then GNSS=1; fi
@@ -240,7 +251,7 @@ if [ -z "$INJECT_SET" ] && [ -z "$FLASHBOOT" ]; then
 /redwood/lib/libhakios.search.dylib searchd
 /redwood/lib/libhakios.lsd.dylib lsd"
 fi
-if [ -z "$INJECT_SET" ] && [ "${APPLEID:-0}" = 1 ]; then
+if [ -z "$INJECT_SET" ] && [ "$APPLEID" = 1 ]; then
 	INJECT="$INJECT
 /redwood/lib/libhakios.anisette16.dylib akd
 /redwood/lib/libhakios.keychain16.dylib akd accountsd appleaccountd AppStore appstored amsaccountsd amsengagementd storekitd itunesstored cdpd cloudd com.apple.sbd ProtectedCloudKeySyncing bird cloudphotod ckdiscretionaryd
@@ -574,17 +585,17 @@ if [ "$USB_IPHONE" = 1 ]; then
 	fi
 	python3 mkusb-udid.py ../fw-usb/udid root/fw/usb-udid
 fi
-# APPLEID=1: Apple ID, iCloud and App Store sign-in without a Secure Enclave (src/appleid/: buhuo666/xiaomi-pad5-nabu-ipad-os's
-# common mainline, MIT), with the on-device anisette service src/munch_anisetted.mm (nx789j-hakios-ios26's redwood_anisetted,
-# MPL-2.0) over apple-auth and mbedTLS (tools/mk-appleid-deps.sh). The service's FairPlay endpoints and decrypt worker are
-# built in by default (MUNCH_FAIRPLAY=1; MUNCH_FAIRPLAY=0 leaves them out). The fairplayd stand-in is always built here,
-# and sapd is staged when SAPD_DIR (or $HOME/hakios-build/sapd) holds it.
-if [ "${APPLEID:-0}" = 1 ]; then
+# APPLEID=1 (munch default; APPLEID=0 leaves it out): Apple ID, iCloud and App Store sign-in without a Secure Enclave
+# (src/appleid/: buhuo666/xiaomi-pad5-nabu-ipad-os's common mainline, MIT), with the on-device anisette service
+# src/munch_anisetted.mm (nx789j-hakios-ios26's redwood_anisetted, MPL-2.0) over apple-auth and mbedTLS
+# (tools/mk-appleid-deps.sh). The service's FairPlay endpoints and decrypt worker are built in by default
+# (MUNCH_FAIRPLAY=1; MUNCH_FAIRPLAY=0 leaves them out). The fairplayd stand-in is always built here, and sapd is
+# staged when SAPD_DIR (or $HOME/hakios-build/sapd) holds it. With PREBUILT=1 the kit's prebuilt programs are
+# copied instead: no xnu-clang++, static apple-auth deps or ldid needed.
+if [ "$APPLEID" = 1 ]; then
 	if [ -z "${SAPD_DIR+set}" ] && [ -x "$HOME/hakios-build/sapd/sapd-ios" ] && [ -d "$HOME/hakios-build/sapd/sap-cache/apple-assets-v2" ]; then
 		SAPD_DIR="$HOME/hakios-build/sapd"
 	fi
-	AID=${APPLEID_DEPS:-../xnu-deps/build/appleid}
-	[ -f "$AID/prefix/lib/libapple_auth.a" ] || { echo "build.sh: APPLEID=1 needs $AID (tools/mk-appleid-deps.sh)" >&2; exit 1; }
 	mkdir -p root/lib root/sbin root/share/appleid
 	$DYN -arch arm64 -isysroot "${THEOS:-$HOME/theos}/sdks/iPhoneOS16.5.sdk" -miphoneos-version-min=16.0 \
 	    -std=gnu11 -O2 -Wall -Wextra -Wno-unused-function -Isrc/fpdec \
@@ -603,18 +614,27 @@ if [ "${APPLEID:-0}" = 1 ]; then
 	    -install_name /redwood/lib/libhakios.fairplay.dylib -o obj/libhakios.fairplay.dylib src/appleid/inject_fairplay.c
 	cp obj/libhakios.fairplay.dylib root/lib/
 	$DYN -miphoneos-version-min=16.0 -fobjc-arc -framework Foundation -lobjc -o obj/munch_anisetted_launch src/appleid/munch_anisetted_launch.m
-	xnu-clang++ -arch arm64 -isysroot "${THEOS:-$HOME/theos}/sdks/iPhoneOS16.5.sdk" -miphoneos-version-min=16.0 -std=c++20 -fobjc-arc -O2 \
-	    -DMUNCH_FAIRPLAY="${MUNCH_FAIRPLAY:-1}" \
-	    -I"$AID/prefix/include" -I"$AID/apple-auth/include" -I"$AID/apple-auth/src" -o obj/munch_anisetted src/munch_anisetted.mm \
-	    "$AID/apple-auth/src/store/core.cpp" "$AID/prefix/lib/libapple_auth.a" "$AID/prefix/lib/libmbedtls.a" \
-	    "$AID/prefix/lib/libmbedx509.a" "$AID/prefix/lib/libmbedcrypto.a" -framework Foundation -framework Security -framework CoreFoundation
-	"${LDID:-ldid}" -S obj/munch_anisetted
+	if [ -n "$PREBUILT" ]; then
+		[ -x obj/munch_anisetted ] || { echo "build.sh: PREBUILT Apple ID needs prebuilt obj/munch_anisetted" >&2; exit 1; }
+	else
+		AID=${APPLEID_DEPS:-../xnu-deps/build/appleid}
+		[ -f "$AID/prefix/lib/libapple_auth.a" ] || { echo "build.sh: APPLEID=1 needs $AID (tools/mk-appleid-deps.sh)" >&2; exit 1; }
+		xnu-clang++ -arch arm64 -isysroot "${THEOS:-$HOME/theos}/sdks/iPhoneOS16.5.sdk" -miphoneos-version-min=16.0 -std=c++20 -fobjc-arc -O2 \
+		    -DMUNCH_FAIRPLAY="${MUNCH_FAIRPLAY:-1}" \
+		    -I"$AID/prefix/include" -I"$AID/apple-auth/include" -I"$AID/apple-auth/src" -o obj/munch_anisetted src/munch_anisetted.mm \
+		    "$AID/apple-auth/src/store/core.cpp" "$AID/prefix/lib/libapple_auth.a" "$AID/prefix/lib/libmbedtls.a" \
+		    "$AID/prefix/lib/libmbedx509.a" "$AID/prefix/lib/libmbedcrypto.a" -framework Foundation -framework Security -framework CoreFoundation
+		"${LDID:-ldid}" -S obj/munch_anisetted
+	fi
 	install -m 0755 obj/munch_anisetted obj/munch_anisetted_launch root/sbin/
 	install -m 0644 org.munch.anisetted.plist root/LaunchDaemons/
 	if [ -n "${SAPD_DIR:-}" ] && [ -x "$SAPD_DIR/sapd-ios" ] && [ -d "$SAPD_DIR/sap-cache/apple-assets-v2" ]; then
 		install -m 0644 org.munch.sapd.plist root/LaunchDaemons/
 	fi
-	cp src/appleid/LICENSE.nabu "$AID/apple-auth/LICENSE" root/share/appleid/ 2>/dev/null || true
+	cp src/appleid/LICENSE.nabu root/share/appleid/
+	if [ -z "$PREBUILT" ] && [ -f "$AID/apple-auth/LICENSE" ]; then
+		cp "$AID/apple-auth/LICENSE" root/share/appleid/
+	fi
 fi
 if [ "${MUNCH_PASSCODE:-0}" = 1 ]; then
 	mkdir -p root/lib
@@ -1192,7 +1212,7 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 	# APPLEID=1: the App Store's engagement daemon is let through mkjobs' DENY (the nabu hooks expect it; without it
 	# the App Store asks com.apple.xpc.amsengagementd over and over and never shows its pages)
 	JOBS_ALLOW=${ALLOW:-}
-	[ "${APPLEID:-0}" = 1 ] && JOBS_ALLOW="$JOBS_ALLOW com.apple.amsengagementd"
+	[ "$APPLEID" = 1 ] && JOBS_ALLOW="$JOBS_ALLOW com.apple.amsengagementd"
 	[ -n "$DARWIN_JOBS" ] && ALLOW="$JOBS_ALLOW" USB_IPHONE="$USB_IPHONE" OSLOG=${OSLOG-"$OSLOG_DEFAULT"} OSLOG_DEBUG="${OSLOG_DEBUG:-}" ./mkjobs.py ${REST:+--rest} $VOLUME "${STAGED_JOBS[@]}" $DARWIN/rootfs root/LaunchDaemons $DARWIN_JOBS
 	if is_munch && [ "${LIVEFS:-0}" = 1 ] && [ -x root/bin/livefs_mounter ]; then
 		install -m 0644 com.apple.filesystems.livefileproviderd.livefs.plist \
