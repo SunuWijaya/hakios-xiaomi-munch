@@ -374,6 +374,7 @@ MUNCH_FEATURE_ARGS = {
     "touch_dark_stop": "1 pauses FT3658U reports while blanked and touch detection is disabled. Default 0.",
     "touch_dummy": "Override the number of SPI dummy bytes in FT3658U report reads. Default 3.",
     "touch_read_ctrl": "Override the FT3658U report read control byte. Default 0xA0. 0x80 reads without CRC.",
+    "touch_skip_zero": "1 (off): replacement screens whose FocalTech part (runtime ID 0x5652, issue #18) gives zeros for an empty report slot where the stock part gives 0xff: such a slot read as finger 0 down at 0, 0 and held there, so a real touch became the second finger and needed two fingers to act. With this a slot at 0, 0 that is not a lift is left out, and a report of zeros from end to end is not believed (no finger put down, none lifted). Found, and fixed in the input path, by @songchiyu (xiongnemo/hakios-alioth issue #18); the same in the touch driver. The touch at the panel's very corner pixel is lost with it. Ported from xiongnemo/hakios-alioth 3123b084.",
     "touch_wake": "0 disables wake, 1 allows a tap, 2 requires two taps, and 3 follows the iOS setting. Default 3 on Munch.",
     "usb_hsphy": "1 reads USB HS PHY tuning. 2 also votes on its existing rail. Default 0.",
     "usb_idle_ms": "Poll USB every 5–200 ms while detached. Omit to keep the normal interval.",

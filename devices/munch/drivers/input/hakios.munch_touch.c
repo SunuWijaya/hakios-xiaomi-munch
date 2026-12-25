@@ -1139,10 +1139,38 @@ discard_candidates(void)
 	}
 }
 
+/*
+ * (2026-12-23, issue #18) Boot-arg touch_skip_zero=1 (default 0): a FocalTech slot at 0, 0 that is not a lift is an
+ * empty slot, not a finger; and a report of zeros from end to end says nothing (not believed: no finger put down, none
+ * lifted). A replacement screen's FocalTech part (runtime ID 0x5652) gives zeros where this phone's own gives 0xff for
+ * "no finger here" (finger number 15: the end of the list). Each zero slot was read as finger 0 down at 0, 0 and held
+ * there, so a real touch became the second finger and its own down was swallowed. Found, and fixed in the input path
+ * (inject.c: anything at 0, 0 dropped, a finger's first move made its down), by @songchiyu (issue #18); here in the
+ * driver, where a report's slots are known: skipping them leaves no phantom finger to swallow a down, and a zero read
+ * (a look with nothing to read) no longer lifts a finger that is held still.
+ */
+static uint32_t touch_skip_zero;                /* boot-arg touch_skip_zero (0: off, the default) */
+static uint32_t zero_reports, zero_slots;       /* what it left out so far */
+
 static void
 focaltech_report(const uint8_t *report)
 {
 	uint32_t count = report[1] & 0x0f, active = 0;
+
+	if (touch_skip_zero != 0) {
+		uint8_t any = 0;
+
+		for (uint32_t i = 0; i < FOCALTECH_TOUCH_REPORT_LEN; i++) {
+			any |= report[i];
+		}
+		if (any == 0) {
+			if (zero_reports++ < 4) {
+				printf("munch-touch: a report of zeros from end to end (%s): nothing in it, left out (touch_skip_zero=1)\n",
+				    read_trigger);
+			}
+			return;
+		}
+	}
 
 	/* A count larger than the report's slot array cannot describe this frame. */
 	if (count > FOCALTECH_MAX_TOUCHES) {
@@ -1156,6 +1184,11 @@ focaltech_report(const uint8_t *report)
 
 		if (slot[2] >> 4 >= FOCALTECH_MAX_TOUCHES) {
 			break;
+		}
+		/* (touch_skip_zero=1) an empty slot (at 0, 0) is no finger here either */
+		if (touch_skip_zero != 0 && (slot[0] & 0x0f) == 0 && slot[1] == 0 && (slot[2] & 0x0f) == 0 && slot[3] == 0 &&
+		    slot[4] == 0) {
+			continue;
 		}
 		if (event == FOCALTECH_EVENT_DOWN || event == FOCALTECH_EVENT_CONTACT) {
 			seen.bad++;
@@ -1176,6 +1209,14 @@ focaltech_report(const uint8_t *report)
 		event = touch[0] >> 6;
 		x = ((uint32_t)(touch[0] & 0x0f) << 12 | (uint32_t)touch[1] << 4 | touch[4] >> 4) * 10 / 16;
 		y = ((uint32_t)(touch[2] & 0x0f) << 12 | (uint32_t)touch[3] << 4 | (touch[4] & 0x0f)) * 10 / 16;
+		/* (touch_skip_zero=1, issue #18) at 0, 0 and not a lift: an empty slot */
+		if (touch_skip_zero != 0 && x == 0 && y == 0 && event != FOCALTECH_EVENT_UP) {
+			if (zero_slots++ < 4) {
+				printf("munch-touch: slot %u (finger %u, event %u) at 0, 0 in a report counting %u: an empty slot, left out "
+				    "(touch_skip_zero=1)\n", i, id, event, count);
+			}
+			continue;
+		}
 		if (touch_ghost) {
 			if (event == 3 || contact[id].seen) {
 				continue;
@@ -1353,6 +1394,11 @@ touch_thread(__unused void *parameter, __unused wait_result_t result)
 		PE_parse_boot_argn("touch_lift_ms", &lift_ms, sizeof(lift_ms));
 		touch_lift_us = (lift_ms >= 50 && lift_ms <= 5000 ? lift_ms : 250) * 1000;
 	}
+	/* (issue #18) a slot at 0, 0 that is not a lift is empty; a report of zeros says nothing */
+	if (PE_parse_boot_argn("touch_skip_zero", &value, sizeof(value)) && value != 0) {
+		touch_skip_zero = 1;
+		printf("munch-touch: touch_skip_zero=1: slots at 0, 0 (not lifts) and reports of zeros left out\n");
+	}
 	PE_parse_boot_argn("touch_edge", &edge, sizeof(edge));
 	PE_parse_boot_argn("touch_dark_stop", &dark_stop, sizeof(dark_stop));
 	PE_parse_boot_argn("touch_dark", &dark, sizeof(dark));
@@ -1437,6 +1483,10 @@ touch_thread(__unused void *parameter, __unused wait_result_t result)
 			if (touch_ghost) {
 				printf("munch-touch: ghost filter rejected %u points, started %u candidates\n",
 				    seen.rejected, seen.candidates);
+			}
+			if (touch_skip_zero != 0) {
+				printf("munch-touch: touch_skip_zero=1 so far: %u reports of zeros and %u slots at 0, 0 left out\n",
+				    zero_reports, zero_slots);
 			}
 		}
 		/* A screen-off poll can sleep longer when an edge stays latched. */

@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **974 arguments**: 713 read by the kernel, 43 by the loader, 287 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **975 arguments**: 714 read by the kernel, 43 by the loader, 287 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -146,6 +146,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `touch_dark_stop` | 1 pauses FT3658U reports while blanked and touch detection is disabled. Default 0. |
 | `touch_dummy` | Override the number of SPI dummy bytes in FT3658U report reads. Default 3. |
 | `touch_read_ctrl` | Override the FT3658U report read control byte. Default 0xA0. 0x80 reads without CRC. |
+| `touch_skip_zero` | 1 (off): replacement screens whose FocalTech part (runtime ID 0x5652, issue #18) gives zeros for an empty report slot where the stock part gives 0xff: such a slot read as finger 0 down at 0, 0 and held there, so a real touch became the second finger and needed two fingers to act. With this a slot at 0, 0 that is not a lift is left out, and a report of zeros from end to end is not believed (no finger put down, none lifted). Found, and fixed in the input path, by @songchiyu (xiongnemo/hakios-alioth issue #18); the same in the touch driver. The touch at the panel's very corner pixel is lost with it. Ported from xiongnemo/hakios-alioth 3123b084. |
 | `touch_wake` | 0 disables wake, 1 allows a tap, 2 requires two taps, and 3 follows the iOS setting. Default 3 on Munch. |
 | `usb_hsphy` | 1 reads USB HS PHY tuning. 2 also votes on its existing rail. Default 0. |
 | `usb_idle_ms` | Poll USB every 5–200 ms while detached. Omit to keep the normal interval. |
@@ -618,7 +619,7 @@ On the upstream K40, the first three checks passed on December 10 (ready after 4
 | `cdsp_vapps` | K | `hakios.cdsp.c` | `CONFIG_CDSP_VAPPS` |  |
 | `cdsp_wait` | K | `hakios.cdsp.c` | `CONFIG_CDSP_WAIT` |  |
 
-## Touch and buttons (32)
+## Touch and buttons (33)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -648,6 +649,7 @@ On the upstream K40, the first three checks passed on December 10 (ready after 4
 | `touch_poll_us` | K | `hakios.goodix.c`, `hakios.munch_touch.c` | `CONFIG_TOUCH_POLL_US` |  |
 | `touch_rate` | K | `hakios.goodix.c` | `CONFIG_TOUCH_RATE` |  |
 | `touch_read_ctrl` | K | `hakios.munch_touch.c` | `CONFIG_TOUCH_READ_CTRL` |  |
+| `touch_skip_zero` | K | `hakios.goodix.c`, `hakios.munch_touch.c` | `CONFIG_TOUCH_SKIP_ZERO` |  |
 | `touch_spi_hz` | K | `hakios.goodix.c`, `hakios.munch_touch.c` | `CONFIG_TOUCH_SPI_HZ` |  |
 | `touch_stat` | K | `hakios.munch_touch.c` | `CONFIG_TOUCH_STAT` |  |
 | `touch_sync_lead` | K | `hakios.input.c` | `CONFIG_TOUCH_SYNC_LEAD` |  |

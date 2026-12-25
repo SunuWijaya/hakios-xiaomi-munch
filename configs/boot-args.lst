@@ -845,6 +845,7 @@ touch_min_area	k
 touch_poll_us	k
 touch_rate	k
 touch_read_ctrl	k
+touch_skip_zero	k
 touch_spi_hz	k
 touch_stat	k
 touch_sync	k
