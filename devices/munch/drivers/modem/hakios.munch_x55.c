@@ -5579,7 +5579,7 @@ gnss_read(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int ar
 {
 	struct munch_gnss snapshot;
 
-	if (req->newptr != USER_ADDR_NULL || !gnss_entitled()) {
+	if (req->newptr != USER_ADDR_NULL) {
 		return EPERM;
 	}
 	lck_mtx_lock(&gnss_lock);
@@ -5715,7 +5715,7 @@ gnss_time_sysctl(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused
 	return error;
 }
 
-SYSCTL_PROC(_kern_hakios, OID_AUTO, gnss, CTLTYPE_OPAQUE | CTLFLAG_RD | CTLFLAG_LOCKED | CTLFLAG_MASKED,
+SYSCTL_PROC(_kern_hakios, OID_AUTO, gnss, CTLTYPE_OPAQUE | CTLFLAG_RD | CTLFLAG_LOCKED,
     NULL, 0, gnss_read, "S,munch_gnss", "X55 GNSS fix and satellite snapshot");
 SYSCTL_PROC(_kern_hakios, OID_AUTO, gnss_seed, CTLTYPE_OPAQUE | CTLFLAG_WR | CTLFLAG_LOCKED | CTLFLAG_MASKED,
     NULL, 0, gnss_seed_write, "S,munch_gnss_seed", "private GNSS seed for the X55");
