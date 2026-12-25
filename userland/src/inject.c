@@ -1816,8 +1816,16 @@ send_bthid(IOHIDEventSystemClientRef client, IOHIDServiceClientRef *keyboard, IO
 			tried_context = true;
 			usb_pointer_context_install();
 		}
+		CFMutableDictionaryRef extra = CFDictionaryCreateMutable(NULL, 0,
+		    &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+		if (extra != NULL) {
+			CFDictionarySetValue(extra, CFSTR("Transport"), CFSTR("Bluetooth"));
+		}
 		*to = make_service_full(client, kind == BTHID_KEY ? "Bluetooth keyboard" : "Bluetooth mouse",
-		    1, kind == BTHID_KEY ? 6 : 2, false, &service_callbacks, true, "Bluetooth");
+		    1, kind == BTHID_KEY ? 6 : 2, false, &service_callbacks, true, extra);
+		if (extra != NULL) {
+			CFRelease(extra);
+		}
 		say("hakios: input: bt_hid=1: a Bluetooth %s service %p\n",
 		    kind == BTHID_KEY ? "keyboard" : "mouse", (void *)*to);
 		if (*to == NULL || (t->finger & BTHID_KIND) == BTHID_PRESENCE) {

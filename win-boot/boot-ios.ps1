@@ -101,7 +101,12 @@ function Prepare-Payload([string]$Path) {
                 'gpu_recover','loader_return_after','cam','epoch','mic','slpi','hw','munch_charge','munch_bt','jb','touch_exit',
                 'panel_hz','fb_back','metal','fb_direct','touch_sync','fb_color','metal_apps','appgl_lazy','pb_store','munch_bt_audio',
                 'cpugov','gov_idle','metal_wait_qos','prox','nfc','munch_cell',
-                'munch_commcenter','munch_cc_kernel_data','weather_standin')
+                'munch_commcenter','munch_cc_kernel_data','weather_standin',
+                'gpu_opp','gpu_acd','gpu_rail_top','gpugov_pending','gpu_hang_forgive','gpu_hang_s','gpu_switch_wait','gpu_hwcg',
+                'fb_layers_up','touch_skip_zero','lowbatt','lowbatt_mv','lowbatt_reads','lowbatt_force_s','lowbatt_off','lowbatt_test',
+                'metal_split_locals','metal_fp_contract','metal_memoryless_pool','metal_tile_unresolve','metal_ir3_stats','metal_fs_dbl_max','appgl_bundle',
+                'fb_compose','ca_frames','ca_metal_watchdog','ca_metal_ycbcr','metal_fncache_keep','metal_fnconst_fold',
+                'metal_plugin','metal_procs','metal_fbread_samples','metal_fd_sync_prog','wifi_file','wifi_rssi_event','wifi_rssi_bounds','munch_wifi_autojoin','idle_set','bt_idle','amp_lead_ms','sleep_census','dt_serial','fr_min','metal_pred_max','metal_zonly_sysmem','metal_mixed_sysmem','metal_draw_mark','cpufreq_hwtop','gl_wrap_once','cam_pieces','cam_gather','cam_stats','state_shaders','wifi_mimo','wifi_ht_ampdu','wifi_irq','munch_wifi_irq','usbsh_fork','bt_hid','bt_vsc','bt_rpa','bt_trace','bt_hid_test','haptic_cap','gpu_umem')
             $keys = @($arguments | ForEach-Object { ($_ -split '=', 2)[0] })
             if ($Bluetooth) { $allowedKeys += 'munch_bt' }
             if (@($keys | Where-Object { $_ -notin $allowedKeys }).Count -or
