@@ -19,6 +19,16 @@ changes to it; the scripts named fetch the release and put the changes on.
 - the build tools: Apple's [libdispatch](https://github.com/apple-oss-distributions/libdispatch), [libpthread](https://github.com/apple-oss-distributions/libpthread) and [AvailabilityVersions](https://github.com/apple-oss-distributions/AvailabilityVersions), [bootstrap_cmds](https://github.com/markmentovai/bootstrap_cmds), [unifdef](https://github.com/fanf2/unifdef), the [macOS 13.3 SDK](https://github.com/joseluisq/macosx-sdks) and the [iPhoneOS 16.5 SDK](https://github.com/theos/sdks) -- `xnu-deps/setup.sh`
 - not fetched by anything here: the Darwin 16.5 user space, which you lay out from your own IPSW (`sysimage/`), and the phone's own firmware, pulled from its Android (`fw-*`)
 
+## Unreleased (`munch` / `staging`)
+
+- gpu, metal: ported `alioth` updates, including `metal_fd_sync_prog=1` (A650 program-overlap hang fix, on by default), `gpu_umem=1` (large client buffers in task memory, on by default; `gpu_umem=0` reverts to the fixed kernel pool), 3.5 GB client GPU VA space (`SPACE_TABLES=1800`), `gpu_hang_forgive=1`, `gpu_switch_wait=1`, `metal_fbread_samples=1`, and Apple Maps Metal discovery (`metal_plugin`).
+- display, power: added `fb_compose` framebuffer composition and `lowbatt` low-battery shutdown protection.
+- bluetooth: ported `bt_hid` (`libhakios.bthid.dylib`) for Bluetooth keyboards/mice and fixed `send_bthid()` passing a raw C string instead of `CFDictionaryRef` to `make_service_full()`.
+- usb, haptics: ported `usbsh_fork=1` (per-connection `fork()` for TCP `-l PORT`) and AW86927-safe `haptic_cap` software gain cap (excluding `alioth`'s AW8697 `haptic_bst_vo`).
+- wifi: wired `wifi_file`, `wifi_rssi_event`, `wifi_rssi_bounds`, `munch_wifi_autojoin`, `wifi_mimo`, and `wifi_ht_ampdu` into launcher allowlist and kit presets.
+- dualboot: ported experimental untethered `boot_a` dual boot behind `LOADER_BOOTPART=1` (**untested on POCO F4**; default remains RAM-only).
+- docs: added `docs/munch/` (`README.md`, `status.md`, `wifi-settings.md`) alongside `docs/munch-dualboot.md`, and documented the current feature switches in `docs/boot-args.md` (997 arguments).
+
 ## 2026-11-05: 2.3.4
 
 - metal: a pipeline CoreAnimation makes at run time, which its library does not hold, gets the nearest variant of the same kind and not one that draws something else. That was the red at the top of the default wallpaper (its head was not drawn), the white band behind the status bar (`darkenSourceOver`), and materials like the Weather widget's
