@@ -28,9 +28,9 @@ This supersedes the summary in `NOTICE`, which stays as the short, canonical lis
 | Redmi K90 port's IR tool and code tables | `userland/src/irtool.c`, `ir_codes.h`, `ir_ac.h`, `ir_db.h`, `ir_flipper.h` | OOSEX GANG (github.com/iola1999/hackios-xnu-userland, branch k90-port), via xiongnemo/hakios-alioth 4856a66c; `ir_db.h` carries codes from IRext and Flipper-IRDB | MIT (OOSEX GANG; IRext: MIT, Copyright (c) 2019 IRext); Flipper-IRDB codes: CC0-1.0 | ported to `/dev/hakios-ir`; each file keeps its copyright line |
 | Pre-built kernel & user space | `prebuilt/` | built from this repo | APSL 2.0 / MIT (as source) | reproducible from source here |
 | Apple ID iOS 16.5 hooks | `userland/src/appleid/munch_*16.m`, `nabu_common_auth_policy.h` | [buhuo666/xiaomi-pad5-nabu-ipad-os](https://github.com/buhuo666/xiaomi-pad5-nabu-ipad-os) | MIT | see `userland/src/appleid/LICENSE.nabu` |
-| On-device Anisette daemon (`munch_anisetted`) | `userland/src/munch_anisetted.mm`, `userland/src/redwood_anisette_util.h`, `tools/appleid/apple-auth-store-v1-md.patch` | [GIT-LINCC/nx789j-hakios-ios26](https://github.com/GIT-LINCC/nx789j-hakios-ios26) (`redwood_anisetted`) | MPL-2.0; the FairPlay watcher/import/forget portions are GPL-3.0-or-later (row below) | adapted for munch; built by default for munch (`APPLEID=1`) |
-| FairPlay decryptor (`fpdec`, installed as `/redwood/bin/munch_fpdec`) | `userland/src/fpdec/` (`redwood_fpdec.c`, `redwood_fpdec.h`, `adhoc_sign.h`, `LICENSE`) | [tiann/iDroid](https://github.com/tiann/iDroid) PR #4065 (`guest-store`, by CHENG6633 / dgscyg), via the AppleID fork (`q-Mony/iauth`, branch `AppleID`) | GPL-3.0-or-later (`userland/src/fpdec/LICENSE`, copied into the image) | vendored source built locally into `/redwood/bin/munch_fpdec` (log `/var/log/munch_fpdec.log`); upstream source filenames and `.rw_fpdec_*` names kept; **source only**, no `sapd-ios`, Apple SAP assets or credentials redistributed |
-| FairPlay watcher, import/forget API and `installd` hooks | `userland/src/fairplay_api.h`, FairPlay portions of `userland/src/munch_anisetted.mm`, `installd` hook portions of `userland/src/appleid/munch_compat16.m` | same as above: [tiann/iDroid](https://github.com/tiann/iDroid) PR #4065 (`guest-store`) via `q-Mony/iauth` AppleID fork | GPL-3.0-or-later | adapted for munch (iOS 16.5 arm64, plain POSIX loopback sockets, no `NSURLSession`); **source only**; no Apple SAP assets or credentials here |
+| On-device Anisette daemon (`munch_anisetted`) | `userland/src/munch_anisetted.mm`, `userland/src/redwood_anisette_util.h`, `tools/appleid/apple-auth-store-v1-md.patch` | [GIT-LINCC/nx789j-hakios-ios26](https://github.com/GIT-LINCC/nx789j-hakios-ios26) (`redwood_anisetted`) | MPL-2.0; the FairPlay watcher/import/forget portions are GPL-3.0-or-later (row below) | adapted for munch; built by default for munch (`APPLEID=1`); statically links apple-auth v0.1.3 (MIT) and mbedTLS v3.6.2 (Apache-2.0); source builds and public kits stage `apple-auth-LICENSE` and `mbedtls-LICENSE` under `/redwood/share/appleid/` |
+| FairPlay decryptor (`fpdec`, installed as `/redwood/bin/munch_fpdec`) | `userland/src/fpdec/` (`redwood_fpdec.c`, `redwood_fpdec.h`, `adhoc_sign.h`, `LICENSE`) | [tiann/iDroid](https://github.com/tiann/iDroid) PR #4065 (`guest-store`, by CHENG6633 / dgscyg), via the AppleID fork (`q-Mony/iauth`, branch `AppleID`) | GPL-3.0-or-later (`userland/src/fpdec/LICENSE`, staged as `/redwood/share/appleid/fpdec-LICENSE`) | vendored source built locally into `/redwood/bin/munch_fpdec` (log `/var/log/munch_fpdec.log`); upstream source filenames and `.rw_fpdec_*` names kept; the repository carries **source only**, while source builds and public kits compile it locally and ship its license text plus the GPL source archive; no `sapd-ios`, Apple SAP assets or credentials redistributed |
+| FairPlay watcher, import/forget API and `installd` hooks | `userland/src/fairplay_api.h`, FairPlay portions of `userland/src/munch_anisetted.mm`, `installd` hook portions of `userland/src/appleid/munch_compat16.m` | same as above: [tiann/iDroid](https://github.com/tiann/iDroid) PR #4065 (`guest-store`) via `q-Mony/iauth` AppleID fork | GPL-3.0-or-later | adapted for munch (iOS 16.5 arm64, plain POSIX loopback sockets, no `NSURLSession`); the repository carries GPL source only, while images and public kits built from it stage the license texts above and include the GPL source in the kit's `source/` archive; no Apple SAP assets or credentials here |
 | FairPlay stand-in and `sapd` build wrapper | `userland/src/appleid/inject_fairplay.c`, `tools/sapd/` | [oosexgang/hakios-xnu-kernel](https://github.com/oosexgang/hakios-xnu-kernel) | MIT | wrapper & build script only; `sapd-ios` is built locally into `~/hakios-build/sapd` on first kit assembly (or by hand), never shipped in the repository or the public kit zip; no prebuilt binaries or Apple files |
 
 ## Fetched at build time, never committed
@@ -55,8 +55,8 @@ This supersedes the summary in `NOTICE`, which stays as the short, canonical lis
 | QuartzCore's `default.metallib` for the window server's Metal | `tools/ca-metallib.py`, from your own Mac or a later system's IPSW (`CA_QC_METALLIB=`) | Apple | Apple's: user supplies; the result stays on your machine and is never committed |
 | Procursus / Sileo packages | `tools/mk-jb.sh` | Procursus team | their own licenses |
 | Phone firmware (GPU, Wi-Fi, DSP, modem, haptics, cameras) | `devices/redwood/pull-firmware.sh` | Qualcomm / Xiaomi | vendor's — user's own device |
-| apple-auth (APPLEID=1) | `tools/mk-appleid-deps.sh` (v0.1.3) | apple-auth contributors | MIT |
-| mbedTLS (APPLEID=1) | `tools/mk-appleid-deps.sh` (v3.6.2) | Mbed TLS / TrustedFirmware | Apache-2.0 |
+| apple-auth (APPLEID=1) | `tools/mk-appleid-deps.sh` (v0.1.3) | apple-auth contributors | MIT (license text staged as `apple-auth-LICENSE` under `/redwood/share/appleid/`) |
+| mbedTLS (APPLEID=1) | `tools/mk-appleid-deps.sh` (v3.6.2) | Mbed TLS / TrustedFirmware | Apache-2.0 (license text staged as `mbedtls-LICENSE` under `/redwood/share/appleid/`) |
 | ipatool (`internal/sap`, used by `sapd`) | `tools/sapd/build-ios.sh` run locally by `tools/appleid/ensure-sapd.sh` / `setup.sh` on first munch kit assembly (`github.com/majd/ipatool/v2@v2.7.0`) | Majd Alfhaily / ipatool contributors | MIT |
 | Unicorn CPU emulator (used by `sapd`) | `tools/sapd/build-ios.sh` run locally by `tools/appleid/ensure-sapd.sh` / `setup.sh` (v2.1.4) | [unicorn-engine/unicorn](https://github.com/unicorn-engine/unicorn) | GPL-2.0 (statically linked into `sapd-ios`; build locally only, never redistributed here or in the kit zip) |
 | Apple SAP assets (`CommerceKit`, `CommerceCore`, `CoreFP`, `CoreFP.icxs`) | `tools/appleid/ensure-sapd.sh` -> `tools/appleid/setup.sh --sapd-only --bootstrap` -> `tools/sapd/build-ios.sh` via `ipatool` | Apple (`swcdn.apple.com`) | Apple's — fetched locally into `~/hakios-build/sapd` on the build host, never committed, never distributed in the repository or the public kit zip |
@@ -64,12 +64,15 @@ This supersedes the summary in `NOTICE`, which stays as the short, canonical lis
 ## FairPlay decryptor source under `GPL-3.0-or-later`
 
 `userland/src/fpdec/` and the FairPlay portions of `userland/src/munch_anisetted.mm`, `userland/src/fairplay_api.h` and
-`userland/src/appleid/munch_compat16.m` are GPL-3.0-or-later **source only**. This repository and the public kit zip
-carry no `sapd-ios`, no Apple SAP assets (`CoreFP`, `CoreFP.icxs`, `CommerceKit`, `CommerceCore`) and no FairPlay
-credentials: `sapd` and the SAP assets are fetched and built locally by `tools/appleid/ensure-sapd.sh` (via `setup.sh
---sapd-only --bootstrap` and `tools/sapd/build-ios.sh`) on the user's machine, and staged only into that user's own
-system image. Whoever distributes a binary built from the GPL-3.0-or-later sources takes on that license's
-obligations for it.
+`userland/src/appleid/munch_compat16.m` are GPL-3.0-or-later. This repository carries their **source only**: it tracks no
+`munch_fpdec` or `munch_anisetted` binary, and neither the repository nor the public kit zip carries `sapd-ios`, Apple SAP
+assets (`CoreFP`, `CoreFP.icxs`, `CommerceKit`, `CommerceCore`) or FairPlay credentials. Source builds and public kit builds
+compile those sources locally into `munch_fpdec` and `munch_anisetted` (statically linking apple-auth MIT and mbedTLS
+Apache-2.0); the resulting images and public kits stage `fpdec-LICENSE`, `apple-auth-LICENSE`, `mbedtls-LICENSE` and
+`LICENSE.nabu` under `/redwood/share/appleid/`, and the kit's `source/` archive carries the source at the matching commit.
+Apple's SAP assets and `sapd` are fetched and built locally by `tools/appleid/ensure-sapd.sh` (via `setup.sh --sapd-only
+--bootstrap` and `tools/sapd/build-ios.sh`) on the user's machine, and staged only into that user's own system image.
+Whoever distributes a binary built from the GPL-3.0-or-later sources takes on that license's obligations for it.
 
 ## A binary built with `M2V=1`: to verify
 

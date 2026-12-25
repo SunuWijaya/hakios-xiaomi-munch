@@ -51,10 +51,12 @@ These are things that exist in this repository and that a reader can check:
 - UniXNU has OS profiles for several systems, arm64e among them. HakiOS targets the Darwin 16.5 generation alone.
 - Bergamota ships a macOS control app. HakiOS has `xl` and `make`, which are command lines.
 
-## What nobody here can do
+## Apple's services
 
-Run an Apple account, activation, iMessage or the other Apple services: no project here can, and ours does not try
-(see [LEGAL.md](../LEGAL.md)). None of the four is an iPhone to Apple's servers, and none should pretend to be.
+Run an Apple account, activation, iMessage or the other Apple services: activation and iMessage are not supported.
+The POCO F4 (`munch`) port's Apple ID / iCloud / App Store compatibility layer is enabled by default (`APPLEID=1`,
+opt-out `APPLEID=0`; kit/device validation pending; see [LEGAL.md](../LEGAL.md) and the
+[munch README](../README.md)). None of the four is an iPhone to Apple's servers, and none should pretend to be.
 
 ## What "different" does not mean
 

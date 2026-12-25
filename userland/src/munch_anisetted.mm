@@ -1,7 +1,9 @@
 /*
  * munch: nx789j-hakios-ios26's userland/redwood_anisetted.mm (MPL-2.0, https://github.com/GIT-LINCC/nx789j-hakios-ios26),
  * built for iOS 16.5 arm64 against apple-auth v0.1.3 (MIT) with nx789j's patches/apple-auth-store-v1-md.patch.
- * The only change: its FairPlay endpoints and decrypt worker are left out unless built with MUNCH_FAIRPLAY=1.
+ * Munch changes: FairPlay credential import/forget API, status/scan/decrypt endpoints and the auto-decrypt
+ * watcher (enabled by default with MUNCH_FAIRPLAY=1; MUNCH_FAIRPLAY=0 leaves them out), ported
+ * GPL-3.0-or-later from tiann/iDroid PR #4065 via the q-Mony/iauth AppleID fork; see userland/src/fpdec/LICENSE.
  */
 #ifndef MUNCH_FAIRPLAY
 #define MUNCH_FAIRPLAY 0
@@ -458,7 +460,6 @@ rw_ani_backoff_on_success(rw_ani_backoff_t *b)
 #define RW_FPDEC_CRED_DIR_DEFAULT    "/private/var/hakios/fairplay"
 #define RW_FPDEC_APPS_ROOT_DEFAULT   "/private/var/containers/Bundle/Application"
 #define RW_FPDEC_BIN_DEFAULT         "/redwood/bin/munch_fpdec"
-#define RW_FPDEC_LDID_DEFAULT        "/var/jb/usr/bin/ldid"
 #define RW_FPDEC_LOG_PATH_DEFAULT    "/var/log/munch_fpdec.log"
 #define RW_FPDEC_DEBOUNCE_MS         1500u
 #define RW_FPDEC_MAX_DEBOUNCE_MS     10000u
@@ -2172,7 +2173,6 @@ struct FairPlayAutoDecrypt {
 	std::string cred_dir = RW_FPDEC_CRED_DIR_DEFAULT;
 	std::string apps_root = RW_FPDEC_APPS_ROOT_DEFAULT;
 	std::string fpdec_bin = RW_FPDEC_BIN_DEFAULT;
-	std::string ldid_bin = RW_FPDEC_LDID_DEFAULT;
 	std::string log_path = RW_FPDEC_LOG_PATH_DEFAULT;
 
 	bool watcher_active = false;
@@ -2480,12 +2480,11 @@ struct FairPlayAutoDecrypt {
 	}
 
 	std::string run_scan_sync(const char *trigger) {
-		char *argv_scan[10] = {
+		char *argv_scan[8] = {
 			(char *)fpdec_bin.c_str(),
 			(char *)"--scan-installed",
 			(char *)"--apps-root", (char *)apps_root.c_str(),
 			(char *)"--cred-dir",  (char *)cred_dir.c_str(),
-			(char *)"--resign",    (char *)ldid_bin.c_str(),
 			(char *)"--json",
 			NULL,
 		};
@@ -2510,11 +2509,10 @@ struct FairPlayAutoDecrypt {
 		if (strncmp(bun_real, root_real, rlen) != 0 || bun_real[rlen] != '/') {
 			return "{\"status\":\"error\",\"error\":\"bundle_outside_root\"}";
 		}
-		char *argv_bun[10] = {
+		char *argv_bun[7] = {
 			(char *)fpdec_bin.c_str(),
 			(char *)"--bundle",   bun_real,
 			(char *)"--cred-dir", (char *)cred_dir.c_str(),
-			(char *)"--resign",   (char *)ldid_bin.c_str(),
 			(char *)"--json",
 			NULL,
 		};

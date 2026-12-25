@@ -27,7 +27,9 @@ Modelled on [xiongnemo/hakios-alioth](https://github.com/xiongnemo/hakios-alioth
 
 The kit's `prebuilt/userland/` carries the open-source Apple ID layer (enabled by default) and the
 FairPlay decryptor `munch_fpdec`: `libhakios.anisette16.dylib`, `munch_anisetted`, `munch_fpdec`
-and the other Apple ID hooks, built from the kit's source. No `sapd-ios`, Apple SAP assets
+and the other Apple ID hooks, built from the kit's source. Source builds and kits also stage
+`apple-auth-LICENSE` (MIT), `mbedtls-LICENSE` (Apache-2.0) and `fpdec-LICENSE` (GPL-3.0-or-later) under
+`/redwood/share/appleid/`. No `sapd-ios`, Apple SAP assets
 (`CommerceKit`, `CommerceCore`, `CoreFP`, `CoreFP.icxs`) or credentials are in the kit zip.
 
 When `assemble.bat` or `assemble.sh` runs with Apple ID on (the default), its first run calls
@@ -44,6 +46,10 @@ toolchain linker, and `ldid` when missing). It is cached afterwards and staged i
 - `SAPD_DIR=` skips `sapd` staging entirely.
 - `MUNCH_FAIRPLAY` is compile-time for source builds; the kit's prebuilt binaries already include
   FairPlay, so it does not change prebuilt kit assembly.
+
+On Windows, environment switches are read inside WSL: `assemble.bat` does not forward Windows environment
+variables, so set them in a WSL shell (for example `APPLEID=0 bash /path/to/kit/assemble.sh` or
+`wsl -e env APPLEID=0 bash /path/to/kit/assemble.sh`) rather than with Windows `set`.
 
 After boot, the FairPlay decryptor is `/redwood/bin/munch_fpdec` (log `/var/log/munch_fpdec.log`);
 `/redwood/...` is munch's existing root-image path prefix (an inherited name, not a device-codename
@@ -200,7 +206,11 @@ call the selected revision's tools to prepare these dependencies.
 The wrapper uses `git describe --tags --always --long` for the zip name and
 kernel suffix. It configures munch, builds the kernel, Metal seed tool and
 userland, verifies the tracked source still matches the requested commit, then
-runs `tools/make-kit.sh` against that same worktree. For an older revision
+runs `tools/make-kit.sh` against that same worktree. `build-kit.sh` runs
+`tools/mk-appleid-deps.sh` (idempotent) in both fresh and `KIT_PREPARED_REF`
+worktrees, so the input setup script does not need to prepare apple-auth/mbedTLS
+itself; the prepared environment still needs `cmake`, `ninja` and the `xnu-deps`
+host toolchain for it. For an older revision
 without a packager, the wrapper uses the invoking checkout's copy or
 `KIT_PACKAGER=/absolute/path/to/make-kit.sh`. Its usual input checks, file list
 and source archive apply. The zip stays in the new worktree under `build/kit/`.

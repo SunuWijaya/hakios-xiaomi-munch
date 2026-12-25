@@ -102,7 +102,7 @@ The [kit guide](devices/munch/kit/README.md#what-you-need) lists the requirement
 | Passcode | works | set, change and unlock with a passcode (`MUNCH_PASSCODE=1` image) |
 | NFC | partial | NXP SN100 answers and the reader comes up (`nfc=2`); Core NFC reader sessions for apps (`corenfc`); reading cards and tags not yet tried on this phone |
 | Tap to Wake | works | on by default; Settings > Accessibility > Touch > Tap to Wake |
-| Apple ID, Face ID | partial | Apple ID, iCloud and App Store sign-in work with the default munch Apple ID layer and a locally built `sapd` (burner account recommended; the first kit assembly needs a network connection to build `sapd`); Face ID and the Secure Enclave are still absent. FairPlay `cryptid=1` App Store apps need a per-account 16-byte credential imported over localhost (`munch_fpdec`); no Apple binaries, SAP assets or credentials are in the repository or kit zip |
+| Apple ID, Face ID | enabled (default `APPLEID=1`); kit/device validation pending | Apple ID, iCloud and App Store sign-in are enabled by default in the munch Apple ID layer (`APPLEID=0` opts out), with a locally built `sapd` (burner account recommended; the first kit assembly needs a network connection to build `sapd`); not yet validated end to end on the phone. Face ID and the Secure Enclave are still absent. FairPlay `cryptid=1` App Store apps need a per-account 16-byte credential imported over localhost (`munch_fpdec`); no Apple binaries, SAP assets or credentials are in the repository or kit zip |
 | Data across reboots | no, by design | everything lives in RAM |
 
 ### Games
@@ -185,8 +185,8 @@ Not there yet (measured on alioth, the same driver):
 - No firmware of Qualcomm's or Xiaomi's. It comes off your own phone (`devices/munch/pull-firmware.sh`).
 - No serial numbers, MAC addresses, IMEI, or sensor and modem calibration. The Mu-Silicium build and the device tree
   under `devices/munch/prebuilt/` are here, as in hakios-alioth; the tree's serial number and chip ID are zeroed.
-- No keys, no activation. Apple ID, iCloud and App Store sign-in are supported by the Apple ID layer
-  described above, which munch builds and kits enable by default (`APPLEID=0` opts out). Its `sapd`
+- No keys, no activation. Apple ID, iCloud and App Store sign-in are enabled by default through the Apple ID layer
+  described above (`APPLEID=0` opts out; kit/device validation pending). Its `sapd`
   and Apple SAP assets are fetched and built locally on your own computer on first assembly and are
   never in this repository or the kit zip; FairPlay `cryptid=1` apps need a per-account 16-byte
   credential imported over localhost, with the open-source GPL-3.0-or-later decryptor `munch_fpdec`.

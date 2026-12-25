@@ -99,7 +99,13 @@ measurements are the source. The rows about the lock screen and the apps describ
 2. **What you put on top**: the kernel can start a user space that you supply. It was built so that it can start the Darwin 16.5 user
    space, which you lay out yourself from files you download from Apple; nothing of it is shipped, and nothing is circumvented to get
    it. Whether you may do that, and whether you want to, is your decision.
-3. **Apple's services** (activation, Apple ID, iCloud, the App Store): not supported and not a goal.
+3. **Apple's services** (activation, Apple ID, iCloud, the App Store): activation remains unsupported; it is not a project goal.
+   *(Update, 26 December 2026: the munch port now ships a default-on Apple ID / iCloud / App Store compatibility
+   layer — `APPLEID=1` for munch, opt-out `APPLEID=0` — with open-source hooks and `munch_anisetted`, a locally
+   built `sapd` and locally fetched Apple SAP assets that are never committed or redistributed, and a
+   `GPL-3.0-or-later` FairPlay port carried as source. No Apple binaries, keys, activation data or Secure Enclave
+   are shipped. Use of Apple's services is the user's responsibility under Apple's terms; see [LEGAL.md](../LEGAL.md)
+   and [legal review](legal-review.md).)*
 
 By default the loader goes into RAM through `fastboot boot`, the system lives in RAM for a session, and a reboot brings the phone back to
 its own Android. The one thing written by default is the loader's own log (a few KB) to the `logdump` partition; with `ufs_write=1` the
@@ -115,7 +121,11 @@ code are listed with their licenses in [THIRD_PARTY_LICENSES.md](../THIRD_PARTY_
 
 Never in it: any file of Darwin (you build the system image on your machine from an IPSW you get yourself and hand to `sysimage/unpack.sh`;
 nothing is downloaded for you, decrypted or circumvented); the phone's firmware (pulled from your own phone into `fw-*/`, which git
-ignores); keys, certificates, activation, or anything that would make the phone pass as an iPhone to Apple.
+ignores); keys, certificates, activation data, Secure Enclave material, Apple binaries, Apple SAP assets (`CommerceKit`,
+`CommerceCore`, `CoreFP`, `CoreFP.icxs`) or FairPlay credentials. The munch Apple ID/FairPlay layer (update of 26 December
+2026) fetches and builds `sapd` and Apple's SAP assets locally on the user's own machine and imports per-account credentials only
+on the device; nothing of that is committed or shipped in the kit zip. See [LEGAL.md](../LEGAL.md) and
+[legal review](legal-review.md); Apple's terms and whether they permit this use remain the user's responsibility.
 
 The core kernel, the boot loader and the open tools build and run with nothing of Apple's: `make qemu-open` is the open kernel, a
 placeholder loader and a tiny raw-syscall user space, in QEMU, with no IPSW, no Darwin user space and no firmware. Booting the stock

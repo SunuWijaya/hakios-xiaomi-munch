@@ -9,16 +9,16 @@ its FairPlay credential import/forget endpoints, and the on-device FairPlay SAP 
 | Component | Source / License | Role |
 | --- | --- | --- |
 | `userland/src/appleid/munch_*16.m` | Ported from `buhuo666/xiaomi-pad5-nabu-ipad-os` (MIT) | iOS 16.5 hooks for `akd`, `accountsd`, `AppStore`, `appstored`, `amsaccountsd`, `amsengagementd`, `apsd`, `cloudd`, and Keychain |
-| `userland/src/munch_anisetted.mm` | Ported from `GIT-LINCC/nx789j-hakios-ios26` (MPL-2.0); FairPlay watcher/import/forget portions are GPL-3.0-or-later from tiann/iDroid PR #4065 via the AppleID fork | On-device Anisette daemon (`127.0.0.1:6969`, built over `mbedTLS` + `apple-auth`, `MUNCH_FAIRPLAY=1` by default) |
-| `userland/src/fpdec/` (`redwood_fpdec.c`, `redwood_fpdec.h`, `adhoc_sign.h`, `LICENSE`) | GPL-3.0-or-later, from [tiann/iDroid](https://github.com/tiann/iDroid) PR #4065 (`guest-store`) via the AppleID fork (`q-Mony/iauth`) | Offline FairPlay `cryptid=1` decryptor, installed as `/redwood/bin/munch_fpdec` and logging scan summaries to `/var/log/munch_fpdec.log` |
-| `userland/src/fairplay_api.h`, `installd` hook portions of `userland/src/appleid/munch_compat16.m` | GPL-3.0-or-later, from tiann/iDroid PR #4065 via the AppleID fork | Loopback FairPlay import helpers and `installd` `validateSinfWithError:` / `finalizeInstallationWithError:` hooks (plain POSIX sockets, never `NSURLSession`) |
+| `userland/src/munch_anisetted.mm` | Ported from `GIT-LINCC/nx789j-hakios-ios26` (MPL-2.0); FairPlay watcher/import/forget portions are GPL-3.0-or-later from tiann/iDroid PR #4065 via the AppleID fork | On-device Anisette daemon (`127.0.0.1:6969`, built over `mbedTLS` + `apple-auth`, `MUNCH_FAIRPLAY=1` by default); also carries the FairPlay credential store, `/v1/fairplay/{status,import,forget,scan,decrypt}` HTTP API, watcher and `/var/log/munch_fpdec.log` summary log (helpers in `fairplay_api.h`) |
+| `userland/src/fpdec/` (`redwood_fpdec.c`, `redwood_fpdec.h`, `adhoc_sign.h`, `LICENSE`) | GPL-3.0-or-later, from [tiann/iDroid](https://github.com/tiann/iDroid) PR #4065 (`guest-store`) via the AppleID fork (`q-Mony/iauth`) | Offline FairPlay `cryptid=1` decryptor CLI, installed as `/redwood/bin/munch_fpdec` (its scan/decrypt summaries are written to `/var/log/munch_fpdec.log` by `munch_anisetted`) |
+| `userland/src/fairplay_api.h`, `installd` hook portions of `userland/src/appleid/munch_compat16.m` | GPL-3.0-or-later, from tiann/iDroid PR #4065 via the AppleID fork | `fairplay_api.h`: loopback FairPlay query/sanitizer/JSON helpers; `munch_compat16.m`: `installd` `validateSinfWithError:` / `finalizeInstallationWithError:` hooks (plain POSIX sockets, never `NSURLSession`) |
 | `userland/src/appleid/inject_fairplay.c` | MIT, from `oosexgang/hakios-xnu-kernel` | `libhakios.fairplay.dylib` stand-in inside `fairplayd.H2` so FairPlay MIG calls fail fast instead of hanging App Store bootstrap |
 | `tools/sapd/` | MIT, from `oosexgang/hakios-xnu-kernel` (builds against `ipatool` MIT + `Unicorn` GPL-2.0) | Cross-build script for `sapd-ios` (`127.0.0.1:8099/sign`) using `ipatool` v2.7.0 + Unicorn 2.1.4 + Apple's SAP assets |
 
 No prebuilt `sapd` binaries, Apple SAP assets, credentials, EFS, or system images are stored in this
 repository or in the public kit zip. Build them locally on your Linux/WSL host.
 
-**Naming:** the installed decryptor is `/redwood/bin/munch_fpdec` and its log is
+**Naming:** the installed decryptor is `/redwood/bin/munch_fpdec`; `munch_anisetted` writes its scan summaries to
 `/var/log/munch_fpdec.log`. `/redwood/...` is munch's existing root-image path prefix (an inherited
 name, not a device-codename dependency); the upstream source filenames
 `userland/src/fpdec/redwood_fpdec.c` / `.h` and the `.rw_fpdec_*` marker/request names are kept as-is.
@@ -35,7 +35,8 @@ name, not a device-codename dependency); the upstream source filenames
 2. `setup.sh --sapd-only --bootstrap` needs network access and, on Debian/Ubuntu, `sudo`/`apt` when
    host packages are missing. It apt-installs missing `llvm`, `build-essential`, `patch`,
    `pkg-config`, `libplist-dev`, `libssl-dev`, `xz-utils` (plus `curl`, `git`, `python3`, `clang` if
-   absent), installs Go, CMake and Ninja into `~/.local`, removes its old `pkg-config` shim, checks
+   absent), installs Go, CMake and Ninja into `~/.local/opt` with symlinks in `~/.local/bin` (and a
+   `pkg-config` shim into `~/.local/bin` when needed), removes its old `pkg-config` shim, checks
    `pkg-config --exists libplist-2.0` and `libcrypto`, sparse-fetches `theos/sdks`
    `iPhoneOS16.5.sdk`, downloads the iOSToolchain `test-210562a` linker, and builds Procursus `ldid`
    `af86971ae72ec3ed3d0a699107c4e882324c941b` into `~/.local/bin/ldid` when missing. It then runs
@@ -59,6 +60,11 @@ Environment switches for assembly and `userland/build.sh`:
   `MUNCH_FAIRPLAY` has no effect on prebuilt kit assembly (the `APPLEID`/`SAPD_DIR` environment still
   controls staging).
 
+On Windows, switches for `assemble.bat` must be set inside WSL, not with Windows `set`: `assemble.bat` does
+not forward Windows environment variables into WSL. For example run
+`wsl -e env APPLEID=0 bash /path/to/kit/assemble.sh`, or open a WSL shell and run
+`APPLEID=0 bash assemble.sh`.
+
 ## Building a kit (`build-kit.sh`)
 
 On a Linux/WSL builder with the Theos SDK and build packages:
@@ -67,10 +73,11 @@ On a Linux/WSL builder with the Theos SDK and build packages:
 METAL=1 bash devices/munch/kit/build-kit.sh ../kit-out test
 ```
 
-`build-kit.sh` builds the Apple ID layer (`APPLEID=1 MUNCH_FAIRPLAY=1`) together with the tests: it
-runs `tools/mk-appleid-deps.sh` (mbedTLS + `apple-auth`), compiles the userland including
-`munch_anisetted` and `/redwood/bin/munch_fpdec`, and leaves `prebuilt/userland/` with
-`libhakios.anisette16.dylib`, `munch_anisetted` and `munch_fpdec`. It never fetches or builds `sapd`,
+`build-kit.sh` builds the Apple ID layer (`APPLEID=1 MUNCH_FAIRPLAY=1`) without running the test suite:
+it runs `tools/mk-appleid-deps.sh` (mbedTLS + `apple-auth`; idempotent, for both fresh and
+`KIT_PREPARED_REF` builds), compiles the userland including `munch_anisetted` and `/redwood/bin/munch_fpdec`,
+and leaves `prebuilt/userland/` with `libhakios.anisette16.dylib`, `munch_anisetted`, `munch_fpdec` and the
+`apple-auth-LICENSE` / `mbedtls-LICENSE` texts. It never fetches or builds `sapd`,
 and `tools/make-kit.sh` refuses to package `sapd-ios`, `apple-assets-v2`, `CoreFP*`, `CommerceKit` or
 `CommerceCore`; the kit zip therefore contains no SAP assets or `sapd`. `sapd` is built locally by the
 kit's `ensure-sapd.sh`/`assemble.sh` on first assembly, or manually with the steps below.
@@ -87,9 +94,9 @@ kit's `ensure-sapd.sh`/`assemble.sh` on first assembly, or manually with the ste
 
 ## Quick setup (recommended)
 
-Run the one-shot setup script from the repository root. It installs Go, CMake, Ninja, and a
-`pkg-config` shim into `~/.local` if missing (no `sudo`), runs `tools/mk-appleid-deps.sh`, and builds
-`sapd-ios` + Apple SAP assets into `$HOME/hakios-build/sapd`:
+Run the one-shot setup script from the repository root. It installs Go, CMake, Ninja into `~/.local/opt`
+with symlinks in `~/.local/bin`, and a `pkg-config` shim into `~/.local/bin` if missing (no `sudo`), runs
+`tools/mk-appleid-deps.sh`, and builds `sapd-ios` + Apple SAP assets into `$HOME/hakios-build/sapd`:
 
 ```sh
 bash tools/appleid/setup.sh
@@ -152,10 +159,12 @@ What `userland/build.sh` does automatically when `APPLEID=1`:
 1. Auto-detects `SAPD_DIR="$HOME/hakios-build/sapd"` if present (pass `SAPD_DIR=` to build without
    `sapd`, or `SAPD_DIR=/custom/path` to override; `APPLEID=0` ignores `SAPD_DIR`).
 2. Builds and installs the open-source Apple ID layer: `libhakios.*16.dylib`, `munch_anisetted`,
-   `munch_fpdec` at `/redwood/bin/munch_fpdec` (with `userland/src/fpdec/LICENSE` copied into the image),
-   `libhakios.fairplay.dylib`, and `org.munch.anisetted.plist` (and `org.munch.sapd.plist` when
-   `sapd` is staged). `munch_fpdec` and `munch_compat16` carry the FairPlay import/forget API and
-   `installd` hooks.
+   `munch_fpdec` at `/redwood/bin/munch_fpdec` (the `fpdec-LICENSE`, `apple-auth-LICENSE` and
+   `mbedtls-LICENSE` texts are staged under `/redwood/share/appleid/`), `libhakios.fairplay.dylib`, and
+   `org.munch.anisetted.plist` (and `org.munch.sapd.plist` when `sapd` is staged). `munch_anisetted`
+   carries the FairPlay import/forget/scan/decrypt HTTP API (helpers in `fairplay_api.h`) and writes
+   `/var/log/munch_fpdec.log`; `munch_compat16` carries the `installd` hooks; `munch_fpdec` is the
+   decryptor CLI.
 3. Compiles `munch_anisetted` with `-DMUNCH_FAIRPLAY=${MUNCH_FAIRPLAY:-1}` (override with
    `MUNCH_FAIRPLAY=0` for source builds).
 4. Places `/usr/local/sapd` and

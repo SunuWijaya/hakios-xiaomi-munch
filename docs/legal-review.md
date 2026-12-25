@@ -106,13 +106,18 @@ contain the earlier identity data (a history rewrite would be needed to remove t
 
 **Update (26 December 2026).** The current tree again carries an Apple ID / iCloud / App Store layer,
 enabled by default for munch (`APPLEID=1`, opt-out `APPLEID=0`): open-source hooks and `munch_anisetted`,
-plus a **source-only** `GPL-3.0-or-later` FairPlay decryptor and hooks port (`userland/src/fpdec/`,
+plus a `GPL-3.0-or-later` FairPlay decryptor and hooks port (`userland/src/fpdec/`,
 `userland/src/fairplay_api.h`, the FairPlay portions of `userland/src/munch_anisetted.mm`, and the
 `installd` hook portions of `userland/src/appleid/munch_compat16.m`) from tiann/iDroid PR #4065 via
-the AppleID fork. Apple's SAP assets (`CommerceKit`, `CommerceCore`, `CoreFP`, `CoreFP.icxs`) and
-`sapd` are fetched and built locally on the user's machine on first munch kit assembly (into
-`~/hakios-build/sapd`) and are never committed or redistributed; the repository and public kit zip
-contain no Apple binaries, SAP assets or credentials. This does **not** resolve the concern below:
+the AppleID fork. The repository carries those FairPlay parts as source only; source builds and kit
+builds compile them locally into `munch_fpdec` and `munch_anisetted` (statically linking `apple-auth`
+MIT and mbedTLS Apache-2.0), and the resulting images and public kits ship their license texts
+(`fpdec-LICENSE`, `apple-auth-LICENSE`, `mbedtls-LICENSE`, `LICENSE.nabu`) under
+`/redwood/share/appleid/`, with the GPL source in the kit's `source/` archive. Apple's SAP assets
+(`CommerceKit`, `CommerceCore`, `CoreFP`, `CoreFP.icxs`) and `sapd` are fetched and built locally on
+the user's machine on first munch kit assembly (into `~/hakios-build/sapd`) and are never committed or
+redistributed; the repository and public kit zip contain no Apple binaries, SAP assets or credentials.
+This does **not** resolve the concern below:
 the project again talks to Apple's services and touches FairPlay, so the original recommendation
 (keep it private, block outbound traffic by default with a documented switch, and rewrite the promise
 to say what is true) still stands and needs the owner's and a lawyer's decision. This remains a risk

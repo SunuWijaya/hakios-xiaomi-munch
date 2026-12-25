@@ -35,7 +35,8 @@
 #   APPLEID=1/0        Apple ID and App Store layer (default 1; 0 leaves out Apple ID, sapd and FairPlay)
 #   SAPD_DIR=DIR       cached sapd-ios + sap-cache/apple-assets-v2 to stage into system.apfs (default: build into
 #                      $HOME/hakios-build/sapd on the first assembly); SAPD_DIR= (empty) skips sapd staging
-#   MUNCH_FAIRPLAY=1/0 FairPlay credential import and signing endpoints in anisetted (default 1)
+#   MUNCH_FAIRPLAY=1/0 compile-time switch for source builds: FairPlay credential import/scan/decrypt
+#                      endpoints and watcher in anisetted (default 1); no effect with the kit's prebuilt binaries
 #   KIT_LANG=en|zh-Hans|zh-Hant  KIT_ARGS="KEY=VALUE ..."   the package's settings (settings.txt), without asking
 # Matched panel and framebuffer rates adapted from printlndarling/hakios-thyme ff33411.
 #

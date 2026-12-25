@@ -79,6 +79,8 @@ class MunchAppleIdTest(unittest.TestCase):
         self.assertIn("APPLEID=1", kit)
         self.assertIn("MUNCH_FAIRPLAY=1", kit)
         self.assertLess(kit.index("tools/mk-appleid-deps.sh"), kit.index("bash userland/build.sh"))
+        # apple-auth/mbedTLS deps are built for prepared worktrees too, not only fresh builds.
+        self.assertIn("\nrun appleid-deps bash tools/mk-appleid-deps.sh\n", kit)
         self.assertNotIn("tools/sapd", kit)
         self.assertNotIn("sap-assets", kit)
         mk = (ROOT / "tools/make-kit.sh").read_text()
@@ -234,6 +236,164 @@ class MunchAppleIdTest(unittest.TestCase):
         self.assertIn("ensure-sapd.sh", readme)
         self.assertIn("/v1/fairplay/import", readme)
         self.assertIn("/v1/fairplay/forget", readme)
+
+    @staticmethod
+    def _brace_block(text, start):
+        open_at = text.index("{", start)
+        depth = 0
+        for i in range(open_at, len(text)):
+            if text[i] == "{":
+                depth += 1
+            elif text[i] == "}":
+                depth -= 1
+                if depth == 0:
+                    return text[open_at + 1:i]
+        raise AssertionError("unbalanced braces")
+
+    @staticmethod
+    def _argv_token(raw):
+        raw = raw.strip()
+        if raw == "NULL":
+            return ("null", raw)
+        m = re.match(r'^\(char \*\)\s*"((?:[^"\\]|\\.)*)"$', raw)
+        if m:
+            return ("lit", m.group(1))
+        m = re.match(r"^(?:\(char \*\)\s*)?([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*\(\))?)$", raw)
+        if m:
+            return ("expr", raw)
+        raise AssertionError("unexpected argv token: " + raw)
+
+    def test_fpdec_argv_matches_cli_parser(self):
+        """munch_anisetted's munch_fpdec arguments must be accepted by the vendored CLI parser."""
+        src = (ROOT / "userland/src/munch_anisetted.mm").read_text()
+        # The legacy --resign <ldid path> argument and its ldid_bin plumbing are gone.
+        self.assertNotIn("ldid_bin", src)
+        self.assertNotIn("RW_FPDEC_LDID_DEFAULT", src)
+        self.assertNotIn("/var/jb/usr/bin/ldid", src)
+
+        parser = (ROOT / "userland/src/fpdec/redwood_fpdec.c").read_text()
+        loop_at = parser.index("for (int i = 1; i < argc; i++) {")
+        loop_end = parser.index("int modes =", loop_at)
+        parser_flags = set(re.findall(r'strcmp\(argv\[i\], "(--[a-z0-9-]+)"\)', parser[loop_at:loop_end]))
+        arity = {
+            "--inspect": 1, "--import": 1, "--bundle": 1, "--stamp-teamid": 2,
+            "--scan-installed": 0, "--offline-decrypt": 0, "--cred": 1,
+            "--cred-dir": 1, "--dir": 1, "--apps-root": 1, "--resign": 0,
+            "--no-resign": 0, "--selector": 1, "--dry-run": 0, "--json": 0,
+        }
+        self.assertEqual(parser_flags, set(arity),
+                         "update this argv contract test when the fpdec CLI options change")
+
+        def check_argv(tokens, label):
+            self.assertEqual(tokens[0][0], "expr", label)
+            self.assertIn("fpdec_bin", tokens[0][1], label)
+            i = 1
+            while i < len(tokens):
+                kind, val = tokens[i]
+                self.assertEqual(kind, "lit",
+                                 f"{label}: option expected at argv[{i}], got {val!r}")
+                self.assertIn(val, parser_flags, f"{label}: fpdec rejects option {val}")
+                n = arity[val]
+                args = tokens[i + 1:i + 1 + n]
+                self.assertEqual(len(args), n, f"{label}: {val} wants {n} argument(s)")
+                for ak, av in args:
+                    self.assertNotEqual(ak, "null", f"{label}: {val} is missing its argument")
+                    self.assertFalse(ak == "lit" and av.startswith("--"),
+                                     f"{label}: {val} takes {n} argument(s), got option {av}")
+                i += 1 + n
+                if i < len(tokens) and tokens[i][0] == "null":
+                    self.assertEqual(i, len(tokens) - 1, label)
+                    return
+            self.fail(f"{label}: argv is not NULL-terminated")
+
+        def fn_body(name):
+            m = re.search(r"std::string\s+" + re.escape(name) + r"\s*\([^)]*\)\s*\{", src)
+            self.assertIsNotNone(m, name)
+            return self._brace_block(src, m.start())
+
+        for fn in ("run_scan_sync", "run_bundle_sync"):
+            body = fn_body(fn)
+            m = re.search(r"char \*argv_\w+\[\d+\]\s*=\s*\{(.*?)\};", body, re.S)
+            self.assertIsNotNone(m, f"{fn}: argv initializer not found")
+            raw_tokens = [t.strip() for t in m.group(1).split(",") if t.strip()]
+            tokens = [self._argv_token(t) for t in raw_tokens]
+            self.assertEqual(tokens[-1][0], "null", fn)
+            check_argv(tokens, fn)
+
+        imp = re.findall(r"argv_imp\[ai\+\+\]\s*=\s*([^;]+);", fn_body("run_import_sync"))
+        self.assertGreaterEqual(len(imp), 8)
+        check_argv([self._argv_token(a) for a in imp], "run_import_sync")
+
+        # The old caller passed a path after --resign; the validator must reject that shape.
+        old_argv = [self._argv_token(t) for t in (
+            '(char *)fpdec_bin.c_str()', '(char *)"--scan-installed"',
+            '(char *)"--apps-root"', '(char *)apps_root.c_str()',
+            '(char *)"--cred-dir"', '(char *)cred_dir.c_str()',
+            '(char *)"--resign"', '(char *)ldid_bin.c_str()',
+            '(char *)"--json"', 'NULL')]
+        with self.assertRaises(AssertionError):
+            check_argv(old_argv, "old --resign ldid_bin")
+
+    def test_appleid_license_staging_for_source_and_prebuilt(self):
+        build = (ROOT / "userland/build.sh").read_text()
+        start = build.index('if [ "$APPLEID" = 1 ]')
+        block = build[start:build.index('if [ "${MUNCH_PASSCODE:-0}" = 1 ]', start)]
+        self.assertIn("mkdir -p root/lib root/sbin root/share/appleid", block)
+        self.assertIn("cp src/fpdec/LICENSE root/share/appleid/fpdec-LICENSE", block)
+        self.assertIn("cp src/appleid/LICENSE.nabu root/share/appleid/", block)
+        for lic, src in (("apple-auth-LICENSE", "$AID/apple-auth/LICENSE"),
+                         ("mbedtls-LICENSE", "$AID/mbedtls/LICENSE")):
+            self.assertIn(src, block)
+            self.assertIn(f'cp "{src}" obj/{lic}', block)
+            self.assertIn(f'cp "{src}" root/share/appleid/{lic}', block)
+        prebuilt_start = block.index('if [ -n "$PREBUILT" ]')
+        prebuilt = block[prebuilt_start:block.index("\telse\n\t\tAID=", prebuilt_start)]
+        for lic in ("apple-auth-LICENSE", "mbedtls-LICENSE"):
+            self.assertIn(f"../prebuilt/userland/{lic}", prebuilt)
+        self.assertIn("root/share/appleid/", prebuilt)
+
+    def test_policy_and_status_docs_match_default_appleid(self):
+        legal = (ROOT / "LEGAL.md").read_text()
+        self.assertNotIn("not supported and not a goal", legal)
+        self.assertNotIn("Signing in to an Apple account is not possible here", legal)
+        for needle in ("26 December 2026", "APPLEID=1", "APPLEID=0", "sapd",
+                       "GPL-3.0-or-later", "docs/legal-review.md"):
+            self.assertIn(needle, legal)
+        comparison = (ROOT / "docs/comparison.md").read_text()
+        self.assertNotIn("no project here can", comparison)
+        for needle in ("Apple ID", "APPLEID=1", "APPLEID=0", "validation pending"):
+            self.assertIn(needle, comparison)
+        index = (ROOT / "docs/index.md").read_text()
+        self.assertNotIn("not supported and not a goal", index)
+        for needle in ("26 December 2026", "APPLEID=1", "APPLEID=0", "legal-review.md"):
+            self.assertIn(needle, index)
+        dev = (ROOT / "devices/munch/README.md").read_text()
+        self.assertNotIn("Passcode, Apple ID, Face ID", dev)
+        for needle in ("Passcode, Face ID", "Apple ID, iCloud, App Store", "APPLEID=1",
+                       "validation pending", "Secure Enclave"):
+            self.assertIn(needle, dev)
+        readme = (ROOT / "README.md").read_text()
+        self.assertNotIn("App Store sign-in work", readme)
+        self.assertIn("enabled (default `APPLEID=1`); kit/device validation pending", readme)
+        for needle in ("Face ID and the Secure Enclave are still absent",
+                       "kit/device validation pending"):
+            self.assertIn(needle, readme)
+        for name, old in (("README.uk.md", "не підтримуються і не є метою"),
+                          ("README.zh.md", "不受支持，也不是目标")):
+            text = (ROOT / name).read_text()
+            self.assertNotIn(old, text)
+            self.assertIn("APPLEID=1", text)
+            self.assertIn("APPLEID=0", text)
+        status = (ROOT / "docs/munch/status.md").read_text()
+        for needle in ("Apple ID / Face ID", "APPLEID=1", "sapd", "Secure Enclave",
+                       "validation pending"):
+            self.assertIn(needle, status)
+        lic = (ROOT / "THIRD_PARTY_LICENSES.md").read_text()
+        for needle in ("apple-auth-LICENSE", "mbedtls-LICENSE", "fpdec-LICENSE"):
+            self.assertIn(needle, lic)
+        legal_review = (ROOT / "docs/legal-review.md").read_text()
+        for needle in ("apple-auth-LICENSE", "mbedtls-LICENSE", "fpdec-LICENSE"):
+            self.assertIn(needle, legal_review)
 
     def test_docs_and_ci_cover_default_appleid_fairplay(self):
         check = (ROOT / ".github/workflows/check.yml").read_text()

@@ -616,6 +616,9 @@ if [ "$APPLEID" = 1 ]; then
 	$DYN -miphoneos-version-min=16.0 -fobjc-arc -framework Foundation -lobjc -o obj/munch_anisetted_launch src/appleid/munch_anisetted_launch.m
 	if [ -n "$PREBUILT" ]; then
 		[ -x obj/munch_anisetted ] || { echo "build.sh: PREBUILT Apple ID needs prebuilt obj/munch_anisetted" >&2; exit 1; }
+		[ -f ../prebuilt/userland/apple-auth-LICENSE ] || { echo "build.sh: PREBUILT Apple ID needs ../prebuilt/userland/apple-auth-LICENSE (rebuild the kit from source)" >&2; exit 1; }
+		[ -f ../prebuilt/userland/mbedtls-LICENSE ] || { echo "build.sh: PREBUILT Apple ID needs ../prebuilt/userland/mbedtls-LICENSE (rebuild the kit from source)" >&2; exit 1; }
+		cp ../prebuilt/userland/apple-auth-LICENSE ../prebuilt/userland/mbedtls-LICENSE root/share/appleid/
 	else
 		AID=${APPLEID_DEPS:-../xnu-deps/build/appleid}
 		[ -f "$AID/prefix/lib/libapple_auth.a" ] || { echo "build.sh: APPLEID=1 needs $AID (tools/mk-appleid-deps.sh)" >&2; exit 1; }
@@ -625,6 +628,12 @@ if [ "$APPLEID" = 1 ]; then
 		    "$AID/apple-auth/src/store/core.cpp" "$AID/prefix/lib/libapple_auth.a" "$AID/prefix/lib/libmbedtls.a" \
 		    "$AID/prefix/lib/libmbedx509.a" "$AID/prefix/lib/libmbedcrypto.a" -framework Foundation -framework Security -framework CoreFoundation
 		"${LDID:-ldid}" -S obj/munch_anisetted
+		[ -f "$AID/apple-auth/LICENSE" ] || { echo "build.sh: APPLEID=1 needs $AID/apple-auth/LICENSE (tools/mk-appleid-deps.sh)" >&2; exit 1; }
+		[ -f "$AID/mbedtls/LICENSE" ] || { echo "build.sh: APPLEID=1 needs $AID/mbedtls/LICENSE (tools/mk-appleid-deps.sh)" >&2; exit 1; }
+		cp "$AID/apple-auth/LICENSE" obj/apple-auth-LICENSE
+		cp "$AID/apple-auth/LICENSE" root/share/appleid/apple-auth-LICENSE
+		cp "$AID/mbedtls/LICENSE" obj/mbedtls-LICENSE
+		cp "$AID/mbedtls/LICENSE" root/share/appleid/mbedtls-LICENSE
 	fi
 	install -m 0755 obj/munch_anisetted obj/munch_anisetted_launch root/sbin/
 	install -m 0644 org.munch.anisetted.plist root/LaunchDaemons/
@@ -632,9 +641,6 @@ if [ "$APPLEID" = 1 ]; then
 		install -m 0644 org.munch.sapd.plist root/LaunchDaemons/
 	fi
 	cp src/appleid/LICENSE.nabu root/share/appleid/
-	if [ -z "$PREBUILT" ] && [ -f "$AID/apple-auth/LICENSE" ]; then
-		cp "$AID/apple-auth/LICENSE" root/share/appleid/
-	fi
 fi
 if [ "${MUNCH_PASSCODE:-0}" = 1 ]; then
 	mkdir -p root/lib

@@ -26,7 +26,7 @@
 
 ## 你需要自带什么，以及这里永远没有什么
 
-这些仓库中没有任何 Apple 的东西，也没有厂商固件。如果需要 Darwin 用户空间，你要用自己获取的 IPSW 自行布置；固件取自你自己的手机；没有任何东西会替你下载、解密或绕过。Apple 的服务（激活、Apple ID、iCloud、App Store）不受支持，也不是目标。[仓库里有什么，永远没有什么](docs/index.md#what-is-in-the-repository-and-what-never-is)。
+这些仓库中没有任何 Apple 的东西，也没有厂商固件。如果需要 Darwin 用户空间，你要用自己获取的 IPSW 自行布置；固件取自你自己的手机；没有任何东西会替你下载、解密或绕过。Apple 的服务（激活、Apple ID、iCloud、App Store）：munch 的构建和套件现在默认启用 Apple ID 兼容层（`APPLEID=1`，可用 `APPLEID=0` 关闭），包括在本机构建的 `sapd` 和在本机获取的 Apple SAP 资源（从不提交或再分发），以及以 GPL-3.0-or-later 提供的 FairPlay 源代码；本项目不附带 Apple 二进制文件、密钥、激活数据或 Secure Enclave。使用 Apple 服务须自行承担遵守其条款的责任，见 [LEGAL.md](LEGAL.md) 和 [docs/legal-review.md](docs/legal-review.md)。[仓库里有什么，永远没有什么](docs/index.md#what-is-in-the-repository-and-what-never-is)。
 
 ## 参与贡献
 

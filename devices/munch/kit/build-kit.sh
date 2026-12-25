@@ -50,13 +50,15 @@ run config make munch_defconfig DEVICE=munch
 if [[ -z ${KIT_PREPARED_REF:-} ]]; then
     run sources make kernel-sources DEVICE=munch
     run deps bash xnu-deps/setup.sh
-    run appleid-deps bash tools/mk-appleid-deps.sh
     # munch_whole_thread calls lx_start. Without this object the weak stub returns ENXIO.
     run wifi bash tools/mk-ath11k.sh
     [[ -s xnu-deps/build/ath11k/out/ath11k.o ]] || die "missing QCA6390 Wi-Fi driver object"
     run sysimage env KEEP=1 bash sysimage/fetch.sh
     user_flags+=(KIT_COMPILE_ONLY=1)
 fi
+# apple-auth/mbedTLS are needed by userland/build.sh APPLEID=1 in fresh and prepared worktrees alike;
+# mk-appleid-deps.sh is idempotent (clones once, reconfigures/rebuilds only when inputs changed).
+run appleid-deps bash tools/mk-appleid-deps.sh
 run kernel make kernel DEVICE=munch
 command -v ld64 >/dev/null || die "missing kernel linker ld64"
 run seed bash tools/mk-mesa-metal.sh --seed-tool

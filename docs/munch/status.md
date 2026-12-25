@@ -20,6 +20,7 @@ For individual boot arguments, see [../boot-args.md](../boot-args.md).
 | Battery / power | works | Level and charging (`munch_charge=1`); optional `lowbatt=1` shutdown guard; `idle_set=1 bt_idle=0` keeps QCA6390 awake |
 | Cellular / GPS | partial | X55 single SIM LTE icon, signal, data (`munch_cc_kernel_data=1`), and GPS; calls, SMS, and `munch_dsds=1` pending |
 | NFC | partial | NXP SN100 NCI reader (`nfc=2`) and Core NFC service start; physical card read pending |
+| Apple ID / Face ID | enabled by default; validation pending | default-on munch Apple ID / iCloud / App Store layer (`APPLEID=1`, opt-out `APPLEID=0`) with locally built `sapd`, locally fetched Apple SAP assets (never committed or shipped in the kit zip) and the GPL-3.0-or-later FairPlay decryptor `munch_fpdec` (per-account credential imported over localhost); kit/device validation pending, so not yet seen working on the phone. Face ID/Secure Enclave not available |
 | USB shell | works | `usbsh_fork=1` on by default for non-blocking TCP `-l PORT` connections (`usbsh_fork=0` restores sequential mode) |
 | DSU | experimental | Optional Android DSU system image (`start.bat`); requires Android `/data` on `device-mapper` (not tried here; keep-data also needs `CONFIG_HAKIOS_UFS=y`) |
 | Dual boot (`boot_a`) | untested | Experimental port from `hakios-alioth` ([../munch-dualboot.md](../munch-dualboot.md), `LOADER_BOOTPART=1`); **not tested on POCO F4 hardware** |

@@ -27,8 +27,16 @@ Linux to phones. It has three layers, and the project says plainly which one it 
    treated that differently (see `docs/legal-review.md`), and the answer depends on your country and on what you do.
    The project does not tell you that it is permitted, and does not tell you that it is not; it tells you that it is
    not the project's to decide.
-3. **Apple's services.** Activation, Apple ID, iCloud, iMessage, the App Store: not supported and not a goal. Nothing
-   here makes a device pass as an iPhone to Apple's servers, and a change that tries to is refused.
+3. **Apple's services.** Activation and iMessage remain unsupported; they are not a project goal.
+   *(Update, 26 December 2026.)* The repository now carries a default-on Apple ID / iCloud / App Store
+   compatibility layer for the POCO F4 (`munch`): open-source hooks and `munch_anisetted` built with
+   `APPLEID=1` by default (`APPLEID=0` opts out), a `sapd` signer and Apple SAP assets fetched and
+   built locally on the user's own machine (never committed or redistributed), and a
+   `GPL-3.0-or-later` FairPlay decryptor/hook port carried here as source. The project still does
+   not ship Apple binaries, keys, activation data or Secure Enclave support. Whether these services
+   may be used this way is not decided here: Apple's terms and the legal questions in
+   `docs/legal-review.md` remain unresolved, and responsibility rests with the user. See
+   `docs/legal-review.md`.
 
 ## What the project writes to your phone
 
@@ -49,6 +57,8 @@ program that can write to flash, and CI fails if one appears that is not listed.
   device layer under `devices/`. These are licensed under the MIT License (`LICENSE`).
 - **Third-party open-source components** that are redistributed or fetched at build time, each
   under its own license. They are listed with origin and license in `THIRD_PARTY_LICENSES.md`.
+  Source builds and kits with `APPLEID=1` stage their license texts (`apple-auth-LICENSE`,
+  `mbedtls-LICENSE`, `fpdec-LICENSE`, `LICENSE.nabu`) under `/redwood/share/appleid/`.
 - **Pre-built artifacts** in `prebuilt/`: the kernel, user-space programs and libraries built
   from this repository's own source. They carry the same licenses as the source they are built
   from. Metal on Vulkan (`M2V=1`) and the window server's Metal plug-in are not among them: you fetch and
@@ -62,8 +72,11 @@ program that can write to flash, and CI fails if one appears that is not listed.
   here downloads it. Nothing of it is committed here.
 - **No device firmware**: the GPU, Wi-Fi, audio DSP, modem, haptics and camera firmware is the
   vendor's (Qualcomm/Xiaomi). It is pulled from your own phone (`make firmware`) and is git-ignored.
-- **No keys, certificates, activation data, or anything to impersonate a genuine Apple device to
-  Apple's services.** Signing in to an Apple account is not possible here and is not a goal.
+- **No keys, certificates, activation data, Secure Enclave material, Apple binaries or SAP assets.** The munch
+  Apple ID compatibility layer (update of 26 December 2026, `APPLEID=1` default, `APPLEID=0` opt-out) uses a
+  locally built `sapd` and locally fetched Apple SAP assets that are never committed or redistributed, and a
+  `GPL-3.0-or-later` FairPlay port carried as source. Responsibility for using Apple's services under their
+  terms remains with the user; see `docs/legal-review.md`.
 
 ## The Apple-free configuration
 

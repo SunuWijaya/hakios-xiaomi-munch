@@ -4,7 +4,7 @@ HakiOS on the Xiaomi POCO F4: the XNU kernel with the iOS 16.5 user space, start
 `fastboot boot`. Nothing is flashed and no partition of the phone is written; a reboot brings Android back
 as it was. This is a bring-up for people who want to work on it, not a system for daily use.
 
-Status as of 30 November 2026. "Works" means seen working on the phone, not only built.
+Status as of 30 November 2026 (Apple ID layer update: 26 December 2026). "Works" means seen working on the phone, not only built.
 
 ## What works
 
@@ -33,7 +33,8 @@ Status as of 30 November 2026. "Works" means seen working on the phone, not only
 | Bluetooth | works | QCA6390 on QUP0 SE6, on by default (`munch_bt=4`, bluetoothd and BlueTool in the standard image). Earbuds and speakers pair and connect from Settings and play A2DP (AAC-LC, 460800 baud). The kit takes iOS's audio plug-in from the user's own IPSW (`munch_bt_audio=1`). CoreBluetooth discovery is still open |
 | Tap to Wake | works | a double tap wakes the locked screen when **Settings > Accessibility > Touch > Tap to Wake** is on (`touch_wake=3`, 11 December RAM test) |
 | Deep sleep | not yet | idle cores wait in WFI; no power collapse, no system suspend |
-| Passcode, Apple ID, Face ID | not yet | there is no Secure Enclave |
+| Passcode, Face ID | not yet | there is no Secure Enclave |
+| Apple ID, iCloud, App Store | enabled by default; validation pending | default-on munch Apple ID layer (`APPLEID=1`, opt-out `APPLEID=0`) with a locally built `sapd` and locally fetched Apple SAP assets that are never committed or shipped in the kit zip; kit/device validation pending, so not yet seen working on the phone. FairPlay `cryptid=1` apps need a per-account 16-byte credential imported over localhost (`munch_fpdec`); no Apple binaries, SAP assets or credentials are in the repository or kit zip |
 | Persistent data | by design not | everything lives in RAM; a reboot loses it |
 
 Known problems: the music panel on the lock screen flickers (its process, MediaRemoteUI, crashes and is
