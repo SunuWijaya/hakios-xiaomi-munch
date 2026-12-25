@@ -443,6 +443,7 @@ metal_fd_magic	u
 metal_fd_mv_track	u
 metal_fd_nonpos_pad	u
 metal_fd_regs	u
+metal_fd_sync_prog	u
 metal_fd_syncdraw	u
 metal_fd_trace	u
 metal_fd_vsc	u
