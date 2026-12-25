@@ -497,6 +497,7 @@ metal_work_lazy	u
 metal_work_pool	u
 metal_ycbcr	u
 metal_zero_new	u
+metal_zonly_sysmem	u
 mic	k
 mic_adc	k
 mic_dec	k

@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **966 arguments**: 707 read by the kernel, 43 by the loader, 285 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **967 arguments**: 707 read by the kernel, 43 by the loader, 286 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -123,6 +123,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `metal_ubwc_clear` | 1 (off): a new texture with UBWC compression has its compression flags cleared when it is made, not at its first GPU write. freedreno (25.0.7) already clears the flags of every new compressed texture before the first batch that writes it; a read before any write (sampling it, -getBytes:, a copy from it) decodes whatever flags the memory's earlier owner left. With this switch the driver writes the texture once when it is made -- its first texel set to zero by the GPU's 2D engine -- and freedreno clears the flags for that write. Only textures the GPU reports as compressed; never IOSurface imports. metal_zero_new (on by default) clears every new texture whole, flags too, so this matters with metal_zero_new=0. Ported from xiongnemo/hakios-alioth 7a090277. |
 | `metal_vs_out32` | On by default: 0 leaves vertex stages' 16-bit outputs at 16 bits instead of storing them as 32 bits (air_finalize.c widen_vs_outputs16). |
 | `metal_zero_new` | The default since 2026-12-23; metal_zero_new=0 hands new textures and buffers out with whatever their memory holds, as before 2026-12-23. By default they read as zeros before their first write, as Apple's do (measured by metal2vulkan): a texture of -newTextureWithDescriptor: is cleared by the GPU when made (Gallium's clear_texture, or a map for compressed formats), a buffer of -newBufferWithLength: is zeroed by the processor. Not covered: memoryless textures, textures over IOSurfaces or over buffers, no-copy buffers and -newBufferWithBytes:. System Check 47 metal.fresh.contents passes with it on. Ported from xiongnemo/hakios-alioth 67d1495c and 7a090277. |
+| `metal_zonly_sysmem` | 1 (off): freedreno renders a Metal render pass that draws into a depth (or depth/stencil) attachment only -- no colour attachment, one sample -- of 1 Mpx or more in system memory instead of in tiles: a shadow map. Yamanote Rush's 4096x2048 shadow pass took 7.35 ms a frame in 33 tiles (each tile replays the draws that reach it, after a binning pass, and writes its depth out) and 2.3 ms where freedreno had put it in system memory itself (`metal_gpu_trace=1`, 2026-12-23). `tools/mesa/metal/fd-zonly-sysmem.patch` (HAKIOS_FDM_ZONLY_SYSMEM); a pass that must stay in tiles stays; `metal_fd_trace=1` logs which. Ported from xiongnemo/hakios-alioth b7e4851d. |
 | `munch_cc_trace` | 1 logs which CommCenter XPC requests each client sends and the shape of each answer (class or nil, error code; never a value), for the first few calls of each. Default 0. |
 | `munch_cell` | 1 turns on the tested cellular profile in one switch (as alioth's dualsim=1): SIM (one SIM, as on alioth; munch_dsds=1 adds the second), signal, SMS, calls and airplane mode through the X55 and the stock CommCenter (impl2), modem NV writes guarded; an argument also given on the line keeps its own value. Default 0. |
 | `munch_dsds` | 1 turns on dual SIM (as alioth's dualsim=1): the CommCenter DSDS shim, dual SIM capability, a stable label per slot and the second SIM's GW session; 2 also logs CommCenter's label probes; default 0, one SIM. |
@@ -872,7 +873,7 @@ On the upstream K40, the first three checks passed on December 10 (ready after 4
 | `ufs_probe` | LU | `init.c`, `loader.c` | `CONFIG_UFS_PROBE` |  |
 | `var_hfs_new` | LU | `init.c`, `loader.c` | `CONFIG_VAR_HFS_NEW` |  |
 
-## User space (335)
+## User space (336)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -1053,6 +1054,7 @@ On the upstream K40, the first three checks passed on December 10 (ready after 4
 | `metal_work_pool` | U | `alioth_metal.m` | `CONFIG_METAL_WORK_POOL` |  |
 | `metal_ycbcr` | U | `alioth_metal.m` | `CONFIG_METAL_YCBCR` |  |
 | `metal_zero_new` | U | `alioth_metal.m` | `CONFIG_METAL_ZERO_NEW` |  |
+| `metal_zonly_sysmem` | U | `alioth_metal.m` | `CONFIG_METAL_ZONLY_SYSMEM` |  |
 | `motion_hook` | U | `inject_motion.c` | `CONFIG_MOTION_HOOK` |  |
 | `mrui_metal` | U | `inject_alioth_metal.c`, `inject_ui.c`, `metal_allow.h` | `CONFIG_MRUI_METAL` |  |
 | `mrui_nobackdrop` | U | `inject_ui.c` | `CONFIG_MRUI_NOBACKDROP` |  |
