@@ -14,19 +14,26 @@ GO_VER=${GO_VER:-1.27.5}
 CMAKE_VER=${CMAKE_VER:-3.31.6}
 NINJA_VER=${NINJA_VER:-1.12.1}
 REBUILD=0
+SAPD_ONLY=0
+BOOTSTRAP=0
 
 usage() {
 	cat <<EOF
-Usage: bash tools/appleid/setup.sh [--rebuild] [--help]
+Usage: bash tools/appleid/setup.sh [--rebuild] [--sapd-only] [--bootstrap] [--help]
 
 Prepares the local host build dependencies for APPLEID=1 and sapd:
   1. Installs Go >= 1.25, CMake, Ninja, and a pkg-config shim into ~/.local if missing (Linux x86_64).
-  2. Runs tools/mk-appleid-deps.sh (mbedTLS + apple-auth).
+  2. Runs tools/mk-appleid-deps.sh (mbedTLS + apple-auth), skipped with --sapd-only.
   3. Runs tools/sapd/build-ios.sh into \$SAPD_DIR (default: $HOME/hakios-build/sapd).
 
 Options:
-  --rebuild   Rebuild appleid deps and sapd-ios even if outputs already exist.
-  --help      Show this message.
+  --rebuild     Rebuild appleid deps and sapd-ios even if outputs already exist
+                (with --sapd-only, only sapd-ios is rebuilt).
+  --sapd-only   Skip the apple-auth/mbedTLS static deps step and only build sapd-ios + SAP assets.
+  --bootstrap   Download/install missing Go, CMake, Ninja, the pinned Theos iPhoneOS16.5 SDK,
+                iOSToolchain linker, and ldid into ~/.local and ~/theos (Linux x86_64), then check
+                host tools, SDK, and LD64.
+  --help        Show this message.
 
 Environment overrides:
   THEOS, SDK, LD64, SAPD_DIR, GO_VER, CMAKE_VER, NINJA_VER, JOBS
@@ -36,6 +43,8 @@ EOF
 for arg in "$@"; do
 	case "$arg" in
 		--rebuild) REBUILD=1 ;;
+		--sapd-only) SAPD_ONLY=1 ;;
+		--bootstrap) BOOTSTRAP=1 ;;
 		-h|--help) usage; exit 0 ;;
 		*) echo "setup.sh: unknown option: $arg" >&2; usage >&2; exit 2 ;;
 	esac
@@ -52,13 +61,22 @@ need_host_tool() {
 	}
 }
 
-for t in curl tar patch python3 clang clang++ llvm-ar llvm-ranlib llvm-install-name-tool ldid; do
-	need_host_tool "$t"
-done
-[ -d "$SDK/System/Library/Frameworks" ] || { echo "setup.sh: missing iPhoneOS 16.5 SDK at $SDK" >&2; exit 1; }
-[ -x "$LD64" ] || { echo "setup.sh: missing cctools ld64 at $LD64" >&2; exit 1; }
-
 ARCH=$(uname -m)
+
+if [ "$BOOTSTRAP" = 0 ]; then
+	for t in curl tar patch python3 clang clang++ llvm-ar llvm-ranlib llvm-install-name-tool ldid; do
+		need_host_tool "$t"
+	done
+	[ -d "$SDK/System/Library/Frameworks" ] || { echo "setup.sh: missing iPhoneOS 16.5 SDK at $SDK" >&2; exit 1; }
+	[ -x "$LD64" ] || { echo "setup.sh: missing cctools ld64 at $LD64" >&2; exit 1; }
+else
+	# --bootstrap may add Go, CMake, Ninja, the SDK, ld64, and ldid itself; git/make/g++ are needed for that.
+	for t in curl tar patch python3 clang clang++ llvm-ar llvm-ranlib llvm-install-name-tool git make g++; do
+		need_host_tool "$t"
+	done
+fi
+
+if [ "$SAPD_ONLY" = 1 ]; then STEPS=2; else STEPS=3; fi
 
 go_ok() {
 	command -v go >/dev/null 2>&1 || return 1
@@ -71,7 +89,7 @@ go_ok() {
 
 if ! go_ok; then
 	[ "$ARCH" = x86_64 ] || { echo "setup.sh: install Go >= 1.25 for $ARCH manually" >&2; exit 1; }
-	echo "[1/3] Installing Go $GO_VER into $LOCAL_OPT/go..."
+	echo "[1/$STEPS] Installing Go $GO_VER into $LOCAL_OPT/go..."
 	tmp=$(mktemp /tmp/go.XXXXXX.tar.gz)
 	curl -fL "https://go.dev/dl/go${GO_VER}.linux-amd64.tar.gz" -o "$tmp"
 	rm -rf "$LOCAL_OPT/go"
@@ -83,7 +101,7 @@ fi
 
 if ! command -v cmake >/dev/null 2>&1; then
 	[ "$ARCH" = x86_64 ] || { echo "setup.sh: install CMake for $ARCH manually" >&2; exit 1; }
-	echo "[1/3] Installing CMake $CMAKE_VER into $LOCAL_OPT/cmake..."
+	echo "[1/$STEPS] Installing CMake $CMAKE_VER into $LOCAL_OPT/cmake..."
 	tmp=$(mktemp /tmp/cmake.XXXXXX.tar.gz)
 	curl -fL "https://github.com/Kitware/CMake/releases/download/v${CMAKE_VER}/cmake-${CMAKE_VER}-linux-x86_64.tar.gz" -o "$tmp"
 	rm -rf "$LOCAL_OPT/cmake"
@@ -95,7 +113,7 @@ fi
 
 if ! command -v ninja >/dev/null 2>&1; then
 	[ "$ARCH" = x86_64 ] || { echo "setup.sh: install Ninja for $ARCH manually" >&2; exit 1; }
-	echo "[1/3] Installing Ninja $NINJA_VER into $LOCAL_OPT/ninja..."
+	echo "[1/$STEPS] Installing Ninja $NINJA_VER into $LOCAL_OPT/ninja..."
 	tmp=$(mktemp /tmp/ninja.XXXXXX.zip)
 	curl -fL "https://github.com/ninja-build/ninja/releases/download/v${NINJA_VER}/ninja-linux.zip" -o "$tmp"
 	rm -rf "$LOCAL_OPT/ninja"
@@ -107,7 +125,7 @@ if ! command -v ninja >/dev/null 2>&1; then
 fi
 
 if ! command -v pkg-config >/dev/null 2>&1 && ! command -v pkgconf >/dev/null 2>&1; then
-	echo "[1/3] Installing minimal pkg-config shim into $LOCAL_BIN/pkg-config..."
+	echo "[1/$STEPS] Installing minimal pkg-config shim into $LOCAL_BIN/pkg-config..."
 	cat > "$LOCAL_BIN/pkg-config" <<'EOF'
 #!/bin/sh
 case "$1" in
@@ -118,27 +136,107 @@ EOF
 	chmod +x "$LOCAL_BIN/pkg-config"
 fi
 
-echo "[1/3] Host tools ready: $(go version | cut -d' ' -f3), $(cmake --version | head -n1), ninja $(ninja --version)"
+if [ "$BOOTSTRAP" = 1 ]; then
+	# Pinned toolchain inputs, same as .github/workflows/kit.yml and dev.yml.
+	if [ ! -d "$SDK/System/Library/Frameworks" ]; then
+		echo "Bootstrapping Theos iPhoneOS16.5 SDK into $THEOS_DIR/sdks/iPhoneOS16.5.sdk..."
+		mkdir -p "$THEOS_DIR/sdks"
+		if [ ! -d "$THEOS_DIR/sdk-src/.git" ]; then
+			rm -rf "$THEOS_DIR/sdk-src"
+			git clone --quiet --filter=blob:none --sparse --depth 1 https://github.com/theos/sdks "$THEOS_DIR/sdk-src" ||
+				{ echo "setup.sh: failed to clone theos/sdks (network needed for --bootstrap)" >&2; exit 1; }
+		fi
+		git -C "$THEOS_DIR/sdk-src" sparse-checkout set iPhoneOS16.5.sdk ||
+			{ echo "setup.sh: failed to check out iPhoneOS16.5.sdk from theos/sdks" >&2; exit 1; }
+		rm -rf "$THEOS_DIR/sdks/iPhoneOS16.5.sdk"
+		ln -s ../sdk-src/iPhoneOS16.5.sdk "$THEOS_DIR/sdks/iPhoneOS16.5.sdk"
+	fi
+
+	if [ ! -x "$LD64" ]; then
+		[ "$ARCH" = x86_64 ] || { echo "setup.sh: install the iOS toolchain (cctools ld64) for $ARCH manually at $LD64" >&2; exit 1; }
+		echo "Bootstrapping iOSToolchain (cctools ld64) into $THEOS_DIR/toolchain/linux/iphone..."
+		tc_cache="${XDG_CACHE_HOME:-$HOME/.cache}/hakios-downloads"
+		mkdir -p "$tc_cache"
+		tc_tar="$tc_cache/iOSToolchain-x86_64.tar.xz"
+		if [ ! -s "$tc_tar" ]; then
+			tc_part=$(mktemp "$tc_cache/iOSToolchain.XXXXXX") || exit 1
+			curl -fL --retry 5 --retry-all-errors -o "$tc_part" \
+				https://github.com/L1ghtmann/llvm-project/releases/download/test-210562a/iOSToolchain-x86_64.tar.xz ||
+				{ rm -f "$tc_part"; echo "setup.sh: failed to download the iOSToolchain (network needed for --bootstrap)" >&2; exit 1; }
+			mv -f "$tc_part" "$tc_tar"
+		fi
+		tc_tmp=$(mktemp -d "${TMPDIR:-/tmp}/hakios-toolchain.XXXXXX") || exit 1
+		tar -xJf "$tc_tar" -C "$tc_tmp" ||
+			{ rm -rf "$tc_tmp"; echo "setup.sh: failed to extract $tc_tar" >&2; exit 1; }
+		linker=$(find "$tc_tmp" -path '*/bin/ld' -print -quit)
+		if [ -z "$linker" ] || [ ! -x "$linker" ]; then
+			rm -rf "$tc_tmp"
+			echo "setup.sh: iOSToolchain archive has no bin/ld" >&2
+			exit 1
+		fi
+		rm -rf "$THEOS_DIR/toolchain/linux/iphone"
+		mkdir -p "$THEOS_DIR/toolchain/linux/iphone"
+		mv "$(dirname "$(dirname "$linker")")"/* "$THEOS_DIR/toolchain/linux/iphone/" ||
+			{ rm -rf "$tc_tmp"; echo "setup.sh: failed to install the iOSToolchain into $THEOS_DIR/toolchain/linux/iphone" >&2; exit 1; }
+		rm -rf "$tc_tmp"
+	fi
+
+	if ! command -v ldid >/dev/null 2>&1; then
+		echo "Bootstrapping ldid into $LOCAL_BIN/ldid..."
+		ldid_src="$LOCAL_OPT/ldid-src"
+		ldid_commit=af86971ae72ec3ed3d0a699107c4e882324c941b
+		if [ ! -d "$ldid_src/.git" ]; then
+			rm -rf "$ldid_src"
+			mkdir -p "$ldid_src"
+			git -C "$ldid_src" init -q || { echo "setup.sh: failed to initialize $ldid_src" >&2; exit 1; }
+		fi
+		if ! git -C "$ldid_src" cat-file -e "${ldid_commit}^{commit}" 2>/dev/null; then
+			git -C "$ldid_src" fetch --depth 1 https://github.com/ProcursusTeam/ldid.git "$ldid_commit" ||
+				{ echo "setup.sh: failed to fetch ProcursusTeam/ldid (network needed for --bootstrap)" >&2; exit 1; }
+		fi
+		git -C "$ldid_src" checkout -q --detach "$ldid_commit" ||
+			{ echo "setup.sh: failed to check out ldid $ldid_commit" >&2; exit 1; }
+		make -C "$ldid_src" -j"$(nproc)" ||
+			{ echo "setup.sh: failed to build ldid (needs host make and g++)" >&2; exit 1; }
+		install -m 755 "$ldid_src/ldid" "$LOCAL_BIN/ldid" ||
+			{ echo "setup.sh: failed to install ldid into $LOCAL_BIN" >&2; exit 1; }
+	fi
+
+	for t in ldid; do
+		need_host_tool "$t"
+	done
+	[ -d "$SDK/System/Library/Frameworks" ] || { echo "setup.sh: missing iPhoneOS 16.5 SDK at $SDK" >&2; exit 1; }
+	[ -x "$LD64" ] || { echo "setup.sh: missing cctools ld64 at $LD64" >&2; exit 1; }
+fi
+
+echo "[1/$STEPS] Host tools ready: $(go version | cut -d' ' -f3), $(cmake --version | head -n1), ninja $(ninja --version)"
 
 AID="$ROOT/xnu-deps/build/appleid"
-if [ "$REBUILD" = 1 ] || [ ! -f "$AID/prefix/lib/libapple_auth.a" ]; then
-	echo "[2/3] Building Apple ID static dependencies (mbedTLS + apple-auth)..."
-	(cd "$ROOT" && bash tools/mk-appleid-deps.sh)
+if [ "$SAPD_ONLY" = 0 ]; then
+	if [ "$REBUILD" = 1 ] || [ ! -f "$AID/prefix/lib/libapple_auth.a" ]; then
+		echo "[2/$STEPS] Building Apple ID static dependencies (mbedTLS + apple-auth)..."
+		(cd "$ROOT" && bash tools/mk-appleid-deps.sh)
+	else
+		echo "[2/$STEPS] Apple ID static dependencies already present at $AID (use --rebuild to force)"
+	fi
+	sapd_step=3
 else
-	echo "[2/3] Apple ID static dependencies already present at $AID (use --rebuild to force)"
+	sapd_step=2
 fi
 
 if [ "$REBUILD" = 1 ] || [ ! -x "$SAPD_DIR/sapd-ios" ] || [ ! -f "$SAPD_DIR/sap-cache/apple-assets-v2/CoreFP" ]; then
-	echo "[3/3] Building sapd-ios and fetching Apple SAP assets into $SAPD_DIR..."
+	echo "[$sapd_step/$STEPS] Building sapd-ios and fetching Apple SAP assets into $SAPD_DIR..."
 	rm -rf "$SAPD_DIR"
 	SDK="$SDK" LD64="$LD64" "$ROOT/tools/sapd/build-ios.sh" "$SAPD_DIR"
 else
-	echo "[3/3] sapd-ios and SAP assets already present at $SAPD_DIR (use --rebuild to force)"
+	echo "[$sapd_step/$STEPS] sapd-ios and SAP assets already present at $SAPD_DIR (use --rebuild to force)"
 fi
 
 echo ""
 echo "Setup complete:"
-echo "  apple-auth : $AID/prefix/lib/libapple_auth.a"
+if [ "$SAPD_ONLY" = 0 ]; then
+	echo "  apple-auth : $AID/prefix/lib/libapple_auth.a"
+fi
 echo "  sapd-ios   : $SAPD_DIR/sapd-ios"
 echo "  sap-cache  : $SAPD_DIR/sap-cache/apple-assets-v2"
 echo ""

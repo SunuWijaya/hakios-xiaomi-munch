@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Static wiring checks for the munch Apple ID by default build."""
+import os
 import pathlib
 import re
 import subprocess
@@ -88,6 +89,36 @@ class MunchAppleIdTest(unittest.TestCase):
             self.assertIn("cmake", text)
             self.assertNotIn("build-ios.sh", text)
             self.assertNotIn("tools/appleid/setup.sh", text)
+
+    def test_ensure_sapd_uses_cache_and_bootstraps_on_miss(self):
+        script = ROOT / "tools/appleid/ensure-sapd.sh"
+        self.assertTrue(script.is_file())
+        self.assertTrue(os.access(script, os.X_OK))
+        with tempfile.TemporaryDirectory() as td:
+            home = pathlib.Path(td) / "home"
+            cache = home / "hakios-build/sapd"
+            (cache / "sap-cache/apple-assets-v2").mkdir(parents=True)
+            (cache / "sapd-ios").write_text("#!/bin/sh\n"); os.chmod(cache / "sapd-ios", 0o755)
+            (cache / "sap-cache/apple-assets-v2/CoreFP").write_text("x")
+            called = pathlib.Path(td) / "called"
+            stub = pathlib.Path(td) / "setup.sh"
+            stub.write_text("#!/bin/sh\necho \"$@\" > " + str(called) + "\n")
+            os.chmod(stub, 0o755)
+            env = dict(os.environ, HOME=str(home), SAPD_SETUP_SCRIPT=str(stub))
+            subprocess.run(["bash", str(script)], env=env, check=True)
+            self.assertFalse(called.exists())
+            (cache / "sap-cache/apple-assets-v2/CoreFP").unlink()
+            subprocess.run(["bash", str(script)], env=env, check=True)
+            self.assertEqual(called.read_text().strip(), "--sapd-only --bootstrap")
+
+    def test_assemble_enables_appleid_and_calls_ensure_sapd(self):
+        asm = (ROOT / "devices/munch/kit/assemble.sh").read_text()
+        self.assertIn("ensure-sapd.sh", asm)
+        self.assertLess(asm.index("ensure-sapd.sh"), asm.index("PREBUILT=1"))
+        self.assertIn("APPLEID", asm)
+        self.assertIn("SAPD_DIR", asm)
+        self.assertIn("--sapd-only", (ROOT / "tools/appleid/setup.sh").read_text())
+        self.assertIn("--bootstrap", (ROOT / "tools/appleid/setup.sh").read_text())
 
 
 if __name__ == "__main__":

@@ -32,6 +32,10 @@
 #   SYSIMAGE_FROM=DIR  use an IPSW extraction already made (another tree's sysimage/)
 #   BT_AUDIO=0        leave out the stock Bluetooth audio plug-in
 #   PANEL_HZ=60|90    the panel at 60 or 90 Hz instead of 120 Hz
+#   APPLEID=1/0        Apple ID and App Store layer (default 1; 0 leaves out Apple ID, sapd and FairPlay)
+#   SAPD_DIR=DIR       cached sapd-ios + sap-cache/apple-assets-v2 to stage into system.apfs (default: build into
+#                      $HOME/hakios-build/sapd on the first assembly); SAPD_DIR= (empty) skips sapd staging
+#   MUNCH_FAIRPLAY=1/0 FairPlay credential import and signing endpoints in anisetted (default 1)
 #   KIT_LANG=en|zh-Hans|zh-Hant  KIT_ARGS="KEY=VALUE ..."   the package's settings (settings.txt), without asking
 # Matched panel and framebuffer rates adapted from printlndarling/hakios-thyme ff33411.
 #
@@ -525,6 +529,26 @@ EOF
 		echo "Cellular: calls left out (sysimage/rootfs.dmg was not kept); SIM, signal and SMS stay"
 	fi
 fi
+appleid=${APPLEID:-1}
+case "$appleid" in
+	0|1) ;;
+	*) die "APPLEID must be 0 or 1" ;;
+esac
+munch_fairplay=${MUNCH_FAIRPLAY:-1}
+case "$munch_fairplay" in
+	0|1) ;;
+	*) die "MUNCH_FAIRPLAY must be 0 or 1" ;;
+esac
+sapd_dir=""
+if [ "$appleid" = 1 ]; then
+	if [ -z "${SAPD_DIR+x}" ]; then
+		bash "$ROOT/tools/appleid/ensure-sapd.sh" ||
+			die "sapd is needed for the Apple ID layer: check network and host C/C++ tools, or assemble with APPLEID=0 or SAPD_DIR= to leave sapd out"
+		sapd_dir=${SAPD_DIR:-$HOME/hakios-build/sapd}
+	else
+		sapd_dir=$SAPD_DIR
+	fi
+fi
 (
 	# build.sh stages sensor files whenever fw-sensors exists. Set a cached copy aside for this build.
 	if [ "$SENSORS" = 0 ] && [ -d "$ROOT/fw-sensors" ]; then
@@ -542,6 +566,7 @@ fi
 	# (2026-12-18) USB_IPHONE=mux by default froze or reset the phone within three minutes of every boot it was in;
 	# the same image built with USB_IPHONE=0 runs. Paired USB stays available as USB_IPHONE=mux until that is fixed.
 	cd "$ROOT/userland" && env HAKIOS_DEVICE=munch USB_IPHONE="${USB_IPHONE:-0}" PREBUILT=1 GL=1 REST=1 METAL=1 SYSTEM=1 INCLUDE_WIFI_NETWORK="$wifi_file" \
+		APPLEID="$appleid" MUNCH_FAIRPLAY="$munch_fairplay" SAPD_DIR="$sapd_dir" \
 		MUNCH_BT_AUDIO="$bt_audio" MUNCH_BT_AUDIO_DMG="$rootfs_dmg" MUNCH_BT_AUDIO_OPTIONAL=1 WIFI_AUTOJOIN="$wifi_file" WEATHER=1 GNSS=1 \
 		${seed_flags[@]+"${seed_flags[@]}"} ${cell_flags[@]+"${cell_flags[@]}"} bash build.sh
 ) > "$KIT/userland.log" 2>&1 ||
