@@ -7,7 +7,7 @@ Modelled on [xiongnemo/hakios-alioth](https://github.com/xiongnemo/hakios-alioth
 | Here | |
 |---|---|
 | `prebuilt/kernel-munch.bin` | The XNU kernel with this phone's drivers (no firmware in it) |
-| `prebuilt/userland/` | Our programs and libraries for iOS, Mesa's OSMesa, the Metal plug-in |
+| `prebuilt/userland/` | Our programs and libraries for iOS (including the open-source Apple ID layer and `munch_fpdec`), Mesa's OSMesa, the Metal plug-in |
 | `prebuilt/apps/` | System Check 1.5, built from [xiongnemo/ios-system-check](https://github.com/xiongnemo/ios-system-check) 00cee91 (MIT, its licence beside it) |
 | `prebuilt/silicium/` | Mu-Silicium's UEFI for munch (`SILICIUM_UEFI.fd`), its boot shim and device tree |
 | `prebuilt/dualboot-tail.bin` | The dual boot's tail (`devices/munch/dualboot`): the same bytes for every phone, for the package's `dualboot.py` |
@@ -22,6 +22,38 @@ Modelled on [xiongnemo/hakios-alioth](https://github.com/xiongnemo/hakios-alioth
   the phone is written.
 - Windows 10 or 11 with WSL (`wsl --install` in an administrator PowerShell), or Linux.
 - About 20 GB of free space and an Internet connection.
+
+## Apple ID and FairPlay
+
+The kit's `prebuilt/userland/` carries the open-source Apple ID layer (enabled by default) and the
+FairPlay decryptor `munch_fpdec`: `libhakios.anisette16.dylib`, `munch_anisetted`, `munch_fpdec`
+and the other Apple ID hooks, built from the kit's source. No `sapd-ios`, Apple SAP assets
+(`CommerceKit`, `CommerceCore`, `CoreFP`, `CoreFP.icxs`) or credentials are in the kit zip.
+
+When `assemble.bat` or `assemble.sh` runs with Apple ID on (the default), its first run calls
+`source/tools/appleid/ensure-sapd.sh`, which builds and fetches `sapd` locally into
+`~/hakios-build/sapd` (`setup.sh --sapd-only --bootstrap`: needs network access, and `sudo`/`apt`
+on Linux/WSL for missing host packages such as `llvm`, `build-essential`, `patch`, `pkg-config`,
+`libplist-dev`, `libssl-dev`, `xz-utils`, plus Go/CMake/Ninja, the Theos iPhoneOS 16.5 SDK and
+toolchain linker, and `ldid` when missing). It is cached afterwards and staged into your own
+`system.apfs` as `/usr/local/sapd` and the SAP asset cache; nothing is added to the kit zip.
+
+- `APPLEID=0` opts out: no Apple ID libraries, daemons, `sapd` or `munch_fpdec` are staged, and
+  `SAPD_DIR` is ignored.
+- `SAPD_DIR=/path` reuses an existing local `sapd` build (only with Apple ID on).
+- `SAPD_DIR=` skips `sapd` staging entirely.
+- `MUNCH_FAIRPLAY` is compile-time for source builds; the kit's prebuilt binaries already include
+  FairPlay, so it does not change prebuilt kit assembly.
+
+After boot, the FairPlay decryptor is `/redwood/bin/munch_fpdec` (log `/var/log/munch_fpdec.log`);
+`/redwood/...` is munch's existing root-image path prefix (an inherited name, not a device-codename
+dependency), and the upstream source filenames `src/fpdec/redwood_fpdec.c`/`.h` and `.rw_fpdec_*`
+marker names are kept. App Store apps with `cryptid=1` need a per-account 16-byte FairPlay credential
+imported over the loopback listener
+(`POST http://127.0.0.1:6969/v1/fairplay/import?selector=<user8>:<key8>`,
+`POST http://127.0.0.1:6969/v1/fairplay/forget`; see `source/tools/appleid/README.md`). The selector
+and credential are account secrets: never commit, log or share them. A RAM boot forgets imported
+credentials and decrypted apps. Use a burner Apple ID.
 
 ## Making the package
 

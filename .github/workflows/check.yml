@@ -42,6 +42,9 @@ jobs:
           python3 tools/provenance-check.py
       - name: "The provenance check itself: what it lets through and what it stops"
         run: python3 tools/provenance-test.py
+      - name: Munch Apple ID build and FairPlay API tests
+        run: |
+          python3 tools/tests/test-munch-appleid.py
       - name: A run sends only the soc_* values that differ from the kernel's defaults
         run: bash tools/soc-only-changes-test.sh
       - name: Configurations - defconfigs, fragments, the arguments made from them

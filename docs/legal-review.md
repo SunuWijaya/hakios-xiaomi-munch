@@ -104,6 +104,20 @@ loader's own source writes two fixed device-tree values (`serial-number` "RDW00P
 `xnuloader/loader.c`; the second is an Apple model code), and older commits of `prebuilt/loader.efi` in the git history still
 contain the earlier identity data (a history rewrite would be needed to remove them).
 
+**Update (26 December 2026).** The current tree again carries an Apple ID / iCloud / App Store layer,
+enabled by default for munch (`APPLEID=1`, opt-out `APPLEID=0`): open-source hooks and `munch_anisetted`,
+plus a **source-only** `GPL-3.0-or-later` FairPlay decryptor and hooks port (`userland/src/fpdec/`,
+`userland/src/fairplay_api.h`, the FairPlay portions of `userland/src/munch_anisetted.mm`, and the
+`installd` hook portions of `userland/src/appleid/munch_compat16.m`) from tiann/iDroid PR #4065 via
+the AppleID fork. Apple's SAP assets (`CommerceKit`, `CommerceCore`, `CoreFP`, `CoreFP.icxs`) and
+`sapd` are fetched and built locally on the user's machine on first munch kit assembly (into
+`~/hakios-build/sapd`) and are never committed or redistributed; the repository and public kit zip
+contain no Apple binaries, SAP assets or credentials. This does **not** resolve the concern below:
+the project again talks to Apple's services and touches FairPlay, so the original recommendation
+(keep it private, block outbound traffic by default with a documented switch, and rewrite the promise
+to say what is true) still stands and needs the owner's and a lawyer's decision. This remains a risk
+map, not a legal review.
+
 Whether any of that is unlawful depends on law I have not verified (terms of service, computer-misuse
 statutes, DRM rules), but it plainly contradicts the stated promise, and touching FairPlay and the
 store is what draws attention. **Fix:** keep these experiments out of the public repository (a private

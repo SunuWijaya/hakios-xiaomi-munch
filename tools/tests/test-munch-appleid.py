@@ -223,6 +223,41 @@ class MunchAppleIdTest(unittest.TestCase):
                     self.assertIn("libplist-dev", log)
                     self.assertIn("libssl-dev", log)
 
+    def test_license_and_docs_record_gpl_fairplay_and_local_sapd(self):
+        lic = (ROOT / "THIRD_PARTY_LICENSES.md").read_text()
+        self.assertIn("GPL-3.0-or-later", lic)
+        self.assertIn("fpdec", lic)
+        self.assertIn("local", lic.lower())
+        allow = (ROOT / "tools/provenance.allow").read_text()
+        self.assertIn("userland/src/fpdec/", allow)
+        readme = (ROOT / "tools/appleid/README.md").read_text()
+        self.assertIn("ensure-sapd.sh", readme)
+        self.assertIn("/v1/fairplay/import", readme)
+        self.assertIn("/v1/fairplay/forget", readme)
+
+    def test_docs_and_ci_cover_default_appleid_fairplay(self):
+        check = (ROOT / ".github/workflows/check.yml").read_text()
+        self.assertIn("python3 tools/tests/test-munch-appleid.py", check)
+        readme = (ROOT / "tools/appleid/README.md").read_text()
+        for needle in ("APPLEID=0", "SAPD_DIR=", "SAPD_DIR=/path",
+                       "/redwood/bin/munch_fpdec", "/var/log/munch_fpdec.log",
+                       "/v1/fairplay/status", "scan=0", "MUNCH_FAIRPLAY",
+                       "af86971ae72ec3ed3d0a699107c4e882324c941b",
+                       "libplist-dev", "libssl-dev"):
+            self.assertIn(needle, readme)
+        kit = (ROOT / "devices/munch/kit/README.md").read_text()
+        for needle in ("munch_fpdec", "ensure-sapd.sh", "APPLEID=0",
+                       "SAPD_DIR=", "/redwood/bin/munch_fpdec"):
+            self.assertIn(needle, kit)
+        top = (ROOT / "README.md").read_text()
+        self.assertIn("munch_fpdec", top)
+        self.assertNotIn("no Apple services", top)
+        legal = (ROOT / "docs/legal-review.md").read_text()
+        self.assertIn("GPL-3.0-or-later", legal)
+        self.assertIn("tiann/iDroid PR #4065", legal)
+        log = (ROOT / "CHANGELOG.md").read_text()
+        self.assertIn("munch Apple ID", log)
+
 
 if __name__ == "__main__":
     unittest.main()

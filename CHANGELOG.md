@@ -18,6 +18,16 @@ changes to it; the scripts named fetch the release and put the changes on.
 - Metal, on Vulkan: [UniXNU/AdrenoMetal](https://github.com/UniXNU/AdrenoMetal) at `243d63c` and [steelbrain/metal2vulkan](https://github.com/steelbrain/metal2vulkan) at `624bab3` with AdrenoMetal's 30 patches -- `tools/mk-m2v.sh`, the changes in `tools/m2v/`
 - the build tools: Apple's [libdispatch](https://github.com/apple-oss-distributions/libdispatch), [libpthread](https://github.com/apple-oss-distributions/libpthread) and [AvailabilityVersions](https://github.com/apple-oss-distributions/AvailabilityVersions), [bootstrap_cmds](https://github.com/markmentovai/bootstrap_cmds), [unifdef](https://github.com/fanf2/unifdef), the [macOS 13.3 SDK](https://github.com/joseluisq/macosx-sdks) and the [iPhoneOS 16.5 SDK](https://github.com/theos/sdks) -- `xnu-deps/setup.sh`
 - not fetched by anything here: the Darwin 16.5 user space, which you lay out from your own IPSW (`sysimage/`), and the phone's own firmware, pulled from its Android (`fw-*`)
+- the Apple ID layer and FairPlay decryptor: vendored GPL-3.0-or-later source `userland/src/fpdec/` from tiann/iDroid PR #4065 via the AppleID fork -- `tools/mk-appleid-deps.sh` (apple-auth + mbedTLS) and `userland/build.sh`; `sapd` (`tools/sapd/`) and Apple's SAP assets are fetched and built locally on first kit assembly (`tools/appleid/ensure-sapd.sh`), never committed or shipped in the kit
+
+## 2026-12-26: munch Apple ID by default
+
+- appleid: munch builds and kit assembly turn on Apple ID, iCloud and App Store sign-in by default (`APPLEID=1`); `APPLEID=0` opts out completely (no Apple ID dylibs, injection entries, `anisetted`/`sapd` daemons, `sapd` or `munch_fpdec`; `SAPD_DIR` is ignored when `APPLEID=0`)
+- fairplay: vendored the GPL-3.0-or-later `redwood_fpdec` source from tiann/iDroid PR #4065 via the AppleID fork, installed as `/redwood/bin/munch_fpdec` (log `/var/log/munch_fpdec.log`), and added `POST /v1/fairplay/import?selector=<user8>:<key8>` (with optional `&scan=0`) and `POST /v1/fairplay/forget` on the loopback `munch_anisetted` listener
+- fairplay: ported the `installd` FairPlay `validateSinfWithError:` tolerance (`-42056`/`-42057`) and `finalizeInstallationWithError:` decrypt trigger into `munch_compat16.m` (plain POSIX sockets, loopback only)
+- kit: `build-kit.sh` builds the Apple ID layer with `MUNCH_FAIRPLAY=1` and never bundles `sapd-ios` or Apple SAP assets; `make-kit.sh` refuses SAP/`sapd` files in the zip
+- kit: first `assemble.sh`/`assemble.bat` builds and fetches `sapd` locally into `~/hakios-build/sapd` via `tools/appleid/ensure-sapd.sh` (`setup.sh --sapd-only --bootstrap`; needs network and apt host prerequisites when missing, cached afterwards) and stages it into `system.apfs`; `SAPD_DIR=/path` reuses a local cache, `SAPD_DIR=` skips `sapd` staging, and `SAPD_DIR` is honored only with `APPLEID=1`. `MUNCH_FAIRPLAY` stays compile-time for source builds; prebuilt kit binaries already enable it
+- licenses, docs: recorded the GPL-3.0-or-later FairPlay source and the local-only `sapd`/SAP flow in `THIRD_PARTY_LICENSES.md`, `tools/provenance.allow`, the READMEs and `docs/legal-review.md`; added the munch Apple ID/FairPlay tests to CI
 
 ## 2026-12-25: kit-v1.5
 
