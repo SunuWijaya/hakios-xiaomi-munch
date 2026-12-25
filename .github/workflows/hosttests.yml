@@ -1,0 +1,28 @@
+name: hosttests
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'devices/munch/hosttests/**'
+      - 'devices/munch/drivers/**'
+      - 'drivers/**'
+      - 'xnu/files/**'
+      - '.github/workflows/hosttests.yml'
+  pull_request:
+    paths:
+      - 'devices/munch/hosttests/**'
+      - 'devices/munch/drivers/**'
+      - 'drivers/**'
+      - 'xnu/files/**'
+      - '.github/workflows/hosttests.yml'
+concurrency:
+  group: hosttests-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  hosttests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run munch fakekernel host tests (ASan + UBSan)
+        run: bash devices/munch/hosttests/run.sh
