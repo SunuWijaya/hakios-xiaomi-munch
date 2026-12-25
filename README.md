@@ -102,6 +102,14 @@ The [kit guide](devices/munch/kit/README.md#what-you-need) lists the requirement
 | Apple ID, Face ID | no | no Apple services; there is no Secure Enclave |
 | Data across reboots | no, by design | everything lives in RAM |
 
+### Games
+
+Yamanote Rush (App Store), a Metal game, on the Metal driver adapted from alioth (tried on alioth's phone on
+2026-12-23; not yet tried on the POCO F4): its shaders are translated from Apple's format and compiled by Mesa's
+freedreno ir3 for the Adreno 650. On alioth it starts and drives, drawn right with the 2026-12-23 fixes (branch
+w23-cand, to be merged into alioth after their checks). Not there yet: 17 to 29 frames a second (the aim is 60), and
+after a few minutes the GPU still hangs and the picture goes black. Both are being worked on.
+
 Known problems: the music panel on the lock screen flickers (MediaRemoteUI crashes and is started again); a tear
 line can show while things move fast; about five minutes after the screen locks, iOS's background work keeps the
 small cores busy and the phone warm while the screen stays off.
