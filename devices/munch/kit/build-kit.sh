@@ -69,9 +69,10 @@ fi
 check_revision
 run package env KIT_OUT_DIR="$out" bash tools/make-kit.sh "$version" "$PWD"
 [[ -s "$out/munch-kit-$version.zip" ]] || die "packager did not produce munch-kit-$version.zip"
-# the kit is public: sapd and its SAP assets are built locally at assembly time, never shipped
-if unzip -Z1 "$out/munch-kit-$version.zip" |
-    grep -Eq '(^|/)(sapd-ios|CoreFP|CoreFP\.icxs|CommerceKit|CommerceCore|apple-assets-v2)(/|$)'; then
+# the kit is public: sapd and its SAP assets are built locally at assembly time, never shipped.
+# Capture the whole listing first: a failing unzip aborts under set -e, and no writer can be SIGPIPE'd.
+members=$(unzip -Z1 "$out/munch-kit-$version.zip")
+if grep -Eq '(^|/)(sapd-ios|CoreFP|CoreFP\.icxs|CommerceKit|CommerceCore|apple-assets-v2)(/|$)' <<<"$members"; then
     die "refused: the kit contains sapd or SAP files"
 fi
 echo "build-kit: $out/munch-kit-$version.zip"
