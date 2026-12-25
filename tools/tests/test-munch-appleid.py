@@ -46,6 +46,17 @@ class MunchAppleIdTest(unittest.TestCase):
             run = subprocess.run([str(binary)], capture_output=True, text=True)
             self.assertEqual(run.returncode, 0, run.stderr)
 
+    def test_compat16_has_fairplay_install_hooks(self):
+        src = (ROOT / "userland/src/appleid/munch_compat16.m").read_text()
+        for needle in ("validateSinfWithError:", "finalizeInstallationWithError:",
+                       "-42056", "-42057", ".rw_fpdec_armed", ".rw_fpdec_req_",
+                       "/v1/fairplay/decrypt", "127.0.0.1", "6969",
+                       "_dyld_register_func_for_add_image"):
+            self.assertIn(needle, src)
+        self.assertNotIn("NSURLSession", src)
+        build = (ROOT / "userland/build.sh").read_text()
+        self.assertIn("libhakios.compat16.dylib AppStore appstored amsaccountsd installd", build)
+
 
 if __name__ == "__main__":
     unittest.main()
