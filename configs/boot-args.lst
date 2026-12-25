@@ -387,6 +387,7 @@ iokit_miss	k
 ioreport	k
 ipa_inspect	u
 ipa_sign	u
+ir	k
 jb	u
 keys_dark_ms	k
 keys_let_go	k

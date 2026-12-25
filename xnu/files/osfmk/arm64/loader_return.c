@@ -93,6 +93,7 @@ extern void hakios_mic_quiesce(void);
 extern void hakios_ufs_quiesce(void);
 extern void hakios_usb_quiesce(void);
 extern void hakios_nfc_quiesce(void) __attribute__((weak));
+extern void hakios_ir_quiesce(void) __attribute__((weak));
 extern void hakios_otg_quiesce(void);
 extern void hakios_var_save_on_return(void);   /* drivers/storage/hakios.ufs.c: the data volume into the flash */
 extern volatile int hakios_lowbatt_off;        /* drivers/power/hakios.lowbatt.c: 1 = a low-battery shutdown ends powered off */
@@ -509,6 +510,9 @@ loader_return(void)
 	}
 	if (hakios_nfc_quiesce != NULL) {
 		hakios_nfc_quiesce();
+	}
+	if (hakios_ir_quiesce != NULL) {
+		hakios_ir_quiesce();
 	}
 	hakios_otg_quiesce();          /* halt host DMA before the gadget and firmware get the controller */
 	hakios_usb_quiesce();          /* stop USB DMA before handing the controller back */

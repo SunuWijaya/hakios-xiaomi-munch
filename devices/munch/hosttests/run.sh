@@ -116,5 +116,13 @@ for test in "${tests[@]}"; do
 		fi
 	done
 done
+if python3 "$HERE/ir_test.py" >"$B/said" 2>&1; then
+	echo "PASS ir_test.py"
+	passed=$((passed + 1))
+else
+	echo "FAIL ir_test.py"
+	sed 's/^/    /' "$B/said" | head -40
+	failed=$((failed + 1))
+fi
 echo "hosttests: $passed passed, $failed failed"
 [ $failed -eq 0 ]

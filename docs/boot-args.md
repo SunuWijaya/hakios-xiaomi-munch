@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **998 arguments**: 715 read by the kernel, 43 by the loader, 309 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **999 arguments**: 716 read by the kernel, 43 by the loader, 309 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -88,6 +88,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `hfs_fpfs` | 0 disables the HFS+ and RAM sync-root compatibility and the two neutral VFS read replies. Default 1. |
 | `hkdrm_rd` | A process name part (off): diagnostic, for naming the packet a GPU hang stops at: every GPU submission of a process whose name contains one of the `NAME`s (Yamanote Rush: `YamanoteRush`) is written to its tmp directory as `hkrd-FENCE.rd` (freedreno's .rd format, as Mesa's cffdump and crashdec read it; FENCE is the kernel's number of the submission, the one its hang report says), the last 64 kept. In it: the submitted command buffers and what they point to (indirect buffers, draw-state groups), what their CP_LOAD_STATE6 packets load from memory (the shaders the GPU was given, texture and sampler descriptors, constants), and since 2026-12-23 the buffers of UBO descriptors given in the packet itself, up to 1024 vec4s each (what a shader reads with an index of its own: URP's urp_ZBins and urp_Tiles); not vertex, index or texture data. When a wait for the GPU runs out after a second or more (the core stuck), the kept files of the 32 fences before the one waited for are written again as `hkrd-FENCE-late.rd`, every range read from memory as it is then: what the GPU reads, beside what it was given (rd-diff.py compares them). Every submission costs a file, so it is slower. Ported from xiongnemo/hakios-alioth 8bd5d7ff, daf70981, c3605519, 083d8bf0 and 96550315. |
 | `iokit_miss` | 0 suppresses the bounded IOKit missing-provider class census. Default 1. |
+| `ir` | IR blaster on QUP0 SE2 (GPIO116, /dev/hakios-ir): 0 off, 1 probe/status only, 2 send frames via SE DMA. |
 | `keys_dark_ms` | Poll buttons every 20–100 ms while the panel is blanked. Omit for the normal interval. |
 | `lang` | Seed RAM preferences before launchd, for example zh-Hans or zh-Hant. Default is unset. |
 | `loader_return_wall` | 1 counts loader_return_after on CNTVCT_EL0, which runs on during system sleep, so a test run that slept still ends on time (alioth 03ba485). Default 0. |
@@ -917,7 +918,7 @@ On the upstream K40, the first three checks passed on December 10 (ready after 4
 | `ufs_probe` | LU | `init.c`, `loader.c` | `CONFIG_UFS_PROBE` |  |
 | `var_hfs_new` | LU | `init.c`, `loader.c` | `CONFIG_VAR_HFS_NEW` |  |
 
-## User space (359)
+## User space (360)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -996,6 +997,7 @@ On the upstream K40, the first three checks passed on December 10 (ready after 4
 | `ioreport` | K | `MiniIOReport.cpp` | `CONFIG_IOREPORT` |  |
 | `ipa_inspect` | U | `ipa_inspect_boot.h` | `CONFIG_IPA_INSPECT` |  |
 | `ipa_sign` | U | `ipainstall.m` | `CONFIG_IPA_SIGN` |  |
+| `ir` | K | `hakios.munch_ir.c` | `CONFIG_IR` |  |
 | `jb` | U | `init.c` | `CONFIG_JB` |  |
 | `lang` | U | `init.c` | `CONFIG_LANG` |  |
 | `layercheck` | U | `inject_ui.c` | `CONFIG_LAYERCHECK` |  |

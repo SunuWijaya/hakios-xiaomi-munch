@@ -374,6 +374,7 @@ IOKIT_MISS	arg	iokit_miss	CPU, memory and boot	k	(patch)	0 suppresses the bounde
 IOREPORT	arg	ioreport	User space	k	MiniIOReport.cpp	
 IPA_INSPECT	arg	ipa_inspect	User space	u	ipa_inspect_boot.h	Show an IPA compatibility report before installation (RAM-only, default 0)
 IPA_SIGN	arg	ipa_sign	User space	u	ipainstall.m	
+IR	arg	ir	User space	k	hakios.munch_ir.c	IR blaster on QUP0 SE2 (GPIO116, /dev/hakios-ir): 0 off, 1 probe/status only, 2 send frames via SE DMA.
 JB	arg	jb	User space	u	init.c	an image with the prefix boots without it (the kit's start.bat asks at each boot)
 KEYS_DARK_MS	arg	keys_dark_ms	Touch and buttons	k	hakios.buttons.c	Poll buttons every 20–100 ms while the panel is blanked. Omit for the normal interval.
 KEYS_LET_GO	arg	keys_let_go	Touch and buttons	k	hakios.buttons.c	

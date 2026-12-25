@@ -638,6 +638,9 @@ if is_munch && [ -z "$FLASHBOOT" ] && [ -d "$DARWIN/rootfs/usr/lib" ]; then
 	done
 	$DYN -o obj/usbmount src/usbmount.c
 	cp obj/usbmount root/bin/
+	$DYN -I../xnu/files/bsd/sys -o obj/irtool src/irtool.c
+	"${LDID:-ldid}" -S obj/irtool
+	cp obj/irtool root/bin/
 	install -m 0644 com.hakios.usbmount.plist root/LaunchDaemons/
 fi
 cp obj/init root/sbin/init
