@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **977 arguments**: 714 read by the kernel, 43 by the loader, 289 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **978 arguments**: 714 read by the kernel, 43 by the loader, 290 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -155,6 +155,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `usb_live` | 1 publishes USB volumes as separate Files locations. Build with LIVEFS=1. Default 0. |
 | `usb_syslog` | Stream live kernel messages and report the Wi-Fi IPv4 address over paired USB (usb=3, default off). |
 | `usbmsc_quiet` | 1 delays commands after attach and reduces health-check traffic. Default 0. |
+| `usbsh_fork` | 0 (default 1 since 2026-12-23): usbsh's TCP port (2323, the computer's way in over usbmux or Wi-Fi) serves every connection in a process of its own, and a peer that has gone no longer holds a write for ever (60 s). With 0 it serves them one after another, as before 2026-12-23: one connection that never ended (a program that did not finish, a hang-up that never arrived) held all the others, and the kernel logged `connection -> 2323 refused (Operation timed out)` for minutes. Munch's usbsh did not have the TCP listener yet; it is ported here from alioth with the fork fix. Ported from xiongnemo/hakios-alioth 0161029d. |
 | `var_hfs_new` | 1 permits DSU HFS+ formatting when the first block is empty. The loader injects 2 on a fresh claim. Default 0. |
 | `wifi_leave_quiet` | 1 suppresses link-down when a Wi-Fi leave finds no active link. Default 0. |
 | `wifi_ps_dark` | 1 enables station power saving while the panel is blanked. Default 0. |
@@ -891,7 +892,7 @@ On the upstream K40, the first three checks passed on December 10 (ready after 4
 | `ufs_probe` | LU | `init.c`, `loader.c` | `CONFIG_UFS_PROBE` |  |
 | `var_hfs_new` | LU | `init.c`, `loader.c` | `CONFIG_VAR_HFS_NEW` |  |
 
-## User space (339)
+## User space (340)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -1217,6 +1218,7 @@ On the upstream K40, the first three checks passed on December 10 (ready after 4
 | `tu_debug` | U | `HakiosMetalCA.m` | `CONFIG_TU_DEBUG` |  |
 | `ui_lite` | U | `inject_sb.c` | `CONFIG_UI_LITE` |  |
 | `usb_trust_retry` | U | `usbmux.c` | `CONFIG_USB_TRUST_RETRY` |  |
+| `usbsh_fork` | U | `usbsh.c` | `CONFIG_USBSH_FORK` |  |
 | `var_fix` | U | `init.c` | `CONFIG_VAR_FIX` |  |
 | `var_fix_clean` | U | `init.c` | `CONFIG_VAR_FIX_CLEAN` |  |
 | `var_hfs_mask` | U | `init.c` | `CONFIG_VAR_HFS_MASK` |  |

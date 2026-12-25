@@ -10,6 +10,11 @@
  * back as it writes them; Ctrl-C interrupts it (twice: kills it). "log" gives the port back to the
  * log, until the next thing typed. Started by launchd at boot (com.hakios.usbsh); without usb=2
  * there is no port and it ends at once.
+ *
+ * "usbsh -l PORT" (test images only: rc.jobs): the same over TCP on the phone's Wi-Fi, for a computer
+ * that has the USB link busy with the loader (screenshots). A connection's first line must be the
+ * token in /redwood/fw/netsh-token, else it is closed. Each connection is served by a process of its
+ * own; usbsh_fork=0 serves them one after another instead.
  */
 #include <dirent.h>
 #include <errno.h>
@@ -20,8 +25,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
 #include <sys/ioctl.h>
 #include <sys/select.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/sysctl.h>
 #include <sys/utsname.h>
@@ -45,6 +53,8 @@ extern int proc_kmsgbuf(void *buffer, uint32_t buffersize);
 
 static int port = -1;
 static int talking;                     /* the computer has typed since the log last had the port */
+static int network;                     /* -l: port is a TCP connection ("log" ends it) */
+static int hang_up;
 static char cwd[1024] = "/";
 
 /* To the port, '\n' as "\r\n" (a terminal on the other side). */
@@ -347,6 +357,9 @@ run(char **argv)
 		}
 		if (watch && FD_ISSET(port, &r)) {
 			n = read(port, buf, sizeof(buf));
+			if (n <= 0 && network) {
+				watch = 0;
+			}
 			for (ssize_t i = 0; i < n; i++) {
 				if (buf[i] == 3) {
 					kill(pid, ++interrupts > 1 ? SIGKILL : SIGINT);
@@ -454,6 +467,8 @@ execute(char *line)
 	}
 	if (!strcmp(argv[0], "help") || !strcmp(argv[0], "?")) {
 		help();
+	} else if (network && (!strcmp(argv[0], "log") || !strcmp(argv[0], "exit"))) {
+		hang_up = 1;
 	} else if (!strcmp(argv[0], "log") || !strcmp(argv[0], "exit")) {
 		out("usbsh: the log again (type anything to come back)\n");
 		ioctl(port, HAKIOS_USB_LOG);
@@ -575,7 +590,7 @@ execute(char *line)
 	}
 }
 
-/* Read console commands one line at a time. */
+/* What comes from the computer, a line at a time: over USB for ever, over the network until it hangs up. */
 static int
 serve(void)
 {
@@ -592,6 +607,9 @@ serve(void)
 			}
 			printf("usbsh: the port: %s\n", strerror(errno));
 			return 1;
+		}
+		if (n == 0 && network) {
+			return 0;
 		}
 		for (ssize_t i = 0; i < n; i++) {
 			char c = buf[i];
@@ -614,6 +632,9 @@ serve(void)
 				line[len] = 0;
 				execute(line);
 				len = 0;
+				if (hang_up) {
+					return 0;
+				}
 				if (talking) {
 					prompt();
 				}
@@ -634,15 +655,155 @@ serve(void)
 	}
 }
 
-int
-main(void)
+/* A line from a connection, within so many seconds: 0 if it did not come. */
+static int
+read_line(int fd, char *buf, size_t size, int seconds)
 {
+	size_t len = 0;
+	time_t until = time(NULL) + seconds;
+
+	while (len < size - 1) {
+		fd_set r;
+		struct timeval tv = { .tv_sec = 1 };
+		char c;
+
+		if (time(NULL) > until) {
+			return 0;
+		}
+		FD_ZERO(&r);
+		FD_SET(fd, &r);
+		if (select(fd + 1, &r, NULL, NULL, &tv) <= 0) {
+			continue;
+		}
+		if (read(fd, &c, 1) != 1) {
+			return 0;
+		}
+		if (c == '\n') {
+			break;
+		}
+		if (c != '\r') {
+			buf[len++] = c;
+		}
+	}
+	buf[len] = 0;
+	return 1;
+}
+
+/* One TCP connection: the token first (10 s), then the shell until it hangs up. */
+static void
+serve_connection(int c, const char *token)
+{
+	char got[128];
+	/* (2026-12-23) a peer that went away without a word must not hold this process for ever on a write */
+	struct timeval send_limit = { .tv_sec = 60 };
+
+	(void)setsockopt(c, SOL_SOCKET, SO_SNDTIMEO, &send_limit, sizeof(send_limit));
+	if (read_line(c, got, sizeof(got), 10) && strcmp(got, token) == 0) {
+		port = c;
+		talking = 1;
+		hang_up = 0;
+		out("usbsh over the network: 'help' for commands, 'exit' to hang up\n");
+		prompt();
+		serve();
+		port = -1;
+	}
+	close(c);
+}
+
+/*
+ * (2026-12-23, boot-arg usbsh_fork=0 goes back) Every TCP connection served by a process of its own. One process
+ * served them one after another, so a connection that never ended -- a program that did not finish, a write to a peer
+ * that had gone, a session whose hang-up never arrived -- held all the others: the kernel's usbmux then logged
+ * "connection -> 2323 refused (Operation timed out)" for minutes, three times in Yamanote Rush runs that evening
+ * (the hang watch and the logs fetched at the end went with it). Children are reaped before each accept.
+ */
+static int
+usbsh_fork_on(void)
+{
+	char args[1024] = "";
+	size_t len = sizeof(args) - 1;
+
+	if (sysctlbyname("kern.bootargs", args, &len, NULL, 0) == 0) {
+		const char *at = strstr(args, "usbsh_fork=0");
+		if (at != NULL && (at == args || at[-1] == ' ')) {
+			printf("usbsh: usbsh_fork=0: connections served one after another (as before 2026-12-23)\n");
+			return 0;
+		}
+	}
+	return 1;
+}
+
+/* -l PORT: the same over TCP, for whoever starts with the token. */
+static int
+listen_on(int tcp_port)
+{
+	char token[128] = "";
+	int f = open("/redwood/fw/netsh-token", O_RDONLY), s, one = 1;
+	ssize_t n = f >= 0 ? read(f, token, sizeof(token) - 1) : -1;
+	struct sockaddr_in a = { .sin_len = sizeof(a), .sin_family = AF_INET, .sin_port = htons((uint16_t)tcp_port) };
+
+	if (f >= 0) {
+		close(f);
+	}
+	while (n > 0 && (token[n - 1] == '\n' || token[n - 1] == '\r')) {
+		n--;
+	}
+	if (n < 16) {
+		printf("usbsh: no token (/redwood/fw/netsh-token): not listening\n");
+		return 1;
+	}
+	token[n] = 0;
+	s = socket(AF_INET, SOCK_STREAM, 0);
+	if (s < 0 || setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one)) != 0 ||
+	    bind(s, (struct sockaddr *)&a, sizeof(a)) != 0 || listen(s, 2) != 0) {
+		printf("usbsh: TCP port %d: %s\n", tcp_port, strerror(errno));
+		return 1;
+	}
+	printf("usbsh: listening on TCP port %d\n", tcp_port);
+	network = 1;
+	int each = usbsh_fork_on();
+
+	for (;;) {
+		while (waitpid(-1, NULL, WNOHANG) > 0) {
+		}
+		int c = accept(s, NULL, NULL);
+
+		if (c < 0) {
+			if (errno != EINTR) {
+				sleep(1);
+			}
+			continue;
+		}
+		if (each) {
+			pid_t child = fork();
+
+			if (child == 0) {
+				close(s);
+				serve_connection(c, token);
+				_exit(0);
+			}
+			if (child > 0) {
+				close(c);
+				continue;
+			}
+			printf("usbsh: fork: %s: this connection served here\n", strerror(errno));
+		}
+		serve_connection(c, token);
+	}
+}
+
+int
+main(int argc, char **argv)
+{
+	signal(SIGPIPE, SIG_IGN);
+	chdir("/");
+	if (argc > 2 && !strcmp(argv[1], "-l")) {
+		return listen_on(atoi(argv[2]));
+	}
 	if (hakios_usb_mode() != 2) {
 		return 0;
 	}
 
-	signal(SIGPIPE, SIG_IGN);
-	chdir("/");
 	port = open("/dev/hakios-usb", O_RDWR | O_CLOEXEC);
 	if (port < 0) {
 		printf("usbsh: cannot open USB serial console (%s)\n", strerror(errno));

@@ -884,6 +884,7 @@ usbfree	k
 usbmsc	klu
 usbmsc_quiet	k
 usbmsc_write	k
+usbsh_fork	u
 ustacks	k
 ustacks_at	k
 ustacks_count	k
