@@ -47,7 +47,7 @@ Keep both to yourself. Details: [devices/munch/kit/README.md](devices/munch/kit/
 Experimental and not tested, outside the default RAM boot: booting the system from storage instead of RAM,
 [tools/storage-boot](tools/storage-boot/README.md) (a file on `/data`), [tools/ufs-boot](tools/ufs-boot/README.md)
 (HakiOS's base design, a `darwin` partition), and untethered `boot_a` dual boot
-([docs/dualboot.md](docs/dualboot.md), `LOADER_BOOTPART=1`, untested on POCO F4).
+([docs/munch-dualboot.md](docs/munch-dualboot.md), `LOADER_BOOTPART=1`, untested on POCO F4).
 
 ### What you need
 
@@ -68,7 +68,8 @@ The [kit guide](devices/munch/kit/README.md#what-you-need) lists the requirement
 ## What works
 
 "Works" means seen working on the phone in a RAM run, not only built. Details and measurements, part by part:
-[devices/munch/README.md](devices/munch/README.md).
+[devices/munch/README.md](devices/munch/README.md), [docs/munch/status.md](docs/munch/status.md) and
+[docs/munch/README.md](docs/munch/README.md).
 
 | Part | State | In short |
 |---|---|---|
@@ -76,13 +77,13 @@ The [kit guide](devices/munch/kit/README.md#what-you-need) lists the requirement
 | Starting without a computer | ported, not tried on munch | The dual boot from `boot_a` ([docs/munch-dualboot.md](docs/munch-dualboot.md)): the image is built on a PC from the phone's own `boot_a` (`devices/munch/tools/mkdualboot.py`, or the kit's `dualboot.bat`; it holds Apple's files, so it is never published). Tried on alioth on 2026-12-23 with alioth's [iOS Boot](https://github.com/xiongnemo/alioth-boot-switch) app 0.4 (a plain restart gave Android; the app's "start iOS" brought iOS up without a computer; shutting down in iOS gave Android again), and the kit's dual-boot image as a dry run on alioth's phone (it reads the phone, builds and checks the image, writes nothing); not yet installed with iOS Boot from a kit-made image, and on munch only the host tests have run |
 | Display | works | 120 Hz by default in the kit (`PANEL_HZ=60` for 60 Hz); brightness, Auto-Brightness and Night Shift. The slider does not follow Auto-Brightness, as on hakios-alioth |
 | Touch, buttons | works | 10 fingers; power and volume |
-| CPU | works | all 8 cores; the clocks follow the load |
+| CPU | works | all 8 cores; the clocks follow the load (`cpufreq_hwtop=1` optional in `settings.txt`) |
 | GPU | works | Adreno 650 through Mesa (OpenGL ES), 305 to 670 MHz; `gpu_umem=1` (on by default) puts large client buffers in task memory with 3.5 GB GPU VA space (`SPACE_TABLES=1800`). System Check's GPU tab: 83 of 83 pass |
 | Metal | works | in installed apps (`metal=1`), with `metal_fd_sync_prog=1` on by default (program-switch idle wait for the A650 GPU hang). Apple's own Metal discovery finds the driver by default since 2026-12-24, for Apple Maps only (`metal_plugin=0` turns it off; `metal_plugin=1` gives it to the allowed apps as well; tested on alioth's phone, not yet on munch). System Check's Metal tab: everything passes except 3 skipped with `metal_plugin=1` in `settings.txt`; on alioth's default build since 2026-12-24 `metal.services` passes too (the accelerator names the port's Metal plug-in; not yet tried on munch). The desktop stays on OpenGL ES (`fb_compose=1` optional) |
-| Wi-Fi | works | QCA6390; joins a network from Settings |
+| Wi-Fi | works | QCA6390; joins a configured network at boot (`wifi_file=1`) or from Settings > Wi-Fi; see [docs/munch/wifi-settings.md](docs/munch/wifi-settings.md) (`wifi_rssi_bounds=1`, `munch_wifi_autojoin=1`, `wifi_mimo=1`, `wifi_ht_ampdu=3` configurable in `settings.txt`) |
 | Bluetooth | works | earbuds and speakers pair and play sound (kit takes iOS's audio plug-in from your IPSW); `bt_hid=1` forwards Bluetooth keyboards/mice via `libhakios.bthid.dylib` (AssistiveTouch for pointer). Other devices see the phone as "iPhone" |
-| Sound, microphone | works | both speakers; Voice Memos records |
-| Camera | works | wide and front in Camera.app; the ultra-wide is not started. Magnifier opens but its picture is not live yet |
+| Sound, microphone | works | both speakers (`amp_lead_ms=40` optional in `settings.txt` for TFA9874 wake); Voice Memos records |
+| Camera | works | wide and front in Camera.app; the ultra-wide is not started. Magnifier opens (`cam_noprimary=1`, `cam_bigout=1` on by default; live picture still in progress) |
 | Flashlight | works | from Control Center, with its levels |
 | Haptics | works | Awinic AW86927 (`haptic_cap` software gain cap; `alioth`'s AW8697 `haptic_bst_vo` is not used on POCO F4) |
 | Sensors | works | light, motion, gyroscope, compass and rotation; proximity (`prox=1`) starts its service but finds no sensor in SEE yet |
@@ -94,6 +95,7 @@ The [kit guide](devices/munch/kit/README.md#what-you-need) lists the requirement
 | Weather | works | the forecast from Open-Meteo in the Weather app and its widget |
 | IPA Installer | works | installs an app from a file picked with Choose File |
 | Sileo | works | with the `JB=1` image (Procursus bootstrap); `start.bat` asks at each boot whether to use it |
+| DSU | experimental | optional system image on Android's DSU storage (`start.bat`); requires Android `/data` on `device-mapper` (not tried here; keep-data also needs `CONFIG_HAKIOS_UFS=y`) |
 | Deep sleep | no | idle cores wait; no system suspend. `sleep_census=1` logs what keeps the phone awake |
 | USB to a computer as an iPhone | no | the paired-USB image (`USB_IPHONE=mux`) froze the phone within minutes; kits are built without it |
 | Compute DSP | not tried | `cdsp=1` (off by default) needs the cDSP firmware pulled from Android; the driver builds |
@@ -130,6 +132,7 @@ them in the very order in which an earlier one had reset.
 | `devices/munch/` | the device: drivers (display, touch, camera, torch, modem, Wi-Fi, audio, Bluetooth), configuration, UEFI platform sources, firmware script |
 | `hakios-metal/` | the Metal driver for the Adreno, through the kernel's GPU driver, with its host tests |
 | `userland/src/HakiosMetalCA.m` | the CoreAnimation plug-in that puts the desktop on Metal |
+| `docs/munch/` | device documentation: [index](docs/munch/README.md), [status](docs/munch/status.md), [Wi-Fi settings](docs/munch/wifi-settings.md), and [dual boot](docs/munch-dualboot.md) |
 | `drivers/`, `xnuloader/`, `xnu/`, `userland/`, `tools/` | HakiOS's common tree with the changes this port needed |
 
 ## Metal
