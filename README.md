@@ -44,9 +44,10 @@ Apple's servers, 6.2 GB) and your own phone's firmware (root, read only).
 
 Keep both to yourself. Details: [devices/munch/kit/README.md](devices/munch/kit/README.md).
 
-Experimental and not tested, outside the kit: booting the system from storage instead of RAM,
-[tools/storage-boot](tools/storage-boot/README.md) (a file on `/data`) and [tools/ufs-boot](tools/ufs-boot/README.md)
-(HakiOS's base design, a `darwin` partition).
+Experimental and not tested, outside the default RAM boot: booting the system from storage instead of RAM,
+[tools/storage-boot](tools/storage-boot/README.md) (a file on `/data`), [tools/ufs-boot](tools/ufs-boot/README.md)
+(HakiOS's base design, a `darwin` partition), and untethered `boot_a` dual boot
+([docs/dualboot.md](docs/dualboot.md), `LOADER_BOOTPART=1`, untested on POCO F4).
 
 ### What you need
 
@@ -76,16 +77,16 @@ The [kit guide](devices/munch/kit/README.md#what-you-need) lists the requirement
 | Display | works | 120 Hz by default in the kit (`PANEL_HZ=60` for 60 Hz); brightness, Auto-Brightness and Night Shift. The slider does not follow Auto-Brightness, as on hakios-alioth |
 | Touch, buttons | works | 10 fingers; power and volume |
 | CPU | works | all 8 cores; the clocks follow the load |
-| GPU | works | Adreno 650 through Mesa (OpenGL ES), 305 to 670 MHz. System Check's GPU tab: 83 of 83 pass |
-| Metal | works | in installed apps (`metal=1`). Apple's own Metal discovery finds the driver by default since 2026-12-24, for Apple Maps only (`metal_plugin=0` turns it off; `metal_plugin=1` gives it to the allowed apps as well; tested on alioth's phone, not yet on munch). System Check's Metal tab: everything passes except 3 skipped with `metal_plugin=1` in `settings.txt`; on alioth's default build since 2026-12-24 `metal.services` passes too (the accelerator names the port's Metal plug-in; not yet tried on munch). The desktop stays on OpenGL ES |
+| GPU | works | Adreno 650 through Mesa (OpenGL ES), 305 to 670 MHz; `gpu_umem=1` (on by default) puts large client buffers in task memory with 3.5 GB GPU VA space (`SPACE_TABLES=1800`). System Check's GPU tab: 83 of 83 pass |
+| Metal | works | in installed apps (`metal=1`), with `metal_fd_sync_prog=1` on by default (program-switch idle wait for the A650 GPU hang). Apple's own Metal discovery finds the driver by default since 2026-12-24, for Apple Maps only (`metal_plugin=0` turns it off; `metal_plugin=1` gives it to the allowed apps as well; tested on alioth's phone, not yet on munch). System Check's Metal tab: everything passes except 3 skipped with `metal_plugin=1` in `settings.txt`; on alioth's default build since 2026-12-24 `metal.services` passes too (the accelerator names the port's Metal plug-in; not yet tried on munch). The desktop stays on OpenGL ES (`fb_compose=1` optional) |
 | Wi-Fi | works | QCA6390; joins a network from Settings |
-| Bluetooth | works | earbuds and speakers pair and play sound; the kit takes iOS's audio plug-in from your own IPSW. Other devices see the phone as "iPhone" |
+| Bluetooth | works | earbuds and speakers pair and play sound (kit takes iOS's audio plug-in from your IPSW); `bt_hid=1` forwards Bluetooth keyboards/mice via `libhakios.bthid.dylib` (AssistiveTouch for pointer). Other devices see the phone as "iPhone" |
 | Sound, microphone | works | both speakers; Voice Memos records |
 | Camera | works | wide and front in Camera.app; the ultra-wide is not started. Magnifier opens but its picture is not live yet |
 | Flashlight | works | from Control Center, with its levels |
-| Haptics | works | Awinic AW86927 |
+| Haptics | works | Awinic AW86927 (`haptic_cap` software gain cap; `alioth`'s AW8697 `haptic_bst_vo` is not used on POCO F4) |
 | Sensors | works | light, motion, gyroscope, compass and rotation; proximity (`prox=1`) starts its service but finds no sensor in SEE yet |
-| Battery | works | level and charging (`munch_charge=1`); slow from a computer's port |
+| Battery | works | level and charging (`munch_charge=1`); optional low-battery shutdown protection (`lowbatt=1`); slow from a computer's port |
 | Auto-Lock | works | follows the Settings timeout; no dimming before the lock |
 | Thermal | partial | the prime core and the GPU slow down when hot; the stop at 105 °C is not yet seen |
 | Cellular | partial | X55, one SIM, with iOS's own CommCenter: the LTE icon and signal bars, Settings > Cellular, and mobile data (the kernel runs the data session beside CommCenter, `munch_cc_kernel_data=1`). Calls and SMS do not work yet. Dual SIM (`munch_dsds=1`) is off by default and not tested with this data path. The modem needs a cold start (power the phone fully off first) and its first start still fails now and then |
