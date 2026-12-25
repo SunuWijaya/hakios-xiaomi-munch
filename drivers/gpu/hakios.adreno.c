@@ -108,6 +108,7 @@
 #include <pexpert/pexpert.h>
 #include <sys/hakios.input.h>
 #include <sys/stat.h>
+#include <sys/sysctl.h>
 #include <sys/systm.h>
 #include <sys/hakios.version.h>
 #include <vm/vm_kern.h>
@@ -2553,6 +2554,19 @@ static struct block gpu = { "gpu", 0x03d00000, 0x40000 };
 static uint32_t core_khz;               /* the 3D core's speed, as asked of the GMU */
 
 /*
+ * (2026-12-23) For System Check (an app reads them; its gpu.supply and gpu.hangs): which table of speeds and supply
+ * levels the GMU was given -- 1 the phone's own (munch: gpu-opp-table_v2, the speeds_munch table this driver already
+ * gives it), 2 another phone's -- and how many times the GPU has hung since the boot (hakios_gpu_recover: each "THE
+ * GPU HAS HUNG", brought back or not).
+ */
+static uint32_t hakios_gpu_supply = 2, hakios_gpu_hangs;
+SYSCTL_DECL(_kern_hakios);
+SYSCTL_UINT(_kern_hakios, OID_AUTO, gpu_supply, CTLFLAG_RD | CTLFLAG_LOCKED, &hakios_gpu_supply, 0,
+    "the GPU's speeds and supply levels: 1 the phone's own (gpu-opp-table_v2), 2 another phone's");
+SYSCTL_UINT(_kern_hakios, OID_AUTO, gpu_hangs, CTLFLAG_RD | CTLFLAG_LOCKED, &hakios_gpu_hangs, 0,
+    "GPU hangs since the boot");
+
+/*
  * What the vendor's driver sends at this point (a6xx_hfi_start; Linux the same with fewer
  * levels): the table of speeds of the 3D core with the supply level each needs -- the phone's
  * three lowest (dt: qcom,gpu-pwrlevels: 315, 450, 550 MHz at "levels" 64, 128, 192) -- and of the
@@ -2598,6 +2612,7 @@ step_core_power(void)
 	    !rail_vote(48, cx, cx_levels, mx, mx_levels, &perf.gmu[1].vote)) {  /* "minimum SVS", the vendor's choice */
 		return false;
 	}
+	hakios_gpu_supply = board == &board_munch ? 1 : 2;
 	for (unsigned i = 0; i < perf.gpu_levels; i++) {
 		printf("adreno: %u: 3D core level %u: %u kHz, rail vote %#x\n", step, i, perf.gpu[i].khz, perf.gpu[i].vote);
 	}
@@ -5451,6 +5466,7 @@ hakios_gpu_recover(void)
 	if (!gpu_kept || gpu_asleep || !core_runs) {
 		return false;
 	}
+	hakios_gpu_hangs++;                     /* (kern.hakios.gpu_hangs, for System Check) */
 	if (gpu_failed_count == sizeof(gpu_failed) / sizeof(gpu_failed[0]) ||
 	    (gpu_recovered_at[2] != 0 && began - gpu_recovered_at[2] < minute)) {
 		if (gpu_recoveries < 1000) {
