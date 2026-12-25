@@ -4,8 +4,15 @@ HakiOS on the **Xiaomi POCO F4** (`munch`, also sold as the Redmi K40S): Qualcom
 Adreno 650, UFS. Apple's open-source Darwin kernel (XNU, xnu-8796.121.2) with an iOS 16.5 user space, built on
 [HakiOS](https://github.com/oosexgang/hakios-xnu-kernel).
 
-It runs from RAM: the phone is started with `fastboot boot`, nothing is flashed, no partition is written, and a
-reboot gives the phone back to Android. This is a research bench with known defects, not a daily system.
+**Two ways to start iOS.** Tethered, with nothing flashed: the loader goes into RAM through `fastboot boot` from a
+computer, iOS runs from RAM for one session, and a reboot brings the phone back to its own Android with its data
+untouched. Or, ported from alioth and not yet tried on the POCO F4 (munch), **without a computer** (untethered):
+Android's own boot image in `boot_a` gets a small tail, the UEFI, the loader and the iOS bundle added
+([dual boot](docs/munch-dualboot.md)); every start is still Android, and alioth's
+[iOS Boot](https://github.com/xiongnemo/alioth-boot-switch) app restarts the phone into iOS once. That is the one
+partition written, and the app (or `fastboot flash boot_a` of the backup) writes it back. The untethered start
+needs the system image on the phone itself as an Android DSU image -- a file Android keeps in its own storage, with
+no repartitioning. iOS sees the phone as an iPhone X (`iPhone10,3`).
 
 **Latest release: [munch kit 1.4.1](https://github.com/Akhdaa/hakios-xiaomi-munch/releases/tag/kit-v1.4.1)**.
 How to use it: [The kit](#the-kit-the-easy-way).
@@ -61,6 +68,7 @@ The [kit guide](devices/munch/kit/README.md#what-you-need) lists the requirement
 | Part | State | In short |
 |---|---|---|
 | Boot | works | `fastboot boot`, then the system image to RAM (about 100 s) |
+| Starting without a computer | ported, not tried on munch | The dual boot from `boot_a` ([docs/munch-dualboot.md](docs/munch-dualboot.md)): the image is built on a PC from the phone's own `boot_a` (`devices/munch/tools/mkdualboot.py`; it holds Apple's files, so it is never published). Tried on alioth on 2026-12-23 with alioth's [iOS Boot](https://github.com/xiongnemo/alioth-boot-switch) app 0.4 (a plain restart gave Android; the app's "start iOS" brought iOS up without a computer; shutting down in iOS gave Android again); on munch only the host tests have run |
 | Display | works | 120 Hz by default in the kit (`PANEL_HZ=60` for 60 Hz); brightness, Auto-Brightness and Night Shift. The slider does not follow Auto-Brightness, as on hakios-alioth |
 | Touch, buttons | works | 10 fingers; power and volume |
 | CPU | works | all 8 cores; the clocks follow the load |
@@ -179,7 +187,9 @@ port: GPU, Metal, display and camera code this port is adapted from),
 [dekefake/hackios-op8pro](https://github.com/dekefake/hackios-op8pro) (the OnePlus 8 Pro port: X55, MHI and Sahara),
 [Mu-Silicium](https://github.com/Project-Silicium/Mu-Silicium) (UEFI), Mesa
 (freedreno, ir3), Apple's open-source releases (xnu and friends), and Qualcomm's and Xiaomi's published Linux
-kernel sources for the hardware details.
+kernel sources for the hardware details. The untethered start's layout in `boot_a` follows Project-Aloha's
+[DualBootKernelPatcher](https://github.com/Project-Aloha/DualBootKernelPatcher) (MIT; the tail, the packer and the
+checks here are our own code).
 
 Touch on a replacement screen with a FocalTech part: [@songchiyu](https://github.com/songchiyu), who found
 that such a part's empty report slots are zeros, read as a finger held at 0, 0, and fixed it in the input path
