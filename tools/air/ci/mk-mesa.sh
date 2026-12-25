@@ -90,7 +90,10 @@ tree() {
 	fi
 	[ -d "$root/tools/mesa/metal/air" ] || { echo "mk-mesa.sh: $root has no tools/mesa/metal/air"; exit 1; }
 	rm -rf "$src/src/compiler/air"
-	ln -sfn "$root/tools/mesa/metal/air" "$src/src/compiler/air"
+	# A copy, not a link: air_metal_cache.c includes air_seed_build.h, which the phone's build generates
+	# (tools/mk-mesa-metal.sh) and this host build must generate here without writing into the source tree.
+	cp -r "$root/tools/mesa/metal/air" "$src/src/compiler/air"
+	printf '#define AIR_SEED_BUILD_ID "%s"\n' "$sum" > "$src/src/compiler/air/air_seed_build.h"
 }
 
 COMMON=(-Dplatforms= -Dvulkan-drivers= -Dglx=disabled -Degl=disabled -Dgbm=disabled -Dopengl=true
