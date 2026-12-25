@@ -447,6 +447,7 @@ metal_gpu_trace	u
 metal_half_f32	u
 metal_honest_caps	u
 metal_index_walk	u
+metal_ir3_debug	u
 metal_ir3_threads	u
 metal_keep_desc	u
 metal_lazy_memoryless	u
