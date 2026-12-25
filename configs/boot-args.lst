@@ -438,6 +438,7 @@ metal_dump_air	u
 metal_fbread_samples	u
 metal_fd_debug	u
 metal_fd_magic	u
+metal_fd_nonpos_pad	u
 metal_fd_regs	u
 metal_fd_trace	u
 metal_fd_vsc	u
