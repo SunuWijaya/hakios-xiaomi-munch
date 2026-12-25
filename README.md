@@ -108,7 +108,8 @@ Yamanote Rush (App Store), a Metal game, on the Metal driver adapted from alioth
 2026-12-23; not yet tried on the POCO F4): its shaders are translated from Apple's format and compiled by Mesa's
 freedreno ir3 for the Adreno 650. On alioth it starts and drives, drawn right with the 2026-12-23 fixes (branch
 w23-cand, to be merged into alioth after their checks). Not there yet: 17 to 29 frames a second (the aim is 60), and
-after a few minutes the GPU still hangs and the picture goes black. Both are being worked on.
+after a few minutes the GPU still hangs and the picture goes black. Both are being worked on. How Metal works on this
+port and what is missing: [Metal](#metal).
 
 Known problems: the music panel on the lock screen flickers (MediaRemoteUI crashes and is started again); a tear
 line can show while things move fast; about five minutes after the screen locks, iOS's background work keeps the
@@ -127,6 +128,39 @@ them in the very order in which an earlier one had reset.
 | `hakios-metal/` | the Metal driver for the Adreno, through the kernel's GPU driver, with its host tests |
 | `userland/src/HakiosMetalCA.m` | the CoreAnimation plug-in that puts the desktop on Metal |
 | `drivers/`, `xnuloader/`, `xnu/`, `userland/`, `tools/` | HakiOS's common tree with the changes this port needed |
+
+## Metal
+
+iOS's own Metal framework stays; what is under it is this port's:
+
+- **The device.** Installed apps get an `MTLDevice` from the port's driver (`/redwood/lib/libhakios.metal.dylib`):
+  command buffers, render and compute encoders, buffers, textures, IOSurfaces and drawables. The system's own programs
+  stay on OpenGL ES unless `ca_metal=1` (off by default). With `metal_plugin=1` (off by default) Apple's own device
+  discovery finds the same driver.
+- **The shaders.** An app's Metal shaders come as Apple's AIR (LLVM bitcode). The port translates AIR into Mesa's NIR
+  (`tools/mesa/metal/air`), and Mesa's ir3 compiler -- the one Linux uses for Adreno GPUs -- compiles that for the
+  Adreno 650. Translations are kept in a cache on disk.
+- **The GPU work.** What the encoders record is replayed into Mesa 25.0.7's Gallium freedreno driver
+  (`/redwood/lib/libhakios.air.dylib`), which writes the Adreno's command streams; the kernel's GPU driver runs them.
+  freedreno draws in tiles in the GPU's own memory (GMEM), as Adreno GPUs are made to.
+
+Tested on the POCO F4: installed apps draw with Metal (`metal=1`); System Check's Metal tab passes everything except 3
+skipped with `metal_plugin=1` in `settings.txt`, and without it the Metal service test fails because Apple's own Metal
+discovery does not find the driver. The desktop stays on OpenGL ES. On alioth (the K40 port this driver is adapted
+from) Map draws with Metal at about 60 fps, SceneKit, SpriteKit, Core Image and Flutter run on it, and System Check's
+Metal tab passed 125 of its 130 tests on a 2026-12-23 test build (4 skipped). Yamanote Rush plays (Games, above).
+The Metal boot arguments (`metal_*`) are listed in
+[docs/boot-args.md](docs/boot-args.md#munch-feature-options).
+
+Not there yet (measured on alioth, the same driver):
+
+- **Speed in heavy 3D.** Yamanote Rush runs at 17 to 29 frames a second, held back by the GPU: its scene, drawn with
+  4x multisampling, takes about 44 ms a frame because its 2.7 million triangles are processed again for every tile;
+  sorting them into tiles (binning) and the shadow pass take about 7 ms each.
+- **A GPU hang in long play.** After 3 to 11 minutes of Yamanote Rush the GPU stops in the middle of the scene; its
+  counters show vertex and fragment work each waiting for the other. The kernel notices, the GPU recovers and the
+  system goes on; the game's picture stays black until the game is closed and opened again. Being worked on.
+- **The compositor on Metal** is off by default (below).
 
 ## Not here, by design
 
