@@ -247,8 +247,10 @@ Documentation of the port: [Telegram](https://t.me/ProjectIseng).
 
 [HakiOS](https://github.com/oosexgang/hakios-xnu-kernel) and its team (the kernel port, loader, common drivers,
 user space and hakios-metal), [xiongnemo/hakios-alioth](https://github.com/xiongnemo/hakios-alioth) (the POCO F3 / K40
-port: GPU, Metal, display and camera code this port is adapted from),
+port: GPU, Metal, display, camera and dual-boot code this port is adapted from),
 [dekefake/hackios-op8pro](https://github.com/dekefake/hackios-op8pro) (the OnePlus 8 Pro port: X55, MHI and Sahara),
+[dumpcode404/xiaomi_sm8250_kernel_e404_fork](https://github.com/dumpcode404/xiaomi_sm8250_kernel_e404_fork) (POCO F4
+Android kernel reference),
 [Mu-Silicium](https://github.com/Project-Silicium/Mu-Silicium) (UEFI), Mesa
 (freedreno, ir3), Apple's open-source releases (xnu and friends), and Qualcomm's and Xiaomi's published Linux
 kernel sources for the hardware details. The untethered start's layout in `boot_a` follows Project-Aloha's
