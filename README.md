@@ -77,7 +77,7 @@ The [kit guide](devices/munch/kit/README.md#what-you-need) lists the requirement
 | Touch, buttons | works | 10 fingers; power and volume |
 | CPU | works | all 8 cores; the clocks follow the load |
 | GPU | works | Adreno 650 through Mesa (OpenGL ES), 305 to 670 MHz. System Check's GPU tab: 83 of 83 pass |
-| Metal | works | in installed apps (`metal=1`). System Check's Metal tab: everything passes except 3 skipped with `metal_plugin=1` in `settings.txt`; without it the Metal service test fails, because Apple's own Metal discovery does not find the driver. The desktop stays on OpenGL ES |
+| Metal | works | in installed apps (`metal=1`). Apple's own Metal discovery finds the driver by default since 2026-12-24, for Apple Maps only (`metal_plugin=0` turns it off; `metal_plugin=1` gives it to the allowed apps as well; tested on alioth's phone, not yet on munch). System Check's Metal tab: everything passes except 3 skipped with `metal_plugin=1` in `settings.txt`; without the plug-in the Metal service test fails, because Apple's own Metal discovery does not find the driver. The desktop stays on OpenGL ES |
 | Wi-Fi | works | QCA6390; joins a network from Settings |
 | Bluetooth | works | earbuds and speakers pair and play sound; the kit takes iOS's audio plug-in from your own IPSW. Other devices see the phone as "iPhone" |
 | Sound, microphone | works | both speakers; Voice Memos records |
@@ -137,8 +137,10 @@ iOS's own Metal framework stays; what is under it is this port's:
 
 - **The device.** Installed apps get an `MTLDevice` from the port's driver (`/redwood/lib/libhakios.metal.dylib`):
   command buffers, render and compute encoders, buffers, textures, IOSurfaces and drawables. The system's own programs
-  stay on OpenGL ES unless `ca_metal=1` (off by default). With `metal_plugin=1` (off by default) Apple's own device
-  discovery finds the same driver.
+  stay on OpenGL ES unless `ca_metal=1` (off by default), except Apple Maps: since 2026-12-24 the kernel's accelerator
+  names the port's Metal plug-in by default (`metal_plugin=0` turns it off; `metal_plugin=1` gives the device through
+  Apple's own discovery to the applications the rules allow as well), and the plug-in gives the device to Apple Maps
+  (`Maps`) and the system programs named in `metal_procs=`. The desktop stays on OpenGL ES.
 - **The shaders.** An app's Metal shaders come as Apple's AIR (LLVM bitcode). The port translates AIR into Mesa's NIR
   (`tools/mesa/metal/air`), and Mesa's ir3 compiler -- the one Linux uses for Adreno GPUs -- compiles that for the
   Adreno 650. Translations are kept in a cache on disk.
@@ -146,11 +148,14 @@ iOS's own Metal framework stays; what is under it is this port's:
   (`/redwood/lib/libhakios.air.dylib`), which writes the Adreno's command streams; the kernel's GPU driver runs them.
   freedreno draws in tiles in the GPU's own memory (GMEM), as Adreno GPUs are made to.
 
-Tested on the POCO F4: installed apps draw with Metal (`metal=1`); System Check's Metal tab passes everything except 3
-skipped with `metal_plugin=1` in `settings.txt`, and without it the Metal service test fails because Apple's own Metal
-discovery does not find the driver. The desktop stays on OpenGL ES. On alioth (the K40 port this driver is adapted
-from) Map draws with Metal at about 60 fps, SceneKit, SpriteKit, Core Image and Flutter run on it, and System Check's
-Metal tab passed 125 of its 130 tests on a 2026-12-23 test build (4 skipped). Yamanote Rush plays (Games, above).
+Tested on the POCO F4 (before 2026-12-24): installed apps draw with Metal (`metal=1`); System Check's Metal tab passes
+everything except 3 skipped with `metal_plugin=1` in `settings.txt`, and without it the Metal service test fails
+because Apple's own Metal discovery does not find the driver. The desktop stays on OpenGL ES. On alioth (the K40 port
+this driver is adapted from) Map draws with Metal at about 60 fps, SceneKit, SpriteKit, Core Image and Flutter run on
+it, and System Check's Metal tab passed 125 of its 130 tests on a 2026-12-23 test build (4 skipped). On alioth's
+default build of 2026-12-24 the accelerator names the Metal plug-in by default (for Apple Maps only), Maps is in the
+system image, its map tiles load over Wi-Fi without a SIM and the standard map and satellite view draw right, and
+System Check's `metal.services` passes for the first time; not yet tried on munch. Yamanote Rush plays (Games, above).
 The Metal boot arguments (`metal_*`) are listed in
 [docs/boot-args.md](docs/boot-args.md#munch-feature-options).
 
