@@ -333,6 +333,7 @@ gpu_irq	k
 gpu_keep	k
 gpu_level	k
 gpu_log	k
+gpu_perf_s	k
 gpu_push_gpuonly	k
 gpu_push_ms	k
 gpu_push_write	k

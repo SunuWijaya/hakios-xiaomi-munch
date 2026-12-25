@@ -323,6 +323,7 @@ GPU_IRQ	arg	gpu_irq	GPU and display	k	hakios.adreno.c
 GPU_KEEP	arg	gpu_keep	GPU and display	k	hakios.gpu.cpp	
 GPU_LEVEL	arg	gpu_level	GPU and display	k	hakios.adreno.c	
 GPU_LOG	arg	gpu_log	GPU and display	k	hakios.adreno.c	
+GPU_PERF_S	arg	gpu_perf_s	GPU and display	k	hakios.adreno.c	1-60 (off): a profile of the shader processors: every N s while the GPU has work, one kernel line `adreno: gpu perf:` with the time, the core's speed and the twelve SP counters the hang watch reads since the last line -- cycles busy, with the ALUs working, stalled on the VPC and on the RB, and the eight of `gpu_hang_sp=` (by default stalled on the texture unit, wave context cycles, FS / VS stage wave cycles, waves waiting / idle / in a long sync / at a join). What a GPU-bound app's shaders spend their cycles on. Ported from xiongnemo/hakios-alioth a678260a.
 GPU_PUSH_GPUONLY	arg	gpu_push_gpuonly	GPU and display	k	hakios.gpu.cpp	
 GPU_PUSH_MS	arg	gpu_push_ms	GPU and display	k	hakios.gpu.cpp	
 GPU_PUSH_WRITE	arg	gpu_push_write	GPU and display	k	hakios.gpu.cpp	naming a surface for writing is no reason by itself

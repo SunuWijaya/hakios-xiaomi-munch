@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **969 arguments**: 708 read by the kernel, 43 by the loader, 287 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **970 arguments**: 709 read by the kernel, 43 by the loader, 287 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -70,6 +70,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `gpu_hang_forgive` | 1 (off): after the GPU has hung and been brought back (`gpu_recover`), the app whose work hung it goes on: only the submissions that were lost fail, as on Linux's msm driver. Without it every submission that app makes afterwards is refused, so its picture stays frozen until it is restarted. The limit of three recoveries a minute stays. Made for Yamanote Rush, whose hang comes on a random frame of a still scene after minutes of the same frames. Ported from xiongnemo/hakios-alioth e3a52813. |
 | `gpu_hang_s` | 2: how many seconds the GPU may stand still (the fence, the ring's read pointer and its place in the first-level command buffer unmoved) before the kernel calls it hung and brings it back; 1-120. Whatever N is, once the GPU has stood still for a second the kernel logs a line every second: the status, where it is in the second-level command buffer, and what the shader processors did since the last line (cycles busy, with the ALUs working, stalled on the VPC, stalled on the RB -- their counters 20-23). A diagnostic for Yamanote Rush's hang: ALU cycles going on means a shader still running (a draw that takes seconds), none means a deadlock. A second line gives the counters 12-19 (`gpu_hang_sp=`). Ported from xiongnemo/hakios-alioth 18cd2ab6 and 54f883bd. |
 | `gpu_hang_sp` | 4,9,10,12,20,22,24,26: what the shader processors' counters 12-19 count for `gpu_hang_s`'s second line (a6xx `a6xx_sp_perfcounter_select` numbers, 0-127, up to eight, in order): by default cycles stalled on the texture unit, wave context cycles, fragment-stage and vertex-stage wave cycles, and waves waiting, idle, in a long sync and at a join -- what the waves of a hang wait on. Ported from xiongnemo/hakios-alioth 54f883bd. |
+| `gpu_perf_s` | 1-60 (off): a profile of the shader processors: every N s while the GPU has work, one kernel line `adreno: gpu perf:` with the time, the core's speed and the twelve SP counters the hang watch reads since the last line -- cycles busy, with the ALUs working, stalled on the VPC and on the RB, and the eight of `gpu_hang_sp=` (by default stalled on the texture unit, wave context cycles, FS / VS stage wave cycles, waves waiting / idle / in a long sync / at a join). What a GPU-bound app's shaders spend their cycles on. Ported from xiongnemo/hakios-alioth a678260a. |
 | `gpugov_pending` | The default since 2026-12-23 (gpugov_pending=0 turns it off): the GPU governor counts outstanding GPU work: a 50 ms look at whose start work was outstanding that is still not done at its end counts as 100 % busy (the idle rule is held while the core's fence has not reached the last submission), and the minute line adds 'gpugov_pending: N looks counted busy with a submission outstanding through them'. 0: as before 2026-12-23. Ported from xiongnemo/hakios-alioth fa9be45a and 7e6666dd. |
 | `haptic_bst_ignore` | 1 plays through a boost short circuit flag alone instead of resetting the haptic chip, as Android masks it (alioth eefbb2c). Default 0. |
 | `haptic_trim` | Override the Munch AW86927 resonance trim (0–63). Omit for the stock trim. |
@@ -150,7 +151,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `wifi_leave_quiet` | 1 suppresses link-down when a Wi-Fi leave finds no active link. Default 0. |
 | `wifi_ps_dark` | 1 enables station power saving while the panel is blanked. Default 0. |
 
-## GPU and display (201)
+## GPU and display (202)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -295,6 +296,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `gpu_keep` | K | `hakios.gpu.cpp` | `CONFIG_GPU_KEEP` |  |
 | `gpu_level` | K | `hakios.adreno.c` | `CONFIG_GPU_LEVEL` |  |
 | `gpu_log` | K | `hakios.adreno.c` | `CONFIG_GPU_LOG` |  |
+| `gpu_perf_s` | K | `hakios.adreno.c` | `CONFIG_GPU_PERF_S` |  |
 | `gpu_push_gpuonly` | K | `hakios.gpu.cpp` | `CONFIG_GPU_PUSH_GPUONLY` |  |
 | `gpu_push_ms` | K | `hakios.gpu.cpp` | `CONFIG_GPU_PUSH_MS` |  |
 | `gpu_push_write` | K | `hakios.gpu.cpp` | `CONFIG_GPU_PUSH_WRITE` |  |
