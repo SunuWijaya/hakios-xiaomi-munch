@@ -440,6 +440,7 @@ metal_fd_debug	u
 metal_fd_magic	u
 metal_fd_nonpos_pad	u
 metal_fd_regs	u
+metal_fd_syncdraw	u
 metal_fd_trace	u
 metal_fd_vsc	u
 metal_few_hops	u
@@ -448,6 +449,7 @@ metal_fp_contract	u
 metal_fps	u
 metal_fs_dbl_max	u
 metal_fs_end_nops	u
+metal_fs_switch_label	u
 metal_gmem	u
 metal_gmem_ccu	u
 metal_gmem_draws	u
