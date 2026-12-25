@@ -338,7 +338,9 @@ gpu_perf_s	k
 gpu_push_gpuonly	k
 gpu_push_ms	k
 gpu_push_write	k
+gpu_rail_top	k
 gpu_recover	k
+gpu_reg	k
 gpu_ring_switch	k
 gpu_sleep	k
 gpu_sleep_cx	k
