@@ -19,7 +19,7 @@ changes to it; the scripts named fetch the release and put the changes on.
 - the build tools: Apple's [libdispatch](https://github.com/apple-oss-distributions/libdispatch), [libpthread](https://github.com/apple-oss-distributions/libpthread) and [AvailabilityVersions](https://github.com/apple-oss-distributions/AvailabilityVersions), [bootstrap_cmds](https://github.com/markmentovai/bootstrap_cmds), [unifdef](https://github.com/fanf2/unifdef), the [macOS 13.3 SDK](https://github.com/joseluisq/macosx-sdks) and the [iPhoneOS 16.5 SDK](https://github.com/theos/sdks) -- `xnu-deps/setup.sh`
 - not fetched by anything here: the Darwin 16.5 user space, which you lay out from your own IPSW (`sysimage/`), and the phone's own firmware, pulled from its Android (`fw-*`)
 
-## Unreleased (`munch` / `staging`)
+## 2026-12-25: kit-v1.5
 
 - gpu, metal: ported `alioth` updates, including `metal_fd_sync_prog=1` (A650 program-overlap hang fix, on by default), `gpu_umem=1` (large client buffers in task memory, on by default; `gpu_umem=0` reverts to the fixed kernel pool), 3.5 GB client GPU VA space (`SPACE_TABLES=1800`), `gpu_hang_forgive=1`, `gpu_switch_wait=1`, `metal_fbread_samples=1`, and Apple Maps Metal discovery (`metal_plugin`).
 - display, userland: fixed `backboardd` `SIGABRT` on brightness slider commit (`CBSliderCommitTelemetry` on legacy backlight) and raised the remaining 1024-byte `kern.bootargs` buffers in `userland/src/inject.c` to 4096 bytes.
