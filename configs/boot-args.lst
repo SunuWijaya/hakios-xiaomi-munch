@@ -416,6 +416,7 @@ metal_cache	u
 metal_damage	u
 metal_defer	u
 metal_draw_lean	u
+metal_draw_mark	u
 metal_draw_phases	u
 metal_draw_trace	u
 metal_draw_trace_procs	u
