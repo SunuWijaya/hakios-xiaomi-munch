@@ -325,6 +325,7 @@ gpu_dcvs	k
 gpu_exact	k
 gpu_fixes	k
 gpu_hang_forgive	k
+gpu_hang_map	k
 gpu_hang_s	k
 gpu_hang_sp	k
 gpu_hwcg	k
