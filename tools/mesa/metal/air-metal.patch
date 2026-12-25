@@ -92,7 +92,7 @@ to provide shows up as a test that cannot be written.
  typedef pthread_t       thrd_t;
  typedef pthread_key_t   tss_t;
  typedef pthread_mutex_t mtx_t;
-+#  if defined(__GLIBC__)
++#  if defined(__GLIBC__) && !defined(__cplusplus)
 +#    if __GLIBC_USE(ISOC23)
 +#      define C11_LIBC_HAS_CALL_ONCE 1
 +#    endif
