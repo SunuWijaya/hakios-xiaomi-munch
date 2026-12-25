@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **960 arguments**: 705 read by the kernel, 43 by the loader, 281 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **961 arguments**: 705 read by the kernel, 43 by the loader, 282 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -106,6 +106,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `metal_msaa_ubwc` | The default since 2026-12-23: every Metal multisample texture (colour and depth/stencil) is made without UBWC compression, still tiled; metal_msaa_ubwc=1 makes them compressed again, as before (HAKIOS_METAL_MSAA_UBWC=1, rwa_device.msaa_no_ubwc, PIPE_BIND_CONST_BW). In Yamanote Rush the 4x RG11B10Float scene target came out as noise wherever it went through memory, and right with freedreno's compression off (noubwc). Ported from xiongnemo/hakios-alioth b6a98b14 and 7e6666dd. |
 | `metal_nocopy` | On by default: 0 turns off serving -newBufferWithBytesNoCopy: and textures over its buffers or -newTextureWithBytesNoCopy: pages as mirrors filled before and written back after GPU use. |
 | `metal_packed16_high` | 1 (off by default) serves Metal's four packed 16-bit formats (40-43) with their colour channels named from the high end, the old comparison table; by default they use Apple's low-end layout (B5G6R5, A1B5G5R5, A4B4G4R4, B5G5R5A1). RWA_PACKED16=0 still declines all four. Ported from xiongnemo/hakios-alioth 65885e8b. |
+| `metal_pred_max` | N NIR instructions (off): a divergent leaf `if` whose arm has more than N instructions is branched over instead of predicated (tools/mesa/metal/ir3-wide-if-branch.patch, HAKIOS_IR3_PRED_MAX, set in Metal processes only). ir3 predicates every such arm, so every wave issues it whatever its condition, where a branch skips it when no fiber of the wave takes it -- the usual case for a condition that changes only from mesh to mesh. Yamanote Rush's YR/Toon fragment shader ran 2,344 of its 8,487 slots that way for every pixel; with 16, 124 (its main path's shortest way 1,361 -> 1,051 slots). The same results either way. Written 2026-12-23 (the PC's ir3_compiler: YR/Toon 8487 -> 8344 instructions); not run on the phone yet. Ported from xiongnemo/hakios-alioth 2e0c4bed. |
 | `metal_present_after_gpu` | 1 (off) is a test road: a command buffer's scheduled handlers -- a present is one -- are delivered once the GPU has finished it, not once it is submitted. The GPU's one ring puts a frame before the window server's reading of it, but not before the display's own reading of a surface it was handed straight as a layer (an app's full-screen CAMetalLayer); if a picture is shown before it is finished (torn, half drawn), this should take that away, with presents coming later. |
 | `metal_ptr_slots` | 1 (off by default): the Metal translator takes a pointer kept in a local (its byte offset kept there, where it points remembered while translating) and arrays of textures (array<texture2d<T>, N> bound as N textures, an element chosen at run time). Since 2026-12-22 also when the local is reached through a function's pointer argument whose offset the call site knows: a struct of device pointers built in a local and passed to a function of the module, where the pointers are read back. Corpus with the phone's switches: 8,588 -> 9,063 translated (144 by the same day's store through a chosen pointer, 331 through a known offset); none lost. Ported from xiongnemo/hakios-alioth 3e3f76d9. |
 | `metal_quad_helpers` | On by default: 0 turns off helper invocations for fragment stages that take derivatives (air_finalize.c fs_takes_derivatives). |
@@ -864,7 +865,7 @@ On the upstream K40, the first three checks passed on December 10 (ready after 4
 | `ufs_probe` | LU | `init.c`, `loader.c` | `CONFIG_UFS_PROBE` |  |
 | `var_hfs_new` | LU | `init.c`, `loader.c` | `CONFIG_VAR_HFS_NEW` |  |
 
-## User space (331)
+## User space (332)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -1010,6 +1011,7 @@ On the upstream K40, the first three checks passed on December 10 (ready after 4
 | `metal_nodefer` | U | `alioth_metal.m` | `CONFIG_METAL_NODEFER` |  |
 | `metal_out_once` | U | `alioth_metal.m` | `CONFIG_METAL_OUT_ONCE` |  |
 | `metal_packed16_high` | U | `alioth_metal.m` | `CONFIG_METAL_PACKED16_HIGH` |  |
+| `metal_pred_max` | U | `alioth_metal.m` | `CONFIG_METAL_PRED_MAX` |  |
 | `metal_present_after_gpu` | U | `alioth_metal.m` | `CONFIG_METAL_PRESENT_AFTER_GPU` |  |
 | `metal_profile` | U | `alioth_metal.m` | `CONFIG_METAL_PROFILE` |  |
 | `metal_ptr_slots` | U | `alioth_metal.m` | `CONFIG_METAL_PTR_SLOTS` |  |

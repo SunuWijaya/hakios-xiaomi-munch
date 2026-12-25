@@ -459,6 +459,7 @@ metal_nodefer	u
 metal_out_once	u
 metal_packed16_high	u
 metal_plugin	ku
+metal_pred_max	u
 metal_present_after_gpu	u
 metal_procs	ku
 metal_profile	u
