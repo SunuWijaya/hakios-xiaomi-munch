@@ -4,15 +4,19 @@ HakiOS on the **Xiaomi POCO F4** (`munch`, also sold as the Redmi K40S): Qualcom
 Adreno 650, UFS. Apple's open-source Darwin kernel (XNU, xnu-8796.121.2) with an iOS 16.5 user space, built on
 [HakiOS](https://github.com/oosexgang/hakios-xnu-kernel).
 
-**Two ways to start iOS.** Tethered, with nothing flashed: the loader goes into RAM through `fastboot boot` from a
-computer, iOS runs from RAM for one session, and a reboot brings the phone back to its own Android with its data
-untouched. Or, ported from alioth and not yet tried on the POCO F4 (munch), **without a computer** (untethered):
-Android's own boot image in `boot_a` gets a small tail, the UEFI, the loader and the iOS bundle added
-([dual boot](docs/munch-dualboot.md)); every start is still Android, and alioth's
-[iOS Boot](https://github.com/xiongnemo/alioth-boot-switch) app restarts the phone into iOS once. That is the one
-partition written, and the app (or `fastboot flash boot_a` of the backup) writes it back. The untethered start
-needs the system image on the phone itself as an Android DSU image -- a file Android keeps in its own storage, with
-no repartitioning. iOS sees the phone as an iPhone X (`iPhone10,3`).
+**By default nothing is flashed (a RAM boot).** The loader goes into RAM through `fastboot boot` from a computer, iOS
+runs from RAM for one session, and a reboot brings the phone back to its own Android with its data untouched; the
+kit's `start.bat` starts iOS this way. The system image can also be kept on the phone itself, as an Android DSU image
+-- a file Android keeps in its own storage, with no repartitioning.
+
+**Optionally, without a computer** (untethered: ported from alioth, where it was tried on 2026-12-23, not yet tried
+on the POCO F4): with the system image as an Android DSU image, Android's own boot image in `boot_a` gets a small
+tail, the UEFI, the loader and the iOS bundle added ([dual boot](docs/munch-dualboot.md)). Every start is still
+Android, and alioth's [iOS Boot](https://github.com/xiongnemo/alioth-boot-switch) app restarts the phone into iOS
+once; iOS still runs from RAM. `boot_a` is the one partition written, once, when the app installs it; the app (or
+`fastboot flash boot_a` of the backup) writes the original back.
+
+iOS sees the phone as an iPhone X (`iPhone10,3`). This is a research bench with known defects, not a daily system.
 
 **Latest release: [munch kit 1.4.1](https://github.com/Akhdaa/hakios-xiaomi-munch/releases/tag/kit-v1.4.1)**.
 How to use it: [The kit](#the-kit-the-easy-way).
@@ -123,7 +127,8 @@ them in the very order in which an earlier one had reset.
 - No serial numbers, MAC addresses, IMEI, or sensor and modem calibration. The Mu-Silicium build and the device tree
   under `devices/munch/prebuilt/` are here, as in hakios-alioth; the tree's serial number and chip ID are zeroed.
 - No keys, no activation, no Apple services (Apple ID, iCloud, App Store), no DRM circumvention.
-- No writes to the phone's storage: no `fastboot flash`, no partition written. The modem's file systems, once
+- No writes to the phone's storage: no `fastboot flash`, no partition written (except the opt-in dual boot from
+  `boot_a`, never done automatically: [docs/munch-dualboot.md](docs/munch-dualboot.md)). The modem's file systems, once
   cellular gets that far, are to be served read only.
 
 ## The phone it is developed on
