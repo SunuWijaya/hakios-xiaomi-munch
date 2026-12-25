@@ -546,7 +546,7 @@ window_server_fixes(void)
 		say("hakios: the shader compiler of CoreAnimation is %s\n", orig_compile_shader ? "watched" : "NOT watched");
 		watch_for_faults();
 		{
-			char arguments[1024] = "";
+			char arguments[4096] = "";
 			size_t size = sizeof(arguments) - 1;
 
 			if (sysctlbyname("kern.bootargs", arguments, &size, NULL, 0) == 0 &&
@@ -963,6 +963,37 @@ light_sensor_fixes(void)
 	orig_ab_handle_event = (uintptr_t (*)(id, SEL, void *, IOHIDServiceClientRef))original;
 	method_setImplementation(method, (IMP)ab_handle_event);
 	say("hakios: CoreBrightness: -[CBABModuleiOS handleHIDEvent:from:] (%s) watched\n", method_getTypeEncoding(method));
+}
+
+/*
+ * Legacy backlight path (without new-backlight-architecture): on slider release (Commit: 1),
+ * -[CBSliderCommitTelemetry fillEntry:withTimestamp:slider:apce:andTrackedState:] reads
+ * DisplayBrightness expecting an NSDictionary (for NitsPhysical), receives an NSNumber, and
+ * aborts backboardd with -[__NSCFNumber objectForKey:]. Disable that CoreAnalytics telemetry hook.
+ */
+#define CB_SLIDER_COMMIT_LOG            0x1af037b64UL   /* -[CBSliderCommitTelemetry logAfterUserBrightnessCommitWithTimestamp:slider:apce:andTrackedState:] (20F66) */
+
+static void
+slider_commit_log_noop(__unused id self, __unused SEL selector, __unused int64_t ts, __unused float slider,
+    __unused float apce, __unused uint32_t tracked)
+{
+}
+
+static void
+slider_commit_telemetry_fix(void)
+{
+	Class cls = objc_getClass("CBSliderCommitTelemetry");
+	Method method = cls ? class_getInstanceMethod(cls,
+	    sel_registerName("logAfterUserBrightnessCommitWithTimestamp:slider:apce:andTrackedState:")) : NULL;
+	IMP original = method ? method_getImplementation(method) : NULL;
+
+	if (original == NULL || (uintptr_t)original != CB_SLIDER_COMMIT_LOG + slide) {
+		say("hakios: -[CBSliderCommitTelemetry logAfterUserBrightnessCommit...]: found %#lx, not what was expected; left alone\n",
+		    original ? (uintptr_t)original - slide : 0);
+		return;
+	}
+	method_setImplementation(method, (IMP)slider_commit_log_noop);
+	say("hakios: CoreBrightness: -[CBSliderCommitTelemetry logAfterUserBrightnessCommit...] disabled (legacy backlight)\n");
 }
 
 /* ---- backboardd: the touch screen and the buttons ---------------------------------------------- */
@@ -1923,7 +1954,7 @@ input_thread(__unused void *arg)
 
 	pthread_setname_np("redwood input");
 	{
-		char arguments[1024] = "";
+		char arguments[4096] = "";
 		size_t size = sizeof(arguments) - 1;
 
 		if (sysctlbyname("kern.bootargs", arguments, &size, NULL, 0) == 0) {
@@ -2132,7 +2163,7 @@ container_manager_fixes(void)
 static void
 opengl_es(void)
 {
-	char arguments[1024] = "";
+	char arguments[4096] = "";
 	size_t size = sizeof(arguments) - 1;
 	const char *argument;
 	io_service_t gpu;
@@ -2472,7 +2503,7 @@ hakios_init(void)
 	}
 	slide = (uintptr_t)cache - CACHE_BASE;
 	if (strcmp(name, "backboardd") == 0) {
-		char arguments[1024] = "";
+		char arguments[4096] = "";
 
 		attention_report();
 		size_t size = sizeof(arguments) - 1;
@@ -2541,6 +2572,7 @@ hakios_init(void)
 		}
 		if (munch) {
 			light_sensor_fixes();
+			slider_commit_telemetry_fix();
 		}
 		if (slpi) {
 			orientation_fixes();    /* (the POCO F4's sensor DSP: devices/munch/drivers/sensors) */
