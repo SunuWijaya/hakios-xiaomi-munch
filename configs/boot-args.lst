@@ -433,6 +433,7 @@ metal_flutter	u
 metal_fp_contract	u
 metal_fps	u
 metal_gmem	u
+metal_gmem_ccu	u
 metal_gmem_draws	u
 metal_gmem_off	u
 metal_gmem_search	u
