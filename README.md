@@ -107,7 +107,8 @@ The [kit guide](devices/munch/kit/README.md#what-you-need) lists the requirement
 Yamanote Rush (App Store), a Metal game, on the Metal driver adapted from alioth (tried on alioth's phone on
 2026-12-23; not yet tried on the POCO F4): its shaders are translated from Apple's format and compiled by Mesa's
 freedreno ir3 for the Adreno 650. On alioth it starts and drives, drawn right with the 2026-12-23 fixes (branch
-w23-cand, to be merged into alioth after their checks). Not there yet: 17 to 29 frames a second (the aim is 60), and
+w23-cand, to be merged into alioth after their checks), and its vibration works: the rails rumble under the train as
+they should. Not there yet: 17 to 29 frames a second (the aim is 60), and
 after a few minutes the GPU still hangs and the picture goes black. Both are being worked on. How Metal works on this
 port and what is missing: [Metal](#metal).
 
