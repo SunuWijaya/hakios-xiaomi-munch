@@ -337,6 +337,7 @@ GPU_SLEEP	arg	gpu_sleep	GPU and display	k	hakios.gpu.cpp
 GPU_SLEEP_CX	arg	gpu_sleep_cx	GPU and display	k	hakios.adreno.c	
 GPU_SLEEP_TEST	arg	gpu_sleep_test	GPU and display	k	hakios.adreno.c	
 GPU_SPACES	arg	gpu_spaces	GPU and display	k	hakios.adreno.c	
+GPU_SWITCH_WAIT	arg	gpu_switch_wait	GPU and display	k	hakios.adreno.c	0 (default 1 since 2026-12-23): when one app's GPU work is still running and another app's comes (the kernel has to switch the GPU's page tables, which waits for the GPU to finish what it has), the switch waits as long as the GPU makes progress, and gives up only when the hang watch would call the GPU hung (`gpu_hang_s=`) or after 30 s. With 0 it gives up after 500 ms, as before, and that submission is never given to the GPU: its work is not drawn and the app's waits for it run out. Either way the submissions not given to the GPU are counted in `kern.hakios.gpu_dropped` (System Check reads it). Munch's client address spaces are off by default (`gpu_spaces=1` turns them on). Written 2026-12-23 after System Check's 15-minute `metal.stress` on alioth's phone: 274 s in, with ~500 ms of its work queued, the render server's submission was dropped this way and four stress command buffers failed ('did not finish within two seconds') with no GPU hang; the new way is not yet run on the phone. Ported from xiongnemo/hakios-alioth 1bf3a746.
 GPU_TEST_HANG	arg	gpu_test_hang	GPU and display	k	hakios.gpu.cpp	
 GPU_TEST_NOMEM	arg	gpu_test_nomem	GPU and display	k	hakios.gpu.cpp	
 GPU_WRAP	arg	gpu_wrap	GPU and display	k	hakios.gpu.cpp	

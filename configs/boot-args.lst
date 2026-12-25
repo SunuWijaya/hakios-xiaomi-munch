@@ -347,6 +347,7 @@ gpu_sleep	k
 gpu_sleep_cx	k
 gpu_sleep_test	k
 gpu_spaces	k
+gpu_switch_wait	k
 gpu_test_hang	k
 gpu_test_nomem	k
 gpu_wrap	k
