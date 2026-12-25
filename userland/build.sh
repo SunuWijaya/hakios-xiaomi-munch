@@ -586,6 +586,12 @@ if [ "${APPLEID:-0}" = 1 ]; then
 	AID=${APPLEID_DEPS:-../xnu-deps/build/appleid}
 	[ -f "$AID/prefix/lib/libapple_auth.a" ] || { echo "build.sh: APPLEID=1 needs $AID (tools/mk-appleid-deps.sh)" >&2; exit 1; }
 	mkdir -p root/lib root/sbin root/share/appleid
+	$DYN -arch arm64 -isysroot "${THEOS:-$HOME/theos}/sdks/iPhoneOS16.5.sdk" -miphoneos-version-min=16.0 \
+	    -std=gnu11 -O2 -Wall -Wextra -Wno-unused-function -Isrc/fpdec \
+	    -o obj/munch_fpdec src/fpdec/redwood_fpdec.c
+	mkdir -p root/bin
+	install -m 0755 obj/munch_fpdec root/bin/
+	cp src/fpdec/LICENSE root/share/appleid/fpdec-LICENSE
 	for hook in akd16:anisette16 appleaccount16:appleaccount16 keychain16:keychain16 store16:store16 icloud16:icloud16 \
 	    apns16:apns16 compat16:compat16; do
 		$DYN -miphoneos-version-min=16.0 -fobjc-arc -dynamiclib -framework Foundation -framework Security -lobjc -lMobileGestalt \
