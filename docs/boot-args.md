@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **992 arguments**: 715 read by the kernel, 43 by the loader, 303 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **997 arguments**: 715 read by the kernel, 43 by the loader, 308 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -18,6 +18,11 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `blk_wfe` | 1 enables an event-stream wait in the loader's block mailbox loop. Default 0. |
 | `board_pil_cdsp` | Physical base of the cDSP firmware carveout. The munch device tree gives 0x87800000. |
 | `board_pil_cdsp_size` | Size of the cDSP firmware carveout in bytes. The munch device tree gives 0x01400000. |
+| `bt_hid` | 0 disables Bluetooth HID keyboard/mouse forwarding via libhakios.bthid.dylib; on by default (userland/src/inject.c, src/inject_bthid.c). From xiongnemo/hakios-alioth (Akhdaa munch port, fixed in Akhdaa 06cdd3ef). |
+| `bt_hid_test` | 1 injects test Bluetooth keyboard/mouse events when bt_hid is active. From xiongnemo/hakios-alioth (Akhdaa munch port). |
+| `bt_rpa` | 1 sets LE random address before LE Create Connection (safe no-op on munch Skywalk H4BC). From xiongnemo/hakios-alioth (Akhdaa munch port). |
+| `bt_trace` | 1 logs bluetoothd HCI/SMP traffic (safe no-op on munch Skywalk H4BC). From xiongnemo/hakios-alioth (Akhdaa munch port). |
+| `bt_vsc` | 0 disables bluetoothd 0xfd48 vendor command rewrite (safe no-op on munch Skywalk H4BC). From xiongnemo/hakios-alioth (Akhdaa munch port). |
 | `ca_metal` | 1 enables the experimental CoreAnimation Metal compositor in backboardd. Default 0. |
 | `cam_bigout` | 1–30 scales a matching Photo-format video data output from the smaller NV12 preview every Nth frame. Still photos and movie formats keep their sensor rendering. Default 1 (since 2026-12-17); 0 turns it off. |
 | `cam_graphlog` | 1 logs the first two pictures and every hundredth picture at each capture graph output, including destination, size, pixel format and latency. Default 0. |
@@ -173,8 +178,10 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `usbmsc_quiet` | 1 delays commands after attach and reduces health-check traffic. Default 0. |
 | `usbsh_fork` | 0 (default 1 since 2026-12-23): usbsh's TCP port (2323, the computer's way in over usbmux or Wi-Fi) serves every connection in a process of its own, and a peer that has gone no longer holds a write for ever (60 s). With 0 it serves them one after another, as before 2026-12-23: one connection that never ended (a program that did not finish, a hang-up that never arrived) held all the others, and the kernel logged `connection -> 2323 refused (Operation timed out)` for minutes | the old way stopped answering three times in Yamanote Rush runs on 2026-12-23; on alioth the new way answered through a graphics gate and a whole Yamanote Rush run that evening (console, GPU trace, shader modules and draw traces all fetched); not yet tried on munch. Munch's usbsh did not have the TCP listener yet; it is ported here from alioth with the fork fix. Ported from xiongnemo/hakios-alioth 0161029d and 4e9a0493. |
 | `var_hfs_new` | 1 permits DSU HFS+ formatting when the first block is empty. The loader injects 2 on a fresh claim. Default 0. |
+| `wifi_file` | 1 joins /redwood/fw/network automatically at boot; 0 waits for Settings > Wi-Fi. From xiongnemo/hakios-alioth (Akhdaa munch port). |
 | `wifi_leave_quiet` | 1 suppresses link-down when a Wi-Fi leave finds no active link. Default 0. |
 | `wifi_ps_dark` | 1 enables station power saving while the panel is blanked. Default 0. |
+| `wifi_rssi_event` | 1 sends APPLE80211_M_RSSI_CHANGED on link-up and every 5 s (keeps status bar Wi-Fi bars accurate). From xiongnemo/hakios-alioth (Akhdaa munch port). |
 
 ## GPU and display (207)
 
@@ -909,7 +916,7 @@ On the upstream K40, the first three checks passed on December 10 (ready after 4
 | `ufs_probe` | LU | `init.c`, `loader.c` | `CONFIG_UFS_PROBE` |  |
 | `var_hfs_new` | LU | `init.c`, `loader.c` | `CONFIG_VAR_HFS_NEW` |  |
 
-## User space (353)
+## User space (358)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -933,8 +940,13 @@ On the upstream K40, the first three checks passed on December 10 (ready after 4
 | `bb_state` | K | `hakios.munch_baseband.cpp` | `CONFIG_BB_STATE` |  |
 | `bt` | K | `hakios.bt.c` | `CONFIG_BT` |  |
 | `bt_again` | K | `hakios.bt.c` | `CONFIG_BT_AGAIN` |  |
+| `bt_hid` | U | `inject.c`, `inject_bthid.c` | `CONFIG_BT_HID` |  |
+| `bt_hid_test` | U | `inject_bthid.c` | `CONFIG_BT_HID_TEST` |  |
 | `bt_idle` | K | `hakios.munch_bt.c` | `CONFIG_BT_IDLE` |  |
 | `bt_irq` | K | `hakios.munch_bt.c` | `CONFIG_BT_IRQ` |  |
+| `bt_rpa` | U | `inject_bthid.c` | `CONFIG_BT_RPA` |  |
+| `bt_trace` | U | `inject_bthid.c` | `CONFIG_BT_TRACE` |  |
+| `bt_vsc` | U | `inject_bthid.c` | `CONFIG_BT_VSC` |  |
 | `ca_metal` | U | `inject.c` | `CONFIG_CA_METAL` |  |
 | `ca_metallib` | U | `inject.c` | `CONFIG_CA_METALLIB` |  |
 | `ca_probe` | U | `ca_probe.c` | `CONFIG_CA_PROBE` |  |

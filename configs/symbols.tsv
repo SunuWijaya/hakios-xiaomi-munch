@@ -100,8 +100,13 @@ BOARD_PIL_GPU	arg	board_pil_gpu	GPU and display	k	hakios.adreno.c
 BOARD_PIL_GPU_SIZE	arg	board_pil_gpu_size	GPU and display	k	hakios.adreno.c	
 BT	arg	bt	User space	k	hakios.bt.c	
 BT_AGAIN	arg	bt_again	User space	k	hakios.bt.c	the second look this many seconds later (0: no second look; 30)
+BT_HID	arg	bt_hid	User space	u	inject.c,inject_bthid.c	0 disables Bluetooth HID keyboard/mouse forwarding via libhakios.bthid.dylib; on by default (userland/src/inject.c, src/inject_bthid.c). From xiongnemo/hakios-alioth (Akhdaa munch port, fixed in Akhdaa 06cdd3ef).
+BT_HID_TEST	arg	bt_hid_test	User space	u	inject_bthid.c	1 injects test Bluetooth keyboard/mouse events when bt_hid is active. From xiongnemo/hakios-alioth (Akhdaa munch port).
 BT_IDLE	arg	bt_idle	User space	k	hakios.munch_bt.c	
 BT_IRQ	arg	bt_irq	User space	k	hakios.munch_bt.c	
+BT_RPA	arg	bt_rpa	User space	u	inject_bthid.c	1 sets LE random address before LE Create Connection (safe no-op on munch Skywalk H4BC). From xiongnemo/hakios-alioth (Akhdaa munch port).
+BT_TRACE	arg	bt_trace	User space	u	inject_bthid.c	1 logs bluetoothd HCI/SMP traffic (safe no-op on munch Skywalk H4BC). From xiongnemo/hakios-alioth (Akhdaa munch port).
+BT_VSC	arg	bt_vsc	User space	u	inject_bthid.c	0 disables bluetoothd 0xfd48 vendor command rewrite (safe no-op on munch Skywalk H4BC). From xiongnemo/hakios-alioth (Akhdaa munch port).
 BUTTONS	arg	buttons	Touch and buttons	k	hakios.buttons.c	
 BUTTONS_STEPS	arg	buttons_steps	Touch and buttons	k	hakios.buttons.c	
 CA_METAL	arg	ca_metal	User space	u	inject.c	1 enables the experimental CoreAnimation Metal compositor in backboardd. Default 0.
@@ -908,7 +913,7 @@ WIFI_CE_STORM	arg	wifi_ce_storm	Wi-Fi	k	lx_bus.c
 WIFI_DIRTY	arg	wifi_dirty	Wi-Fi	k	hakios.wifi.c	
 WIFI_EAP_ASSOC	arg	wifi_eap_assoc	Wi-Fi	k	hakios.apple80211.c	
 WIFI_EAP_WAIT	arg	wifi_eap_wait	Wi-Fi	k	lx_80211.c	
-WIFI_FILE	arg	wifi_file	Wi-Fi	k	hakios.wifi.c	wait for Settings instead of joining fw/network at startup (default 1)
+WIFI_FILE	arg	wifi_file	Wi-Fi	k	hakios.wifi.c	1 joins /redwood/fw/network automatically at boot; 0 waits for Settings > Wi-Fi. From xiongnemo/hakios-alioth (Akhdaa munch port).
 WIFI_FINE	arg	wifi_fine	Wi-Fi	k	hakios.wifi.c	such a step waits like that before every single write and call
 WIFI_HE	arg	wifi_he	Wi-Fi	k	lx_80211.c	Use the driver's station HE capabilities on the selected band (Munch wifi=1 default; 0 disables HE)
 WIFI_HOLD	arg	wifi_hold	Wi-Fi	k	lx_bus.c	
@@ -937,7 +942,7 @@ WIFI_READY	arg	wifi_ready	Wi-Fi	k	hakios.wlfw.c
 WIFI_RETRY	arg	wifi_retry	Wi-Fi	k	hakios.sta.c	
 WIFI_RETURN	arg	wifi_return	Wi-Fi	k	hakios.wifi.c	when all is over, go back to the loader instead of starting the system
 WIFI_RSSI_BOUNDS	arg	wifi_rssi_bounds	Wi-Fi	k	hakios.apple80211.c	
-WIFI_RSSI_EVENT	arg	wifi_rssi_event	Wi-Fi	k	hakios.apple80211.c	report synchronously at link-up (Munch kit default)
+WIFI_RSSI_EVENT	arg	wifi_rssi_event	Wi-Fi	k	hakios.apple80211.c	1 sends APPLE80211_M_RSSI_CHANGED on link-up and every 5 s (keeps status bar Wi-Fi bars accurate). From xiongnemo/hakios-alioth (Akhdaa munch port).
 WIFI_RSSI_THRESHOLD	arg	wifi_rssi_threshold	Wi-Fi	k	hakios.apple80211.c	
 WIFI_SAE	arg	wifi_sae	Wi-Fi	k	hakios.apple80211.c,lx_80211.c	
 WIFI_SCAN	arg	wifi_scan	Wi-Fi	k	lx_bus.c	

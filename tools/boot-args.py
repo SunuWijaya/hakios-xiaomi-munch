@@ -67,7 +67,7 @@ HM_ARG = re.compile(r'\b(?:hm_boot_arg_set|boot_word)\(\s*"([a-z][a-z0-9_]*)=')
 # Based on xiongnemo/hakios-alioth 1da2607e (userland/src/inject_media.c).
 # The media method table's final initializer is an optional whole-word boot argument.
 MEDIA_GATE = re.compile(r',\s*"([a-z][a-z0-9_]*)=[01]"\s*\},')      # only_with "x=1", or off_with "x=0"
-WORD_ARG = re.compile(r'\b(?:has_boot_arg|boot_arg)\(\s*(?:arguments|args),\s*"([a-z][a-z0-9_]*)=')
+WORD_ARG = re.compile(r'\b(?:has_boot_arg|boot_arg|boot_word)\(\s*(?:arguments|args),\s*"([a-z][a-z0-9_]*)=')
 # alioth_metal.m's helper for a switch that is on unless the boot-args say NAME=0: bootarg_off(args, "metal_split_locals")
 BOOTARG_OFF = re.compile(r'\bbootarg_off\(\s*(?:arguments|args)\s*,\s*"([a-z][a-z0-9_]*)"')
 
@@ -237,6 +237,13 @@ def _sentence(text, limit=150):
 UNFINISHED = re.compile(r"(,|\band|\bor|\bwhich is what|\bthe|\bof|\bto|\bwith|\bin|\bfor|\bis|\bas|\ba|\bby|\bwhere|\bthat|\bnot|\bit|\(\w*)$")
 
 MUNCH_FEATURE_ARGS = {
+    "wifi_file": "1 joins /redwood/fw/network automatically at boot; 0 waits for Settings > Wi-Fi. From xiongnemo/hakios-alioth (Akhdaa munch port).",
+    "wifi_rssi_event": "1 sends APPLE80211_M_RSSI_CHANGED on link-up and every 5 s (keeps status bar Wi-Fi bars accurate). From xiongnemo/hakios-alioth (Akhdaa munch port).",
+    "bt_hid": "0 disables Bluetooth HID keyboard/mouse forwarding via libhakios.bthid.dylib; on by default (userland/src/inject.c, src/inject_bthid.c). From xiongnemo/hakios-alioth (Akhdaa munch port, fixed in Akhdaa 06cdd3ef).",
+    "bt_vsc": "0 disables bluetoothd 0xfd48 vendor command rewrite (safe no-op on munch Skywalk H4BC). From xiongnemo/hakios-alioth (Akhdaa munch port).",
+    "bt_rpa": "1 sets LE random address before LE Create Connection (safe no-op on munch Skywalk H4BC). From xiongnemo/hakios-alioth (Akhdaa munch port).",
+    "bt_trace": "1 logs bluetoothd HCI/SMP traffic (safe no-op on munch Skywalk H4BC). From xiongnemo/hakios-alioth (Akhdaa munch port).",
+    "bt_hid_test": "1 injects test Bluetooth keyboard/mouse events when bt_hid is active. From xiongnemo/hakios-alioth (Akhdaa munch port).",
     "appgl_bundle": "The default since 2026-12-23 (appgl_bundle=0 turns it off): an app with our OpenGL ES of its own that looks gl* functions up by name through OpenGLES's bundle (`CFBundleGetBundleWithIdentifier(\"com.apple.opengles\")`, then `CFBundleGetFunctionPointerForName`: media_kit's video output, libmpv, issue #16) gets them: a bundle not found for that identifier is made from OpenGLES.framework's path, and a name it answers NULL for is looked up in OpenGLES's own image (its exports go through our table, as the app's own gl* calls do), then in Mesa (`OSMesaGetProcAddress`: names Apple's OpenGLES never exported, which our OpenGL ES 3.2 and its extensions offer and iOS's 3.0 does not). With appgl_bundle=0, only a log: the first answers of both calls for OpenGLES (`hakios-appgl: APP: OpenGLES's bundle ...` on the console), in apps with our OpenGL ES (`userland/src/inject_appgl.c`). PiliPlus 2.2.1 played video with hardware decoding on with it, for the reporter and here. Ported from xiongnemo/hakios-alioth 51ae2c3a, 450b1d70 and b50f0caf.",
     "board_pil_cdsp": "Physical base of the cDSP firmware carveout. The munch device tree gives 0x87800000.",
     "board_pil_cdsp_size": "Size of the cDSP firmware carveout in bytes. The munch device tree gives 0x01400000.",

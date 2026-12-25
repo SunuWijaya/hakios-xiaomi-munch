@@ -206,8 +206,12 @@ fi
 # for its test images. In when the firmware is there (../fw-bluetooth); BT=0 leaves it out.
 if [ "${BT-1}" != 0 ] && [ -f ../fw-bluetooth/htbtfw20.tlv ]; then
 	DARWIN_JOBS="$DARWIN_JOBS com.apple.BlueTool com.apple.bluetoothd com.apple.tccd com.apple.securityd"
+	if [ -f "$DARWIN/rootfs/System/Library/LaunchDaemons/com.apple.BTLEServer.plist" ]; then
+		DARWIN_JOBS="$DARWIN_JOBS com.apple.BTLEServer"
+	fi
 	BT_INJECT="
-/redwood/lib/libhakios.bt.dylib BlueTool bluetoothd"
+/redwood/lib/libhakios.bt.dylib BlueTool bluetoothd
+/redwood/lib/libhakios.bthid.dylib BTLEServer bluetoothd"
 fi
 # The programs (file names) started with a library of ours inside them: "LIBRARY NAME..." per line
 # (src/inject.c is libhakios.dylib, src/inject_sb.c is libhakios.sb.dylib, src/inject_media.c is
@@ -803,6 +807,9 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 		# ... and Bluetooth inside bluetoothd and BlueTool (src/munch_bluetooth.c)
 		$DYN -fblocks -dynamiclib -install_name /redwood/lib/libhakios.bt.dylib -framework CoreFoundation -framework IOKit \
 			-o obj/libhakios.bt.dylib src/munch_bluetooth.c
+		# ... and Bluetooth HID keyboards/mice inside BTLEServer and bluetoothd (src/inject_bthid.c, bt_hid)
+		$DYN -dynamiclib -install_name /redwood/lib/libhakios.bthid.dylib -framework CoreFoundation -framework IOKit \
+			-o obj/libhakios.bthid.dylib src/inject_bthid.c
 		$DYN -O2 -dynamiclib -install_name /redwood/lib/libhakios.media.dylib -framework CoreFoundation -framework CoreMedia \
 			-framework CoreVideo -framework IOSurface -lobjc \
 			-o obj/libhakios.media.dylib src/inject_media.c src/camera_device.c src/camera_isp.c
@@ -1015,6 +1022,7 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 		done
 	fi
 	[ -f obj/libhakios.bt.dylib ] && [ -n "${BT_INJECT:-}" ] && cp obj/libhakios.bt.dylib root/lib/
+	[ -f obj/libhakios.bthid.dylib ] && [ -n "${BT_INJECT:-}" ] && cp obj/libhakios.bthid.dylib root/lib/
 	if [ "${METAL:-0}" = 1 ] && [ -f obj/ca_metal_probe ]; then
 		install -m 0755 obj/ca_metal_probe root/bin/
 	fi

@@ -105,8 +105,13 @@ board_pil_gpu_size	k
 bootcpu	kl
 bt	k
 bt_again	k
+bt_hid	u
+bt_hid_test	u
 bt_idle	k
 bt_irq	k
+bt_rpa	u
+bt_trace	u
+bt_vsc	u
 buttons	k
 buttons_steps	k
 ca_metal	u

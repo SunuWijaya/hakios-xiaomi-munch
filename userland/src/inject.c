@@ -1751,6 +1751,103 @@ usb_pointer_context_install(void)
 	say("hakios: input: USB pointer context %s\n", usb_pointer_convert_original != NULL ? "ready" : "unavailable");
 }
 
+/*
+ * Ported from xiongnemo/hakios-alioth (devices/redmi-k40/overlays/userland/src/inject.c).
+ * Boot-arg bt_hid (on unless bt_hid=0): Bluetooth keyboards and mice forwarded by
+ * libhakios.bthid.dylib (src/inject_bthid.c) through HAKIOS_TOUCH_DEVICE. Uses finger
+ * kinds 0x01..0x04 so it stays disjoint from wired HAKIOS_USB_* (0x11..0x15).
+ */
+#define BTHID_KIND      0xff000000u
+#define BTHID_KEY       0x01000000u
+#define BTHID_POINTER   0x02000000u
+#define BTHID_SCROLL    0x03000000u
+#define BTHID_PRESENCE  0x04000000u
+static bool bt_hid;
+
+static bool
+boot_word(const char *arguments, const char *word)
+{
+	size_t n = strlen(word);
+
+	for (const char *at = strstr(arguments, word); at != NULL; at = strstr(at + 1, word)) {
+		if ((at == arguments || at[-1] == ' ') && (at[n] == 0 || at[n] == ' ')) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static void
+send_bthid(IOHIDEventSystemClientRef client, IOHIDServiceClientRef *keyboard, IOHIDServiceClientRef *mouse,
+    const struct hakios_touch *t)
+{
+	uint32_t kind = t->finger & BTHID_KIND;
+	IOHIDServiceClientRef *to = kind == BTHID_KEY ? keyboard : mouse;
+	IOHIDEventRef event = NULL;
+	static unsigned keys, moves;
+	static bool tried_context;
+
+	if (kind == BTHID_PRESENCE) {
+		bool is_key = (t->finger & 0xffu) == 1;
+		IOHIDServiceClientRef *of = is_key ? keyboard : mouse;
+
+		if ((t->finger & 0xffu) != 1 && (t->finger & 0xffu) != 2) {
+			return;
+		}
+		if (t->x == 0 && *of != NULL) {
+			IOHIDVirtualServiceClientRemove(*of);
+			CFRelease(*of);
+			*of = NULL;
+			say("hakios: input: the last Bluetooth %s is gone: its service removed\n",
+			    is_key ? "keyboard" : "mouse");
+			return;
+		}
+		if (t->x == 0 || *of != NULL) {
+			return;
+		}
+		kind = is_key ? BTHID_KEY : BTHID_POINTER;
+		to = of;
+	}
+	if (kind != BTHID_KEY && kind != BTHID_POINTER && kind != BTHID_SCROLL) {
+		return;
+	}
+	if (*to == NULL) {
+		if (kind != BTHID_KEY && usb_pointer_context && !tried_context) {
+			tried_context = true;
+			usb_pointer_context_install();
+		}
+		*to = make_service_full(client, kind == BTHID_KEY ? "Bluetooth keyboard" : "Bluetooth mouse",
+		    1, kind == BTHID_KEY ? 6 : 2, false, &service_callbacks, true, "Bluetooth");
+		say("hakios: input: bt_hid=1: a Bluetooth %s service %p\n",
+		    kind == BTHID_KEY ? "keyboard" : "mouse", (void *)*to);
+		if (*to == NULL || (t->finger & BTHID_KIND) == BTHID_PRESENCE) {
+			return;
+		}
+	}
+	if (kind == BTHID_KEY) {
+		event = IOHIDEventCreateKeyboardEvent(NULL, t->time, (t->finger >> 16) & 0xffu, t->finger & 0xffffu,
+		    t->type == HAKIOS_BUTTON_DOWN, 0);
+		if (t->type == HAKIOS_BUTTON_DOWN) {
+			keys++;
+		}
+	} else if (kind == BTHID_POINTER) {
+		moves++;
+		event = IOHIDEventCreateRelativePointerEvent(NULL, t->time, (double)((int)t->x - 32768),
+		    (double)((int)t->y - 32768), 0, t->finger & 0xffffu, 0);
+	} else {
+		event = IOHIDEventCreateScrollEvent(NULL, t->time, (double)((int)t->x - 32768),
+		    (double)((int)t->y - 32768), 0, 0);
+	}
+	if (event != NULL) {
+		IOHIDVirtualServiceClientDispatchEvent(*to, event);
+		CFRelease(event);
+	}
+	if ((kind == BTHID_KEY && t->type == HAKIOS_BUTTON_DOWN && (keys == 1 || keys % 200 == 0)) ||
+	    (kind == BTHID_POINTER && (moves == 1 || moves % 2000 == 0))) {
+		say("hakios: input: bt_hid=1: %u keys and %u pointer events sent so far\n", keys, moves);
+	}
+}
+
 static void
 send_usb_input(IOHIDEventSystemClientRef client, const struct hakios_touch *t)
 {
@@ -1809,7 +1906,7 @@ input_thread(__unused void *arg)
 {
 	static const int types[] = { HID_CLIENT_SIMPLE, HID_CLIENT_RATE_CONTROLLED };
 	IOHIDEventSystemClientRef client = NULL;
-	IOHIDServiceClientRef screen = NULL, buttons = NULL, light = NULL;
+	IOHIDServiceClientRef screen = NULL, buttons = NULL, light = NULL, bt_keyboard = NULL, bt_mouse = NULL;
 	struct hakios_touch t;
 	unsigned count = 0, waking = 0;         /* waking: the fingers whose touch went into waking the display */
 	bool wake_unconditional = false;
@@ -1826,6 +1923,7 @@ input_thread(__unused void *arg)
 			light_wanted = has_boot_arg(arguments, "hw=munch") && has_boot_arg(arguments, "slpi=1");
 			prox_wanted = light_wanted && has_boot_arg(arguments, "prox=1");
 			wake_unconditional = has_boot_arg(arguments, "touch_wake=1") || has_boot_arg(arguments, "touch_wake=2");
+			bt_hid = !boot_word(arguments, "bt_hid=0");
 			usb_pointer_context = strstr(arguments, "pointer_ctx=0") == NULL;
 			if (has_boot_arg(arguments, "fbscale=2")) {
 				usb_pointer_scale = 2;
@@ -1883,6 +1981,10 @@ input_thread(__unused void *arg)
 		uint64_t read_at = mach_absolute_time();
 
 		uint32_t kind = t.finger & HAKIOS_USB_INPUT_MASK;
+		if (bt_hid && t.type >= HAKIOS_BUTTON_DOWN && kind >= BTHID_KEY && kind <= BTHID_PRESENCE) {
+			send_bthid(client, &bt_keyboard, &bt_mouse, &t);
+			continue;
+		}
 		if (t.type >= HAKIOS_BUTTON_DOWN && kind >= HAKIOS_USB_KEY && kind <= HAKIOS_USB_PRESENCE) {
 			send_usb_input(client, &t);
 			continue;
