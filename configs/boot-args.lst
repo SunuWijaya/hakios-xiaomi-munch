@@ -830,6 +830,7 @@ surf_wrap	k
 surftrace	k
 surftrace_of	k
 switcher_wallpaper	u
+sysapps_rescan	u
 syssleep	k
 systrace	k
 systrace_name	k

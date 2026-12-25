@@ -310,6 +310,7 @@ MUNCH_FEATURE_ARGS = {
     "dsu_data": "1 keeps /private/var on DSU HFS+, 2 uses the DSU archive. Requires a verified live DSU map and write plan. Default 0.",
     "dsu_newfs": "1 permits first-time formatting of a newly claimed DSU HFS+ data area. Default 0.",
     "var_hfs_new": "1 permits DSU HFS+ formatting when the first block is empty. The loader injects 2 on a fresh claim. Default 0.",
+    "sysapps_rescan": "1 rescans and re-registers /Applications/*.app when the system image changes on a kept data volume; 2 rescans every boot.",
     "dt_buttons": "0 suppresses the loader's buttons and multi-touch nodes on Munch. Default 1.",
     "fpd_hfs": "0 disables File Provider eligibility for the Munch RAM or HFS+ data volume. Default 1.",
     "gov_idle_pct": "Set the CPU load threshold for governor idle waits to 10–90%. Omit to keep the built-in threshold.",

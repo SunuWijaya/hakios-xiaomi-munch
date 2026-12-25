@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **997 arguments**: 715 read by the kernel, 43 by the loader, 308 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **998 arguments**: 715 read by the kernel, 43 by the loader, 309 by user space (one is read in more than one place).
 
 This is a catalogue of what exists and who reads it, not a manual. What an argument means is in the head of the file that reads it. The stable switches have a symbol in the configuration (`tools/hakios-config.py help SYMBOL`, `docs/configs.md`); the rest are the knobs of bring-up (a driver's steps, pauses, traces, test modes) and can change with the driver. Any of them can be given in a configuration with `CONFIG_BOOTARGS="name=value ..."`, which checks that each name is in this list. What the arguments of the two Metal paths do: [Metal on the Adreno](reference/metal.md#boot-arguments).
 
@@ -164,6 +164,7 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `prox` | 1 looks up SEE proximity and enables HID proximity if the service is available. Default 0. |
 | `sensor_dark` | 1 samples orientation and light once per second while blanked. Default 0. |
 | `surf_events` | 1 enables MiniIOSurface shared events and listener delivery. Default 0. |
+| `sysapps_rescan` | 1 rescans and re-registers /Applications/*.app when the system image changes on a kept data volume; 2 rescans every boot. |
 | `tap_to_wake` | 0 seeds the switch off, 1 retains the iOS initial setting. By default Munch seeds the switch on if it has no saved value. |
 | `touch_crc0` | 1 accepts complete zero-CRC FT3658U frames. 2 also tries shifted or idle-tail frames. Default 0. |
 | `touch_dark_stop` | 1 pauses FT3658U reports while blanked and touch detection is disabled. Default 0. |
@@ -916,7 +917,7 @@ On the upstream K40, the first three checks passed on December 10 (ready after 4
 | `ufs_probe` | LU | `init.c`, `loader.c` | `CONFIG_UFS_PROBE` |  |
 | `var_hfs_new` | LU | `init.c`, `loader.c` | `CONFIG_VAR_HFS_NEW` |  |
 
-## User space (358)
+## User space (359)
 
 | Argument | Layer | Read by | Configuration | Set by |
 |---|---|---|---|---|
@@ -1254,6 +1255,7 @@ On the upstream K40, the first three checks passed on December 10 (ready after 4
 | `sound_dump` | K | `hakios.munch_amp.c` | `CONFIG_SOUND_DUMP` |  |
 | `state_shaders` | U | `ipainstall.m` | `CONFIG_STATE_SHADERS` |  |
 | `switcher_wallpaper` | U | `inject_sb.c` | `CONFIG_SWITCHER_WALLPAPER` |  |
+| `sysapps_rescan` | U | `ipainstall.m` | `CONFIG_SYSAPPS_RESCAN` |  |
 | `tap_to_wake` | U | `inject_sb.c` | `CONFIG_TAP_TO_WAKE` |  |
 | `tel_old` | U | `hk_telephony.m` | `CONFIG_TEL_OLD` |  |
 | `torch_idle` | K | `hakios.munch_torch.c` | `CONFIG_TORCH_IDLE` |  |
