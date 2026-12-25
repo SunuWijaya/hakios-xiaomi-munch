@@ -462,6 +462,7 @@ metal_half_f32	u
 metal_honest_caps	u
 metal_index_walk	u
 metal_ir3_debug	u
+metal_ir3_no_ei	u
 metal_ir3_stats	u
 metal_ir3_threads	u
 metal_keep_desc	u
@@ -506,6 +507,7 @@ metal_ubo_align	u
 metal_ubo_range	u
 metal_ubwc_clear	u
 metal_upload	u
+metal_vs_end_nops	u
 metal_vs_out32	u
 metal_wait_batch	u
 metal_wait_qos	u
