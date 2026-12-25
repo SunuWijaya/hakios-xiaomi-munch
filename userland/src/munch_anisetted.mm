@@ -64,6 +64,8 @@ extern char **environ;
 #include <unordered_map>
 #include <vector>
 
+#include "fairplay_api.h"
+
 #define RW_ANI_DEFAULT_PORT      6969u
 #define RW_ANI_DEFAULT_STATE_DIR "/private/var/hakios_sapd/adi"
 #define RW_ANI_PROFILE_NAME      "adi.pb"
@@ -446,11 +448,18 @@ rw_ani_backoff_on_success(rw_ani_backoff_t *b)
 /* END RW_V55_ANISETTE_HTTP_LOGIC */
 
 /* BEGIN RW_V58_FPDEC_WATCH_LOGIC */
+/*
+ * FairPlay auto-decrypt watcher, credential import/forget and HTTP helpers.
+ * Ported from tiann/iDroid PR #4065 (guest-store redwood_anisetted.mm,
+ * CHENG6633 / dgscyg), GPL-3.0-or-later; see userland/src/fpdec/LICENSE.
+ * Adapted for munch (iOS 16.5 arm64, /redwood paths, munch_fpdec).
+ * Never log credential bytes or selectors.
+ */
 #define RW_FPDEC_CRED_DIR_DEFAULT    "/private/var/hakios/fairplay"
 #define RW_FPDEC_APPS_ROOT_DEFAULT   "/private/var/containers/Bundle/Application"
-#define RW_FPDEC_BIN_DEFAULT         "/redwood/bin/redwood_fpdec"
+#define RW_FPDEC_BIN_DEFAULT         "/redwood/bin/munch_fpdec"
 #define RW_FPDEC_LDID_DEFAULT        "/var/jb/usr/bin/ldid"
-#define RW_FPDEC_LOG_PATH_DEFAULT    "/var/log/redwood_fpdec.log"
+#define RW_FPDEC_LOG_PATH_DEFAULT    "/var/log/munch_fpdec.log"
 #define RW_FPDEC_DEBOUNCE_MS         1500u
 #define RW_FPDEC_MAX_DEBOUNCE_MS     10000u
 #define RW_FPDEC_COOLDOWN_MS         3000u
@@ -2458,7 +2467,7 @@ struct FairPlayAutoDecrypt {
 
 		char logln[256];
 		int ln = snprintf(logln, sizeof(logln),
-		    "redwood_fpdec[auto]: trigger=%s rc=%d bundles=%llu decrypted_bundles=%llu binaries=%llu pages=%llu errors=%llu\n",
+		    "munch_fpdec[auto]: trigger=%s rc=%d bundles=%llu decrypted_bundles=%llu binaries=%llu pages=%llu errors=%llu\n",
 		    trigger ? trigger : "auto", exit_rc,
 		    (unsigned long long)b_scan, (unsigned long long)b_dec,
 		    (unsigned long long)bin_dec, (unsigned long long)pg_dec, (unsigned long long)errs);
@@ -2586,6 +2595,143 @@ struct FairPlayAutoDecrypt {
 		out += summary;
 		out += "}";
 		return out;
+	}
+
+	/* --- FairPlay credential import / wipe (GPL-3.0-or-later, iDroid PR #4065) --- */
+
+	std::string run_import_sync(const std::vector<uint8_t> &body, const std::string &selector) {
+		if (body.empty() || body.size() > 8192u) {
+			return "{\"status\":\"error\",\"error\":\"invalid_cred_size\"}";
+		}
+		ensure_cred_dir();
+		pthread_mutex_lock(&scan_mu);
+		bool bin_ok = (access(fpdec_bin.c_str(), X_OK) == 0);
+		if (!bin_ok) {
+			pthread_mutex_unlock(&scan_mu);
+			return "{\"status\":\"error\",\"error\":\"fpdec_binary_missing\"}";
+		}
+		std::string tmp_path = cred_dir + "/.import_body.tmp";
+		(void)unlink(tmp_path.c_str());
+		int fd = open(tmp_path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+		if (fd < 0) {
+			pthread_mutex_unlock(&scan_mu);
+			return "{\"status\":\"error\",\"error\":\"import_tmp_open_failed\"}";
+		}
+		bool wr_ok = true;
+		size_t off = 0u;
+		while (off < body.size()) {
+			ssize_t nw = write(fd, body.data() + off, body.size() - off);
+			if (nw < 0 && errno == EINTR) continue;
+			if (nw <= 0) { wr_ok = false; break; }
+			off += (size_t)nw;
+		}
+		if (wr_ok) (void)fchmod(fd, 0600);
+		if (close(fd) != 0) wr_ok = false;
+		if (!wr_ok) {
+			(void)unlink(tmp_path.c_str());
+			pthread_mutex_unlock(&scan_mu);
+			return "{\"status\":\"error\",\"error\":\"import_tmp_write_failed\"}";
+		}
+
+		std::string sel_clean;
+		for (char c : selector) {
+			if (c == '\r' || c == '\n' || c == ' ' || c == '\t') continue;
+			sel_clean.push_back(c);
+		}
+		char *argv_imp[10];
+		int ai = 0;
+		argv_imp[ai++] = (char *)fpdec_bin.c_str();
+		argv_imp[ai++] = (char *)"--import";
+		argv_imp[ai++] = (char *)tmp_path.c_str();
+		argv_imp[ai++] = (char *)"--dir";
+		argv_imp[ai++] = (char *)cred_dir.c_str();
+		if (!sel_clean.empty()) {
+			argv_imp[ai++] = (char *)"--selector";
+			argv_imp[ai++] = (char *)sel_clean.c_str();
+		}
+		argv_imp[ai++] = (char *)"--json";
+		argv_imp[ai++] = NULL;
+
+		std::string out_json;
+		int pfd[2] = { -1, -1 };
+		if (pipe(pfd) == 0) {
+			(void)fcntl(pfd[0], F_SETFD, FD_CLOEXEC);
+			(void)fcntl(pfd[1], F_SETFD, FD_CLOEXEC);
+			posix_spawn_file_actions_t fa;
+			if (posix_spawn_file_actions_init(&fa) == 0) {
+				int devnull = open("/dev/null", O_RDWR | O_CLOEXEC);
+				if (devnull >= 0) {
+					(void)posix_spawn_file_actions_adddup2(&fa, devnull, STDIN_FILENO);
+					(void)posix_spawn_file_actions_adddup2(&fa, devnull, STDERR_FILENO);
+				}
+				(void)posix_spawn_file_actions_adddup2(&fa, pfd[1], STDOUT_FILENO);
+				(void)posix_spawn_file_actions_addclose(&fa, pfd[0]);
+				pid_t pid = -1;
+				int sp = posix_spawn(&pid, fpdec_bin.c_str(), &fa, NULL, argv_imp, environ);
+				posix_spawn_file_actions_destroy(&fa);
+				if (devnull >= 0) close(devnull);
+				close(pfd[1]);
+				pfd[1] = -1;
+				if (sp == 0 && pid > 0) {
+					char buf[512];
+					for (;;) {
+						ssize_t nr = read(pfd[0], buf, sizeof(buf));
+						if (nr > 0) {
+							if (out_json.size() < 4096u) out_json.append(buf, (size_t)nr);
+						} else if (nr < 0 && errno == EINTR) {
+							continue;
+						} else {
+							break;
+						}
+					}
+					int status = 0;
+					while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+				} else {
+					out_json = "{\"status\":\"error\",\"error\":\"spawn_failed\"}";
+				}
+			} else {
+				close(pfd[1]);
+				pfd[1] = -1;
+				out_json = "{\"status\":\"error\",\"error\":\"spawn_init_failed\"}";
+			}
+			if (pfd[0] >= 0) close(pfd[0]);
+		} else {
+			out_json = "{\"status\":\"error\",\"error\":\"pipe_failed\"}";
+		}
+		(void)unlink(tmp_path.c_str());
+
+		char clean[4608];
+		(void)rw_fpdec_sanitize_scan_summary(out_json.data(), out_json.size(), clean, sizeof(clean));
+		std::string result(clean);
+		std::vector<std::string> sels;
+		size_t ccnt = list_credentials(sels);
+		sync_armed_marker(ccnt, access(fpdec_bin.c_str(), X_OK) == 0);
+		pthread_mutex_unlock(&scan_mu);
+		return result;
+	}
+
+	std::string forget_all_creds(void) {
+		pthread_mutex_lock(&scan_mu);
+		size_t removed = 0u;
+		DIR *d = opendir(cred_dir.c_str());
+		if (d != NULL) {
+			struct dirent *de;
+			while ((de = readdir(d)) != NULL) {
+				if (!rw_fpdec_is_cred_filename(de->d_name)) continue;
+				std::string full = cred_dir + "/" + de->d_name;
+				if (unlink(full.c_str()) == 0) removed++;
+			}
+			closedir(d);
+		}
+		sync_armed_marker(0u, access(fpdec_bin.c_str(), X_OK) == 0);
+		std::vector<std::string> sels;
+		size_t ccnt = list_credentials(sels);
+		pthread_mutex_unlock(&scan_mu);
+		char out[160];
+		snprintf(out, sizeof(out),
+		    "{\"status\":\"ok\",\"removed\":%zu,\"cred_count\":%zu}",
+		    removed, ccnt);
+		return std::string(out);
 	}
 
 #ifdef __APPLE__
@@ -3042,6 +3188,34 @@ handle_client(int cfd)
 			struct timeval stv = { 10, 0 };
 			(void)setsockopt(cfd, SOL_SOCKET, SO_SNDTIMEO, &stv, sizeof(stv));
 			send_http_json(cfd, 200, "OK", g_fpdec.run_bundle_sync("installd_http", std::string(norm)));
+			close(cfd);
+			return;
+		}
+		if (path_is_endpoint(path, "/v1/fairplay/import")) {
+			if (strcmp(method, "POST") != 0) {
+				send_http_json(cfd, 405, "Method Not Allowed", "{\"error\":\"method_not_allowed\"}");
+				close(cfd);
+				return;
+			}
+			std::string selector;
+			(void)fairplay_query_param(path, "selector", selector);
+			std::string import_json = g_fpdec.run_import_sync(req_body, selector);
+			bool include_scan = fairplay_scan_requested(path) &&
+			    import_json.find("\"status\":\"ok\"") != std::string::npos;
+			std::string scan_json = include_scan
+			    ? g_fpdec.run_scan_sync("http_import") : std::string();
+			send_http_json(cfd, 200, "OK",
+			    fairplay_wrap_import(import_json, scan_json, include_scan));
+			close(cfd);
+			return;
+		}
+		if (path_is_endpoint(path, "/v1/fairplay/forget")) {
+			if (strcmp(method, "POST") != 0) {
+				send_http_json(cfd, 405, "Method Not Allowed", "{\"error\":\"method_not_allowed\"}");
+				close(cfd);
+				return;
+			}
+			send_http_json(cfd, 200, "OK", g_fpdec.forget_all_creds());
 			close(cfd);
 			return;
 		}

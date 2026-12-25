@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Static wiring checks for the munch Apple ID by default build."""
 import pathlib
+import re
+import subprocess
+import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -16,6 +19,32 @@ class MunchAppleIdTest(unittest.TestCase):
         self.assertIn("-o obj/munch_fpdec", build)
         self.assertIn("install -m 0755 obj/munch_fpdec root/bin/", build)
         self.assertIn("GPL-3.0-or-later", (ROOT / "userland/src/fpdec/redwood_fpdec.c").read_text())
+
+    def test_fairplay_api_helpers_and_endpoints(self):
+        src = (ROOT / "userland/src/munch_anisetted.mm").read_text()
+        for needle in ("/v1/fairplay/import", "/v1/fairplay/forget",
+                       "run_import_sync", "forget_all_creds"):
+            self.assertIn(needle, src)
+        self.assertIn('"/redwood/bin/munch_fpdec"', src)
+        self.assertIn('"/var/log/munch_fpdec.log"', src)
+        self.assertNotIn("redwood_fpdec[auto]", src)
+        for line in src.splitlines():
+            if re.search(r"logf\(|fprintf\(|snprintf\(", line):
+                if ("selector" in line or "req_body" in line):
+                    self.fail("secret/body must not be logged: " + line.strip())
+
+    def test_fairplay_api_host_helpers(self):
+        source = ROOT / "tools/tests/fairplay_api_test.cpp"
+        self.assertTrue(source.is_file(), source)
+        with tempfile.TemporaryDirectory(prefix="munch-fairplay-api-") as tmp:
+            binary = pathlib.Path(tmp) / "fairplay_api_test"
+            build = subprocess.run(
+                ["g++", "-std=c++20", "-Wall", "-Wextra", "-Werror",
+                 "-I", str(ROOT / "userland/src"), str(source), "-o", str(binary)],
+                capture_output=True, text=True)
+            self.assertEqual(build.returncode, 0, build.stderr)
+            run = subprocess.run([str(binary)], capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stderr)
 
 
 if __name__ == "__main__":
