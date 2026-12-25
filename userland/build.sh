@@ -188,6 +188,11 @@ DARWIN_JOBS=${JOBS-"
 # (Count a QEMU run log with its duplicate lines removed: run-darwin.sh prints launchd's log twice.)
 # WIFID=0 leaves it out.
 [ "${WIFID-1}" != 0 ] && DARWIN_JOBS="$DARWIN_JOBS com.apple.wifid"
+# Clock's alarm and timer daemon: named here so its stock plist keeps RunAtLoad and its
+# com.apple.alarm LaunchEvents instead of being reduced to an on-demand job by --rest (REST=1).
+# The Clock notification bundle is kept in system.apfs by sysimage/select-system.py.
+# Ported from xm6661885/hakios-xnu-kernel-umi-fixes 05f7477 (userland/build.sh).
+DARWIN_JOBS="$DARWIN_JOBS com.apple.mobiletimerd"
 # The device the image is for: the configuration's, or HAKIOS_DEVICE (a kit has no .config).
 is_munch() { [ "${HAKIOS_DEVICE:-}" = munch ] || grep -qx 'CONFIG_DEVICE="munch"' ../.config 2>/dev/null; }
 # munch: GNSS (Location Services on, the X55's GPS) is on by default: locationd's Mescal signer no longer waits on
