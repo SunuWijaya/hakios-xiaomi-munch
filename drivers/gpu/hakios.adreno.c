@@ -2695,8 +2695,8 @@ step_core_power(void)
  * written. Like the GMU it reaches memory through the SMMU: stream 0, to which this gives
  * context 0, with tables of ours that hold the ring, the microcode and later what is drawn into.
  * What is written to the core's registers before its processor is started, and in what order,
- * is Linux's a6xx_gpu.c hw_init for this GPU, less what only matters once it draws (clock gating,
- * the protection of registers against user programs' commands, counters).
+ * is Linux's a6xx_gpu.c hw_init for this GPU, less what only matters once it draws (clock gating
+ * with boot-arg gpu_hwcg=1, the protection of registers against user programs' commands, counters).
  */
 #define CORE_STREAM             0
 #define CORE_MATCH              0
@@ -3170,10 +3170,16 @@ ring_window(void)
 /* ---- step 20: the 3D core's registers, its command processor started, its first command ------------------- */
 
 /*
- * A650 clock gating from dekefake/hackios-op8pro 5da6d1bf2223c4fa6ef6090d35e5b6785c456e36.
- * The reference table uses register values from Linux v6.6's a650_hwcg and dword offsets from Mesa's a6xx.xml.h.
- * Boot-arg gpu_hwcg=1 enables hardware clock gating on Munch (default 0).
+ * (2026-12-23, ported from alioth 504411ab) Boot-arg gpu_hwcg=1 (off by default): the 3D core's hardware clock gating,
+ * as Linux's a6xx_hw_init sets it for this GPU -- a6xx_set_hwcg(gpu, true) with the a650_hwcg table of Linux v6.6
+ * a6xx_gpu.c (offsets: Mesa's a6xx.xml; the same 49 values as staging's earlier implementation from
+ * dekefake/hackios-op8pro 5da6d1bf2223c4fa6ef6090d35e5b6785c456e36): the shader processors' clock stopped (the GMU's
+ * GPU_GMU_GX_SPTPRAC_CLOCK_CONTROL bit 0), the table, that clock back, then RBBM_CLOCK_CNTL = 0x8aa8aa82 (Linux's
+ * clock_cntl_on for all but the A630 / A610 / A702). Without it the gating registers keep their reset values (no
+ * gating, every clock running, which is what Linux sets only around its crash dumps). A test road for the Yamanote
+ * Rush GPU hang.
  */
+#define RBBM_CLOCK_CNTL_ON      0x8aa8aa82u
 static void
 gpu_enable_a650_hwcg(void)
 {
@@ -3195,7 +3201,7 @@ gpu_enable_a650_hwcg(void)
 		{ 0x0044, 0x00000000 }, { 0x0042, 0x00000000 }, { 0x0118, 0x00000222 }, { 0x0119, 0x00000111 },
 		{ 0x011a, 0x00000555 },
 	};
-	uint32_t on = 0, sp;
+	uint32_t on = 0, sp, sptprac;
 
 	if (board != &board_munch || !PE_parse_boot_argn("gpu_hwcg", &on, sizeof(on)) || on != 1) {
 		return;
@@ -3208,9 +3214,12 @@ gpu_enable_a650_hwcg(void)
 		wr(gpu.base + GPU_WORD(a650_hwcg[i].reg), a650_hwcg[i].value);
 	}
 	settle();
-	put(&gmu, "gx_sptprac_clock_control", GMU_GX_SPTPRAC_CLOCK_CONTROL, sp | 1u);
-	put(&gpu, "rbbm_clock_cntl", RBBM_CLOCK_CNTL, 0x8aa8aa82);
-	printf("adreno: %u: A650 hardware clock gating enabled\n", step);
+	sptprac = get(&gmu, "gx_sptprac_clock_control", GMU_GX_SPTPRAC_CLOCK_CONTROL);
+	put(&gmu, "gx_sptprac_clock_control", GMU_GX_SPTPRAC_CLOCK_CONTROL, sptprac | 1u);
+	put(&gpu, "rbbm_clock_cntl: gating on", RBBM_CLOCK_CNTL, RBBM_CLOCK_CNTL_ON);
+	printf("adreno: %u: gpu_hwcg=1: hardware clock gating on as Linux sets it (%u registers of a650_hwcg; "
+	    "rbbm_clock_cntl now %#x, rbbm_clock_cntl_sp0 %#x)\n", step, (unsigned)(sizeof(a650_hwcg) / sizeof(a650_hwcg[0])),
+	    rd(gpu.base + RBBM_CLOCK_CNTL), rd(gpu.base + GPU_WORD(0x00b0)));
 }
 
 static bool
