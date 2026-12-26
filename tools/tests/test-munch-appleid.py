@@ -537,7 +537,9 @@ class MunchAppleIdTest(unittest.TestCase):
                        "signatureForURLRequest:",
                        "signatureForURLRequest:completionHandler:",
                        "absinthe_headers_flow", "ak_absinthe_sig_req",
-                       "hdrflow-nacd", "ak-sign-nacd", "final-shape",
+                       "_additionalAbsintheHeadersForRequest:completion:",
+                       "absinthe_headers_request", "hdrreq-call", "hdrreq-nacd",
+                       "nabu_hook_abs_request_classes", "hdrflow-nacd", "ak-sign-nacd", "final-shape",
                        "login-req nasq=", "login-resp status="):
             self.assertIn(needle, src)
         # No NSURLSession anywhere in the file: the local NAC client uses plain
