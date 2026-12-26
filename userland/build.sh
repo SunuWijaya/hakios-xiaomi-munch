@@ -659,11 +659,11 @@ if [ "$APPLEID" = 1 ]; then
 		NACD=${NACD_DEPS:-../xnu-deps/build/nacd}
 		[ -f "$NACD/prefix/lib/libunicorn_arm64.a" ] && [ -f "$NACD/prefix/lib/libipa_nac_ios.a" ] && [ -d "$NACD/src/iOSStore/app/src/main/cpp" ] ||
 			{ echo "build.sh: APPLEID=1 needs $NACD with Unicorn/iOSStore deps (run tools/mk-nacd-deps.sh)" >&2; exit 1; }
-		xnu-clang++ -arch arm64 -isysroot "${THEOS:-$HOME/theos}/sdks/iPhoneOS16.5.sdk" -miphoneos-version-min=16.0 -std=c++20 -fobjc-arc -O2 \
+		xnu-clang++ -arch arm64 -isysroot "${THEOS:-$HOME/theos}/sdks/iPhoneOS16.5.sdk" -miphoneos-version-min=16.5 -std=c++20 -fobjc-arc -O2 \
 		    -Isrc/nacd -I"$NACD/src/iOSStore/app/src/main/cpp" -I"$NACD/prefix/include" \
 		    -o obj/munch_nacd src/nacd/munch_nacd.mm \
 		    "$NACD/prefix/lib/libipa_nac_ios.a" "$NACD/prefix/lib/libunicorn_arm64.a" \
-		    -framework Foundation -framework Security -framework CoreFoundation
+		    -lz -framework Foundation -framework Security -framework CoreFoundation
 		"${LDID:-ldid}" -S obj/munch_nacd
 		cp src/nacd/LICENSE obj/nacd-LICENSE
 		cp src/nacd/LICENSE root/share/appleid/nacd-LICENSE

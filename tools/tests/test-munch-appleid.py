@@ -455,11 +455,13 @@ class MunchAppleIdTest(unittest.TestCase):
                        "https://github.com/WindySha/iOSStore.git",
                        "9883225cbacb7af257477d009eaa2ef1dda2abba",
                        "libunicorn_arm64.a", "libipa_nac_ios.a",
-                       "USE_MAP_JIT", "PROT_EXEC", "llvm-ar", "xnu-clang",
-                       "arm64-apple-ios16.0", "iPhoneOS16.5.sdk", "NACD_REBUILD",
+                       "USE_MAP_JIT", "PROT_EXEC", "llvm-ar", "llvm-ranlib", "xnu-clang",
+                       "libtool", "PATH=\"$HOST_BIN:$PATH\"", "-DCMAKE_AR", "-DCMAKE_RANLIB",
+                       "arm64-apple-ios16.5", "iPhoneOS16.5.sdk", "NACD_REBUILD",
                        "UNICORN_ARCH=aarch64", "BUILD_SHARED_LIBS=OFF",
                        "UNICORN_BUILD_TESTS=OFF", "UNICORN_INSTALL=OFF"):
             self.assertIn(needle, text)
+        self.assertNotIn("arm64-apple-ios16.0", text)
         subprocess.run(["bash", "-n", str(script)], check=True)
 
     def test_nacd_launchdaemon_plist(self):
@@ -484,9 +486,10 @@ class MunchAppleIdTest(unittest.TestCase):
         for needle in ("munch_nacd", "nacd-LICENSE", "org.munch.nacd.plist",
                        "src/nacd/munch_nacd.mm", "tools/mk-nacd-deps.sh",
                        "libunicorn_arm64.a", "libipa_nac_ios.a",
-                       "src/iOSStore/app/src/main/cpp",
+                       "src/iOSStore/app/src/main/cpp", "-lz",
                        "-framework Foundation -framework Security -framework CoreFoundation"):
             self.assertIn(needle, block)
+        self.assertIn("mkdir(\"/var/log\", 0755)", (ROOT / "userland/src/nacd/munch_nacd.mm").read_text())
         self.assertIn("install -m 0755 obj/munch_nacd root/sbin/munch_nacd", block)
         self.assertIn("install -m 0644 org.munch.nacd.plist root/LaunchDaemons/", block)
         nacd = block[block.index("munch_nacd"):]
@@ -502,6 +505,7 @@ class MunchAppleIdTest(unittest.TestCase):
             self.assertNotIn(forbidden, prebuilt)
         self.assertIn("xnu-clang++", source)
         self.assertIn("ldid", source)
+        self.assertIn("-miphoneos-version-min=16.5", source)
         self.assertIn("NACD=${NACD_DEPS:-../xnu-deps/build/nacd}", source)
         self.assertIn("cp src/nacd/LICENSE obj/nacd-LICENSE", source)
         self.assertIn("cp src/nacd/LICENSE root/share/appleid/nacd-LICENSE", source)

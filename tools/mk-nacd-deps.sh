@@ -3,16 +3,23 @@
 # xnu-deps/build/nacd (NACD_DEPS=): Unicorn 2.1.1 aarch64 with strict-W^X mprotect
 # patches (arm64 non-PAC iOS) and the MIT iOSStore NAC subset (core/emu/assets/sap).
 # Ported from the AppleID fork build_deps.sh sections 4 and 5. Idempotent; pass
-# NACD_REBUILD=1 to rebuild. Needs cmake, ninja, llvm-ar, git, python3, the xnu-deps
-# host compilers and the Theos iPhoneOS16.5 SDK.
+# NACD_REBUILD=1 to rebuild. Needs cmake, ninja, llvm-ar, llvm-ranlib, Apple cctools
+# libtool (from xnu-deps/host/bin / Theos), git, python3, the xnu-deps host compilers
+# and the Theos iPhoneOS16.5 SDK.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 D=${NACD_DEPS:-$ROOT/xnu-deps/build/nacd}
 SDK=${THEOS:-$HOME/theos}/sdks/iPhoneOS16.5.sdk
-HOST_CC="$ROOT/xnu-deps/host/bin/xnu-clang"
-HOST_CXX="$ROOT/xnu-deps/host/bin/xnu-clang++"
-IOS_MIN=16.0
+HOST_BIN="$ROOT/xnu-deps/host/bin"
+HOST_CC="$HOST_BIN/xnu-clang"
+HOST_CXX="$HOST_BIN/xnu-clang++"
+IOS_MIN=16.5
+# Theos cctools libtool (linked by xnu-deps/setup.sh) must come before GNU libtool.
+if [ -d "$HOST_BIN" ]; then
+	PATH="$HOST_BIN:$PATH"
+	export PATH
+fi
 
 UNICORN_URL="https://github.com/unicorn-engine/unicorn.git"
 UNICORN_SHA="d568885d64c89db5b9a722f0c1bef05aa92f84ca"
@@ -32,14 +39,19 @@ if [ -f "$LIB_U" ] && [ -f "$LIB_I" ] && [ "${NACD_REBUILD:-0}" != 1 ]; then
 	exit 0
 fi
 
-for tool in git cmake ninja llvm-ar python3; do
+for tool in git cmake ninja llvm-ar llvm-ranlib python3; do
 	command -v "$tool" >/dev/null 2>&1 || die "$tool not found on PATH"
 done
+command -v libtool >/dev/null 2>&1 || die "Apple cctools libtool not found (run xnu-deps/setup.sh; needs $HOST_BIN/libtool)"
+if libtool --version 2>&1 | grep -qi 'GNU libtool'; then
+	die "found GNU libtool instead of Apple cctools libtool (run xnu-deps/setup.sh so $HOST_BIN/libtool exists)"
+fi
 [ -x "$HOST_CC" ] || die "host compiler $HOST_CC is missing (run xnu-deps/setup.sh)"
 [ -x "$HOST_CXX" ] || die "host compiler $HOST_CXX is missing (run xnu-deps/setup.sh)"
 [ -d "$SDK" ] || die "iPhoneOS16.5 SDK not found at $SDK (set THEOS)"
 export XNU_SDK_VERSION="$IOS_MIN"
 AR=$(command -v llvm-ar)
+RANLIB=$(command -v llvm-ranlib)
 JOBS=$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
 mkdir -p "$D/src" "$D/prefix/lib" "$D/prefix/include" "$D/obj/ipa_nac" "$D/build"
 
@@ -65,7 +77,7 @@ fetch_git_sha "$D/src/iOSStore" "$IOSSTORE_URL" "$IOSSTORE_SHA" "iOSStore"
 # Combine the static archives into libunicorn_arm64.a with llvm-ar rcs.
 if [ ! -f "$LIB_U" ] || [ ! -f "$D/prefix/include/unicorn/unicorn.h" ]; then
 	echo "==> Building Unicorn 2.1.1 aarch64 (arm64 iOS W^X)..."
-	python3 - "$ROOT" "$D" "$SDK" "$JOBS" "$HOST_CC" "$AR" <<'PY'
+	python3 - "$ROOT" "$D" "$SDK" "$JOBS" "$HOST_CC" "$AR" "$RANLIB" <<'PY'
 import os, shutil, stat, subprocess, sys, tempfile
 from pathlib import Path
 
@@ -75,7 +87,8 @@ sdk = sys.argv[3]
 jobs = sys.argv[4]
 host_cc = sys.argv[5]
 ar = sys.argv[6]
-ios_min = "16.0"
+ranlib = sys.argv[7]
+ios_min = "16.5"
 prefix = d / "prefix"
 build_root = d / "build"
 build_root.mkdir(parents=True, exist_ok=True)
@@ -197,6 +210,8 @@ with tempfile.TemporaryDirectory(prefix="unicorn-ios-arm64-", dir=str(build_root
         "-DCMAKE_BUILD_TYPE=Release",
         "-DCMAKE_SYSTEM_NAME=Darwin",
         f"-DCMAKE_C_COMPILER={wrapper}",
+        f"-DCMAKE_AR={ar}",
+        f"-DCMAKE_RANLIB={ranlib}",
         "-DBUILD_SHARED_LIBS=OFF",
         "-DUNICORN_BUILD_TESTS=OFF",
         "-DUNICORN_INSTALL=OFF",
@@ -252,7 +267,7 @@ if [ ! -f "$LIB_I" ]; then
 	echo "==> Building iOSStore NAC subset (arm64 iOS)..."
 	IPA_CPP="$D/src/iOSStore/app/src/main/cpp"
 	[ -d "$IPA_CPP" ] || die "iOSStore cpp directory missing: $IPA_CPP"
-	CXXFLAGS=(-target arm64-apple-ios16.0 -isysroot "$SDK" -std=c++20 -O2 -fPIC
+	CXXFLAGS=(-target arm64-apple-ios16.5 -isysroot "$SDK" -std=c++20 -O2 -fPIC
 		-I"$IPA_CPP" -isystem "$D/prefix/include")
 	IPA_SRCS=(
 		core/bytes.cpp
@@ -309,7 +324,7 @@ if [ ! -f "$LIB_I" ]; then
 		OBJS+=("$obj")
 		if [ ! -f "$obj" ]; then
 			[ -f "$IPA_CPP/$rel" ] || die "missing iOSStore source: $IPA_CPP/$rel"
-			XNU_SDK_VERSION=16.0 "$HOST_CXX" "${CXXFLAGS[@]}" -c "$IPA_CPP/$rel" -o "$obj" &
+			XNU_SDK_VERSION=16.5 "$HOST_CXX" "${CXXFLAGS[@]}" -c "$IPA_CPP/$rel" -o "$obj" &
 			pids+=("$!")
 			running=$((running + 1))
 			if [ "$running" -ge "$JOBS" ]; then wait_one; fi

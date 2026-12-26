@@ -97,6 +97,7 @@ int64_t monotonic_ms() {
 }
 
 void log_open() {
+  mkdir("/var/log", 0755);
   pthread_mutex_lock(&g_log_mu);
   if (!g_log_fp) {
     g_log_fp = fopen(kLogPath, "a");

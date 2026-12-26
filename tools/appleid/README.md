@@ -137,7 +137,8 @@ This fetches pinned Unicorn 2.1.1 (`d568885d64c89db5b9a722f0c1bef05aa92f84ca`) a
 (`9883225cbacb7af257477d009eaa2ef1dda2abba`) into `xnu-deps/build/nacd/src/` and builds
 `libunicorn_arm64.a` (strict-W^X mprotect patches for arm64 iOS) and `libipa_nac_ios.a` under
 `xnu-deps/build/nacd/prefix/lib/`. It is idempotent; pass `NACD_REBUILD=1` to rebuild. It needs
-`cmake`, `ninja`, `llvm-ar`, `git`, `python3`, the `xnu-deps/host/bin` compilers and the Theos SDK.
+`cmake`, `ninja`, `llvm-ar`, `llvm-ranlib`, Apple cctools `libtool` (from `xnu-deps/host/bin` or Theos), `git`, `python3`, the `xnu-deps/host/bin` compilers and the Theos SDK.
+The script prepends `xnu-deps/host/bin` to `PATH` so the Theos/cctools `libtool` is used instead of a GNU `libtool`; run `xnu-deps/setup.sh` first if `xnu-deps/host/bin/libtool` or `xnu-clang++` is missing.
 
 ### Step 2: Build `sapd-ios` and fetch SAP assets (once)
 
