@@ -559,6 +559,32 @@ class MunchAppleIdTest(unittest.TestCase):
         self.assertIn("NAC", (ROOT / "README.md").read_text())
         self.assertIn("munch_nacd", (ROOT / "docs/legal-review.md").read_text())
 
+    def test_console_diagnostics_cover_aa_and_akd(self):
+        header = (ROOT / "userland/src/appleid/nabu_console_log.h").read_text()
+        for needle in ("nabu_console_log", "/dev/console", "%{public}", "O_CLOEXEC"):
+            self.assertIn(needle, header)
+        aa = (ROOT / "userland/src/appleid/munch_appleaccount16.m").read_text()
+        for needle in ('#include "nabu_console_log.h"', "NABU_AA_OS_LOG(fmt, ...)",
+                       "nabu_console_log(\"NABU AA16 \"", "nabu_install_late_absinthe_hooks",
+                       "nabu_aa_image_added", "_dyld_register_func_for_add_image",
+                       "late-hook=absHdrFlow", "late-hook=akSync", "late-hook=akAsync",
+                       "req-url method=", "resp-header name=", "final-all-header name=",
+                       "request-field name=", "wire-summary", "req-done class=",
+                       "resp-summary status=", "login-req nasq=", "login-resp status="):
+            self.assertIn(needle, aa)
+        # The only remaining os_log(OS_LOG_DEFAULT, is inside the console-mirror macro itself.
+        self.assertEqual(aa.count("os_log(OS_LOG_DEFAULT,"), 1)
+        akd = (ROOT / "userland/src/appleid/munch_akd16.m").read_text()
+        for needle in ('#include "nabu_console_log.h"', "NABU_AKD_OS_LOG(fmt, ...)",
+                       "nabu_console_log(\"NABU AKD16 \"", "req-add-anisette ok=",
+                       "nabu_akd_nac_sign", "/absinthe-sign", "ak-sign-call",
+                       "ak-sign-nacd ok bytes=", "ak-sign-async-call",
+                       "install_akd_absinthe_hooks", "AKAbsintheSigner",
+                       "signatureForURLRequest:", "signatureForURLRequest:completionHandler:",
+                       "absinthe-installed sync="):
+            self.assertIn(needle, akd)
+        self.assertEqual(akd.count("os_log(OS_LOG_DEFAULT,"), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -19,7 +19,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <os/log.h>
+#include <sys/time.h>
+#include "nabu_console_log.h"
 
+#define NABU_AKD_OS_LOG(fmt, ...) do { os_log(OS_LOG_DEFAULT, fmt, ##__VA_ARGS__); nabu_console_log("NABU AKD16 ", fmt, ##__VA_ARGS__); } while (0)
 static NSError *local_error(NSInteger code) {
     return [NSError errorWithDomain:@"org.nabu.Anisette16" code:code userInfo:nil];
 }
@@ -106,7 +109,7 @@ static id sync_anisette(NSError **error) {
     id data = h ? build_anisette_data(h) : nil;
     if (h && !data) e = local_error(-3);
     if (error) *error = e;
-    os_log(OS_LOG_DEFAULT, "NABU AKD16 anisette success=%{public}d error=%{public}ld", data != nil, (long)e.code);
+    NABU_AKD_OS_LOG( "NABU AKD16 anisette success=%{public}d error=%{public}ld", data != nil, (long)e.code);
     return data;
 }
 
@@ -129,7 +132,7 @@ static void async_bool_ok(void(^completion)(BOOL, NSError *)) {
         @autoreleasepool {
             NSError *e = nil;
             BOOL ok = local_headers(&e) != nil;
-            os_log(OS_LOG_DEFAULT, "NABU AKD16 provision success=%{public}d error=%{public}ld", ok, (long)e.code);
+            NABU_AKD_OS_LOG( "NABU AKD16 provision success=%{public}d error=%{public}ld", ok, (long)e.code);
             cb(ok, e);
         }
     });
@@ -143,7 +146,7 @@ static void async_attestation(void(^completion)(id, NSError *)) {
             NSError *e = nil;
             NSDictionary *h = local_headers(&e);
             id att = h ? build_attestation_data(h) : nil;
-            os_log(OS_LOG_DEFAULT, "NABU AKD16 attestation success=%{public}d error=%{public}ld", att != nil, (long)e.code);
+            NABU_AKD_OS_LOG( "NABU AKD16 attestation success=%{public}d error=%{public}ld", att != nil, (long)e.code);
             cb(att, e);
         }
     });
@@ -185,6 +188,7 @@ static void hook_req_add_anisette(NSMutableURLRequest *self, SEL cmd) {
             [self setValue:h[k] forHTTPHeaderField:k];
         }
     }
+    nabu_console_log("NABU AKD16 ", "req-add-anisette ok=%d headers=%lu err=%ld\n", h != nil, (unsigned long)h.count, (long)e.code);
 }
 
 /* AKAppleIDPushHelperService _publicAPSToken fast-nil guard (avoids 30s APSTokenPopulate wait) */
@@ -214,8 +218,100 @@ static NSData *hook_public_aps_token(id self, SEL cmd) {
     else dispatch_sync(q, check);
     in_aps_probe--;
     if (has_tok && orig_public_aps_token) return orig_public_aps_token(self, cmd);
-    os_log(OS_LOG_DEFAULT, "NABU AKD16 aps-token fast-nil=1");
+    NABU_AKD_OS_LOG( "NABU AKD16 aps-token fast-nil=1");
     return nil;
+}
+
+
+static NSData *nabu_akd_nac_sign(NSData *body) {
+    if (![body isKindOfClass:NSData.class] || body.length > 1048576) return nil;
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) return nil;
+    int yes = 1;
+    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &yes, sizeof yes);
+    struct timeval stv = {5, 0};
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &stv, sizeof stv);
+    struct timeval rtv = {120, 0};
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &rtv, sizeof rtv);
+    struct sockaddr_in addr = {};
+    addr.sin_len = sizeof addr;
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(19836);
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (connect(fd, (void *)&addr, sizeof addr) != 0) { close(fd); return nil; }
+    char hdr[256];
+    int hl = snprintf(hdr, sizeof hdr,
+        "POST /absinthe-sign HTTP/1.1\r\nHost: 127.0.0.1:19836\r\n"
+        "Content-Type: application/octet-stream\r\nContent-Length: %lu\r\n"
+        "Connection: close\r\n\r\n", (unsigned long)body.length);
+    if (hl <= 0) { close(fd); return nil; }
+    size_t hlen = (size_t)hl, off = 0;
+    while (off < hlen) {
+        ssize_t n = send(fd, hdr + off, hlen - off, 0);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) { close(fd); return nil; }
+        off += (size_t)n;
+    }
+    const uint8_t *bp = (const uint8_t *)body.bytes;
+    off = 0;
+    while (off < body.length) {
+        ssize_t n = send(fd, bp + off, body.length - off, 0);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) { close(fd); return nil; }
+        off += (size_t)n;
+    }
+    char resp[16640];
+    size_t used = 0;
+    while (used < sizeof(resp) - 1) {
+        ssize_t n = recv(fd, resp + used, sizeof(resp) - 1 - used, 0);
+        if (n > 0) { used += (size_t)n; continue; }
+        if (n < 0 && errno == EINTR) continue;
+        break;
+    }
+    close(fd);
+    resp[used] = 0;
+    char *end = strstr(resp, "\r\n\r\n");
+    if (!end) return nil;
+    int status = 0;
+    if (sscanf(resp, "HTTP/%*s %d", &status) != 1 || status != 200) return nil;
+    size_t body_len = used - (size_t)(end + 4 - resp);
+    if (body_len == 0 || body_len > 16384) return nil;
+    return [NSData dataWithBytes:end + 4 length:body_len];
+}
+
+static NSString *nabu_akd_absinthe_sig_req(id self, SEL cmd, NSURLRequest *request) {
+    (void)self; (void)cmd;
+    NSData *body = ([request isKindOfClass:NSURLRequest.class] && request.HTTPBody) ? request.HTTPBody : [NSData data];
+    NSString *path = [request isKindOfClass:NSURLRequest.class] ? request.URL.path : nil;
+    nabu_console_log("NABU AKD16 ", "ak-sign-call path=%s body=%lu\n", path ? path.UTF8String : "-", (unsigned long)body.length);
+    NSData *sig = nabu_akd_nac_sign(body);
+    if (sig.length > 0) {
+        nabu_console_log("NABU AKD16 ", "ak-sign-nacd ok bytes=%lu\n", (unsigned long)sig.length);
+        return [sig base64EncodedStringWithOptions:0];
+    }
+    nabu_console_log("NABU AKD16 ", "ak-sign-nacd failed\n");
+    return nil;
+}
+
+static void nabu_akd_absinthe_sig_req_comp(id self, SEL cmd, NSURLRequest *request, void (^completion)(NSString *, NSError *)) {
+    (void)self; (void)cmd;
+    if (!completion) return;
+    void (^cb)(NSString *, NSError *) = [completion copy];
+    NSData *body = ([request isKindOfClass:NSURLRequest.class] && request.HTTPBody) ? [request.HTTPBody copy] : [NSData data];
+    NSString *path = [request isKindOfClass:NSURLRequest.class] ? [request.URL.path copy] : nil;
+    nabu_console_log("NABU AKD16 ", "ak-sign-async-call path=%s body=%lu\n", path ? path.UTF8String : "-", (unsigned long)body.length);
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        @autoreleasepool {
+            NSData *sig = nabu_akd_nac_sign(body);
+            if (sig.length > 0) {
+                nabu_console_log("NABU AKD16 ", "ak-sign-async-nacd ok bytes=%lu\n", (unsigned long)sig.length);
+                cb([sig base64EncodedStringWithOptions:0], nil);
+            } else {
+                nabu_console_log("NABU AKD16 ", "ak-sign-async-nacd failed\n");
+                cb(nil, nil);
+            }
+        }
+    });
 }
 
 static unsigned replace_method(const char *cls_name, const char *sel_name, IMP imp, IMP *orig_out) {
@@ -226,6 +322,15 @@ static unsigned replace_method(const char *cls_name, const char *sel_name, IMP i
     IMP prev = method_setImplementation(m, imp);
     if (orig_out) *orig_out = prev;
     return 1;
+}
+
+static atomic_bool g_ak_absinthe_installed = false;
+static void install_akd_absinthe_hooks(void) {
+    if (!objc_getClass("AKAbsintheSigner")) return;
+    if (atomic_exchange(&g_ak_absinthe_installed, true)) return;
+    unsigned sync_ok = replace_method("AKAbsintheSigner", "signatureForURLRequest:", (IMP)nabu_akd_absinthe_sig_req, NULL);
+    unsigned async_ok = replace_method("AKAbsintheSigner", "signatureForURLRequest:completionHandler:", (IMP)nabu_akd_absinthe_sig_req_comp, NULL);
+    nabu_console_log("NABU AKD16 ", "absinthe-installed sync=%u async=%u proc=%s\n", sync_ok, async_ok, getprogname());
 }
 
 static atomic_bool g_installed = false;
@@ -263,12 +368,13 @@ static void install_akd_hooks(void) {
     n += replace_method("NSMutableURLRequest", "ak_addAnisetteHeaders", (IMP)hook_req_add_anisette, NULL);
     /* AKAppleIDPushHelperService (1) */
     n += replace_method("AKAppleIDPushHelperService", "_publicAPSToken", (IMP)hook_public_aps_token, (IMP *)&orig_public_aps_token);
-    os_log(OS_LOG_DEFAULT, "NABU AKD16 installed=%{public}u revision=2", n);
+    NABU_AKD_OS_LOG( "NABU AKD16 installed=%{public}u revision=2", n);
 }
 
 static void on_image_added(const struct mach_header *hdr, intptr_t slide) {
     (void)hdr; (void)slide;
     install_akd_hooks();
+    install_akd_absinthe_hooks();
 }
 
 __attribute__((constructor)) static void initialize(void) {
