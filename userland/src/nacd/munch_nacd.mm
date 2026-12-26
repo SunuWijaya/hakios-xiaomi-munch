@@ -1474,7 +1474,7 @@ int main(int argc, char** argv) {
       }
     }
 
-    g_log_stderr = (test_once || fetch_only);
+    g_log_stderr = true;  /* mirror nacd log to /dev/console for kit diagnostics */
     log_open();
     logf("START  munch_nacd v%s pid=%d state=%s port=%u (Unicorn ARM64)",
          MUNCH_NACD_VERSION, getpid(), state_dir.c_str(), port);

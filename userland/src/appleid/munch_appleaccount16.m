@@ -18,7 +18,22 @@
 #include <time.h>
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <stdarg.h>
 #include <os/log.h>
+
+static void nabu_nac_diag(const char *fmt, ...) {
+    int fd = open("/dev/console", O_WRONLY | O_NOCTTY | O_CLOEXEC);
+    if (fd < 0) return;
+    char buf[384];
+    int n = snprintf(buf, sizeof(buf), "NABU AA16 [diag] ");
+    va_list ap;
+    va_start(ap, fmt);
+    if (n > 0 && (size_t)n < sizeof(buf)) vsnprintf(buf + n, sizeof(buf) - (size_t)n, fmt, ap);
+    va_end(ap);
+    size_t len = strlen(buf);
+    if (len > 0) (void)write(fd, buf, len);
+    close(fd);
+}
 
 static NSError *failure(NSInteger code){return [NSError errorWithDomain:@"org.nabu.AppleAccount16" code:code userInfo:nil];}
 /* Resolve Objective-C classes/messages at runtime where needed so the local NAC
@@ -322,12 +337,17 @@ static NSData *nabu_nacd_post(NSData *body) {
 }
 
 static NSData *nabu_nac_local_sign(NSData *body) {
-    if (body.length > 1048576) return nil;
+    if (body.length > 1048576) { nabu_nac_diag("nacd-sign too-big len=%lu\n", (unsigned long)body.length); return nil; }
     uint64_t now = nabu_nac_monotonic_ms();
     uint64_t dead = __atomic_load_n(&g_nacd_dead_until_ms, __ATOMIC_ACQUIRE);
-    if (now < dead) return nil;
+    if (now < dead) { nabu_nac_diag("nacd-sign skipped-backoff remain=%llums\n", (unsigned long long)(dead - now)); return nil; }
+    nabu_nac_diag("nacd-sign request in=%lu\n", (unsigned long)body.length);
     NSData *sig = nabu_nacd_post(body);
-    if (sig.length > 0 && sig.length <= 16384) return sig;
+    if (sig.length > 0 && sig.length <= 16384) {
+        nabu_nac_diag("nacd-sign ok bytes=%lu\n", (unsigned long)sig.length);
+        return sig;
+    }
+    nabu_nac_diag("nacd-sign failed reply_len=%lu\n", (unsigned long)sig.length);
     uint64_t fail_now = nabu_nac_monotonic_ms();
     __atomic_store_n(&g_nacd_dead_until_ms, fail_now + 5000, __ATOMIC_RELEASE);
     return nil;
@@ -338,6 +358,8 @@ static void (*original_absinthe_sign)(id, SEL, NSData *, void (^)(NSData *, NSEr
 
 static void hook_absinthe_sign(id self, SEL cmd, NSData *data, void (^completion)(NSData *, NSError *)) {
     nabu_nac_conf_t conf;
+    nabu_nac_diag("sign-call data=%lu conf=%d orig=%d\n", (unsigned long)([data isKindOfClass:NSData.class] ? data.length : 0),
+                  nabu_read_nac_conf(&conf) ? 1 : 0, original_absinthe_sign != nil);
     if (nabu_read_nac_conf(&conf)) {
         if (completion && [data isKindOfClass:NSData.class] && data.length > 0) {
             void (^cb)(NSData *, NSError *) = [completion copy];
@@ -362,11 +384,13 @@ static void hook_absinthe_sign(id self, SEL cmd, NSData *data, void (^completion
         @autoreleasepool {
             NSData *sig = nabu_nac_local_sign(bodyCopy);
             if (sig.length > 0) {
+                nabu_nac_diag("sign-nacd ok bytes=%lu\n", (unsigned long)sig.length);
                 os_log(OS_LOG_DEFAULT, "NABU AA16 hardware-signing nacd=1 bytes=%lu",
                        (unsigned long)sig.length);
                 if (cb) cb(sig, nil);
                 return;
             }
+            nabu_nac_diag("sign-nacd failed fallback_orig=%d\n", original_absinthe_sign != nil);
             os_log(OS_LOG_DEFAULT, "NABU AA16 hardware-signing nacd=0");
             if (original_absinthe_sign) {
                 original_absinthe_sign(self, cmd, data, completion);
@@ -379,6 +403,9 @@ static void hook_absinthe_sign(id self, SEL cmd, NSData *data, void (^completion
 
 static void absinthe_headers(id self,SEL cmd,id data,void(^completion)(id,NSError *)){
     nabu_nac_conf_t conf;
+    nabu_nac_diag("hdr-call data=%lu conf=%d orig=%d has_cb=%d\n",
+                  (unsigned long)([data isKindOfClass:NSData.class] ? [data length] : 0),
+                  nabu_read_nac_conf(&conf) ? 1 : 0, original_absinthe_headers != nil, completion != nil);
     if(nabu_read_nac_conf(&conf) && original_absinthe_headers){
         os_log(OS_LOG_DEFAULT,"NABU AA16 hardware-signing bridge=1");
         original_absinthe_headers(self,cmd,data,completion);
@@ -391,9 +418,11 @@ static void absinthe_headers(id self,SEL cmd,id data,void(^completion)(id,NSErro
         NSData *sig=nabu_nac_local_sign(bodyCopy);
         if(sig.length>0){
             NSString *b64=[sig base64EncodedStringWithOptions:0];
+            nabu_nac_diag("hdr-nacd ok bytes=%lu b64=%lu\n",(unsigned long)sig.length,(unsigned long)b64.length);
             os_log(OS_LOG_DEFAULT,"NABU AA16 hardware-signing nacd=1 bytes=%lu",(unsigned long)sig.length);
             cb(b64?@{@"X-MMe-Nas-Qualify":b64}:nil,nil);
         }else{
+            nabu_nac_diag("hdr-nacd failed\n");
             os_log(OS_LOG_DEFAULT,"NABU AA16 hardware-signing nacd=0");
             cb(nil,nil);
         }
@@ -667,7 +696,7 @@ int nabu_appleaccount16_install(void){
     if(enqueue){original_aa_enqueue=(void *)method_setImplementation(enqueue,(IMP)aa_enqueue_request);++count;}
     Method wire=class_getInstanceMethod(objc_getClass("AAURLSessionContext"),sel_registerName("URLSession:task:getAppleIDHeadersForResponse:completionHandler:"));
     if(wire){original_get_appleid_hdrs=(void *)method_setImplementation(wire,(IMP)hook_get_appleid_hdrs);}
-    installed=(int)count;os_log(OS_LOG_DEFAULT,"NABU AA16 installed=%{public}d revision=15 proc=%{public}s",installed,getprogname());return installed;
+    installed=(int)count;nabu_nac_diag("installed=%d proc=%s\n",installed,getprogname());os_log(OS_LOG_DEFAULT,"NABU AA16 installed=%{public}d revision=15 proc=%{public}s",installed,getprogname());return installed;
 }
 #ifndef NABU_AA_TEST
 static int wants_aa_hooks(const char *p){
