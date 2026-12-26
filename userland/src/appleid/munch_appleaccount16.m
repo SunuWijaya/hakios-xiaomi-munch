@@ -428,6 +428,85 @@ static void absinthe_headers(id self,SEL cmd,id data,void(^completion)(id,NSErro
         }
     }});
 }
+static void (*original_absinthe_headers_flow)(id, SEL, id, id, void (^)(NSDictionary *, NSError *));
+
+static void absinthe_headers_flow(id self, SEL cmd, id data, id flowID, void (^completion)(NSDictionary *, NSError *)) {
+    (void)self; (void)cmd;
+    nabu_nac_diag("hdrflow-call data=%lu flow=%d has_cb=%d\n",
+                  (unsigned long)([data isKindOfClass:NSData.class] ? [data length] : 0),
+                  flowID != nil, completion != nil);
+    if (!completion) return;
+    void (^cb)(NSDictionary *, NSError *) = [completion copy];
+    NSData *bodyCopy = [data isKindOfClass:NSData.class] ? [data copy] : [NSData data];
+    nabu_nac_conf_t conf;
+    if (nabu_read_nac_conf(&conf)) {
+        nabu_nac_conf_t confCopy = conf;
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            @autoreleasepool {
+                NSData *sig = nabu_nac_bridge_sign(&confCopy, bodyCopy);
+                if (sig.length > 0) {
+                    NSString *b64 = [sig base64EncodedStringWithOptions:0];
+                    nabu_nac_diag("hdrflow-bridge ok bytes=%lu b64=%lu\n",
+                                  (unsigned long)sig.length, (unsigned long)b64.length);
+                    cb(b64 ? @{@"X-MMe-Nas-Qualify": b64} : nil, nil);
+                } else {
+                    nabu_nac_diag("hdrflow-bridge failed\n");
+                    cb(nil, nil);
+                }
+            }
+        });
+        return;
+    }
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        @autoreleasepool {
+            NSData *sig = nabu_nac_local_sign(bodyCopy);
+            if (sig.length > 0) {
+                NSString *b64 = [sig base64EncodedStringWithOptions:0];
+                nabu_nac_diag("hdrflow-nacd ok bytes=%lu b64=%lu\n",
+                              (unsigned long)sig.length, (unsigned long)b64.length);
+                cb(b64 ? @{@"X-MMe-Nas-Qualify": b64} : nil, nil);
+            } else {
+                nabu_nac_diag("hdrflow-nacd failed\n");
+                cb(nil, nil);
+            }
+        }
+    });
+}
+
+static NSString *ak_absinthe_sig_req(id self, SEL cmd, NSURLRequest *request) {
+    (void)self; (void)cmd;
+    NSData *body = ([request isKindOfClass:NSURLRequest.class] && request.HTTPBody) ? [request.HTTPBody copy] : [NSData data];
+    nabu_nac_diag("ak-sign-call body=%lu\n", (unsigned long)body.length);
+    NSData *sig = nabu_nac_local_sign(body);
+    if (sig.length > 0) {
+        nabu_nac_diag("ak-sign-nacd ok bytes=%lu\n", (unsigned long)sig.length);
+        return [sig base64EncodedStringWithOptions:0];
+    }
+    nabu_nac_diag("ak-sign-nacd failed\n");
+    return nil;
+}
+
+static void ak_absinthe_sig_req_comp(id self, SEL cmd, NSURLRequest *request, void (^completion)(NSString *, NSError *)) {
+    (void)self; (void)cmd;
+    if (!completion) { nabu_nac_diag("ak-sign-async no-cb\n"); return; }
+    void (^cb)(NSString *, NSError *) = [completion copy];
+    NSData *bodyCopy = ([request isKindOfClass:NSURLRequest.class] && request.HTTPBody) ? [request.HTTPBody copy] : [NSData data];
+    nabu_nac_diag("ak-sign-async-call body=%lu\n", (unsigned long)bodyCopy.length);
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        @autoreleasepool {
+            NSData *sig = nabu_nac_local_sign(bodyCopy);
+            if (sig.length > 0) {
+                NSString *b64 = [sig base64EncodedStringWithOptions:0];
+                nabu_nac_diag("ak-sign-async-nacd ok bytes=%lu\n", (unsigned long)sig.length);
+                cb(b64, nil);
+            } else {
+                nabu_nac_diag("ak-sign-async-nacd failed\n");
+                cb(nil, nil);
+            }
+        }
+    });
+}
+
 static void (*original_done)(id,SEL,id,id,id);
 static void final_request_diagnostic(NSURLRequest *request){
     NSDictionary *headers=request.allHTTPHeaderFields;
@@ -447,7 +526,7 @@ static void final_request_diagnostic(NSURLRequest *request){
         os_log(OS_LOG_DEFAULT,"NABU AA16 final-body name=%{public}s present=%{public}d",key.UTF8String,body[key]!=nil);
     for(NSString *key in @[@"timezone",@"language",@"client-id"])
         os_log(OS_LOG_DEFAULT,"NABU AA16 final-user name=%{public}s present=%{public}d",key.UTF8String,user[key]!=nil);
-    for(NSString *key in @[@"X-Apple-MD",@"X-Apple-MD-M",@"X-Apple-I-MD",@"X-Apple-I-MD-M",@"X-Apple-I-MD-RINFO",@"X-Mme-Device-Id",@"X-Mme-Client-Info",@"X-MMe-Nas-E",@"Authorization",@"Content-Type",@"Content-Length",@"Transfer-Encoding",@"User-Agent"]){
+    for(NSString *key in @[@"X-Apple-MD",@"X-Apple-MD-M",@"X-Apple-I-MD",@"X-Apple-I-MD-M",@"X-Apple-I-MD-RINFO",@"X-Mme-Device-Id",@"X-Mme-Client-Info",@"X-MMe-Nas-E",@"X-MMe-Nas-Qualify",@"X-Apple-I-SRL-NO",@"Authorization",@"Content-Type",@"Content-Length",@"Transfer-Encoding",@"User-Agent"]){
         NSString *v=[request valueForHTTPHeaderField:key];
         os_log(OS_LOG_DEFAULT,"NABU AA16 final-field name=%{public}s present=%{public}d bytes=%{public}lu comma=%{public}d",key.UTF8String,v!=nil,(unsigned long)v.length,[v containsString:@","]);
     }
@@ -455,6 +534,7 @@ static void final_request_diagnostic(NSURLRequest *request){
     NSString *otp=[request valueForHTTPHeaderField:@"X-Apple-MD"],*iotp=[request valueForHTTPHeaderField:@"X-Apple-I-MD"];
     NSString *ci=[request valueForHTTPHeaderField:@"X-Mme-Client-Info"],*contentLength=[request valueForHTTPHeaderField:@"Content-Length"];
     os_log(OS_LOG_DEFAULT,"NABU AA16 final-pairs mid_equal=%{public}d otp_equal=%{public}d client_null=%{public}d content_length_match=%{public}d xml_type=%{public}d",mid&&imid&&[mid isEqual:imid],otp&&iotp&&[otp isEqual:iotp],[ci containsString:@"(null)"],!contentLength||contentLength.longLongValue==(long long)raw.length,[[request valueForHTTPHeaderField:@"Content-Type"] isEqual:@"application/xml"]);
+    nabu_nac_diag("final-shape post=%d endpoint=%d body=%lu stream=%d nasq=%d nase=%d srl=%d auth=%d ci=%d md=%d mdm=%d\n",[request.HTTPMethod isEqual:@"POST"],[request.URL.path isEqual:@"/setup/signin/v2/login"],(unsigned long)raw.length,request.HTTPBodyStream!=nil,[request valueForHTTPHeaderField:@"X-MMe-Nas-Qualify"]!=nil,[request valueForHTTPHeaderField:@"X-MMe-Nas-E"]!=nil,[request valueForHTTPHeaderField:@"X-Apple-I-SRL-NO"]!=nil,[request valueForHTTPHeaderField:@"Authorization"]!=nil,[request valueForHTTPHeaderField:@"X-Mme-Client-Info"]!=nil,[request valueForHTTPHeaderField:@"X-Apple-I-MD"]!=nil,[request valueForHTTPHeaderField:@"X-Apple-I-MD-M"]!=nil);
 }
 static id (*original_task)(id,SEL,id,id);
 static id (*original_aa_body_task)(id,SEL,id,id);
@@ -535,6 +615,7 @@ static id task_with_request(id self,SEL cmd,NSURLRequest *request,void(^completi
 #endif
         final_request_diagnostic(nabu_msg0(observed,"currentRequest")?:request);
         os_log(OS_LOG_DEFAULT,"NABU AA16 final-response status=%{public}ld body_bytes=%{public}lu error=%{public}ld",(long)[(NSHTTPURLResponse *)response statusCode],(unsigned long)data.length,(long)error.code);
+        nabu_nac_diag("login-resp status=%ld bytes=%lu error=%ld\n",(long)[(NSHTTPURLResponse *)response statusCode],(unsigned long)data.length,(long)error.code);
         completion(data,response,error);
     });observed=task;return task;
 }
@@ -588,9 +669,10 @@ static void response_diagnostic(NSData *data,NSInteger status){
             if([scanner scanInteger:&number] && scanner.isAtEnd)os_log(OS_LOG_DEFAULT,"NABU AA16 response-code field=%{public}s code=%{public}ld",key.UTF8String,(long)number);
         }
     }
+    nabu_nac_diag("resp-summary status=%ld bytes=%lu dict=%d has_nasq=%d\n",(long)status,(unsigned long)data.length,value!=nil,[value[@"X-MMe-Nas-Qualify"] isKindOfClass:NSString.class]?1:0);
     NSString *description=[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding].lowercaseString;
     for(NSString *marker in @[@"invalid token",@"invalid request",@"bad request",@"missing",@"authentication",@"anisette",@"machine",@"serial",@"device",@"unsupported",@"region",@"china",@"terms",@"privacy",@"upgrade",@"account",@"password"]){
-        if([description containsString:marker])os_log(OS_LOG_DEFAULT,"NABU AA16 response-marker category=%{public}s",marker.UTF8String);
+        if([description containsString:marker]){os_log(OS_LOG_DEFAULT,"NABU AA16 response-marker category=%{public}s",marker.UTF8String);nabu_nac_diag("resp-marker %s\n",marker.UTF8String);}
     }
 }
 static void completed(id self,SEL cmd,NSData *data,NSURLResponse *response,NSError *error){
@@ -598,6 +680,7 @@ static void completed(id self,SEL cmd,NSData *data,NSURLResponse *response,NSErr
     if(!host)host=[NSURL URLWithString:((id(*)(id,SEL))objc_msgSend)(self,sel_registerName("urlString"))].host;
     BOOL apple=[host hasSuffix:@".apple.com"] || [host hasSuffix:@".icloud.com"] || [host hasSuffix:@".apple.com.cn"] || [host hasSuffix:@".icloud.com.cn"];
     os_log(OS_LOG_DEFAULT,"NABU AA16 request-complete class=%{public}s host=%{public}s status=%{public}ld error=%{public}ld",class_getName(object_getClass(self)),apple?host.UTF8String:"other",(long)[(NSHTTPURLResponse *)response statusCode],(long)error.code);
+    nabu_nac_diag("req-done class=%s host=%s status=%ld error=%ld bytes=%lu\n",class_getName(object_getClass(self)),apple?host.UTF8String:"other",(long)[(NSHTTPURLResponse *)response statusCode],(long)error.code,(unsigned long)data.length);
     if([(NSHTTPURLResponse *)response statusCode]>=400)response_diagnostic(data,[(NSHTTPURLResponse *)response statusCode]);
     original_done(self,cmd,data,response,error);
 }
@@ -631,6 +714,15 @@ static id login_request(id self,SEL cmd){
     os_log(OS_LOG_DEFAULT,"NABU AA16 auth-meta name=scheme val=%{public}s",scheme.UTF8String?:"none");
     os_log(OS_LOG_DEFAULT,"NABU AA16 auth-meta name=mode val=%{public}s",mode.UTF8String?:"none");
     os_log(OS_LOG_DEFAULT,"NABU AA16 auth-meta name=country val=%{public}s",country.UTF8String?:"none");
+    nabu_nac_diag("login-req nasq=%d nase=%d srl=%d auth=%d ci=%d md=%d mdm=%d body=%lu\n",
+                  [request valueForHTTPHeaderField:@"X-MMe-Nas-Qualify"]!=nil,
+                  [request valueForHTTPHeaderField:@"X-MMe-Nas-E"]!=nil,
+                  [request valueForHTTPHeaderField:@"X-Apple-I-SRL-NO"]!=nil,
+                  [request valueForHTTPHeaderField:@"Authorization"]!=nil,
+                  [request valueForHTTPHeaderField:@"X-Mme-Client-Info"]!=nil,
+                  [request valueForHTTPHeaderField:@"X-Apple-I-MD"]!=nil,
+                  [request valueForHTTPHeaderField:@"X-Apple-I-MD-M"]!=nil,
+                  (unsigned long)request.HTTPBody.length);
     return request;
 }
 static void (*original_get_appleid_hdrs)(id,SEL,id,id,id,void(^)(BOOL,NSDictionary *));
@@ -676,6 +768,12 @@ int nabu_appleaccount16_install(void){
     if(absHdr){original_absinthe_headers=(void *)method_setImplementation(absHdr,(IMP)absinthe_headers);++count;}
     Method absSign=class_getInstanceMethod(objc_getClass("AAAbsintheSigner"),sel_registerName("signatureForData:completion:"));
     if(absSign){original_absinthe_sign=(void *)method_setImplementation(absSign,(IMP)hook_absinthe_sign);++count;}
+    Method absHdrFlow=class_getInstanceMethod(objc_getClass("AAURLSessionContext"),sel_registerName("_additionalAbsintheHeadersForData:withFlowID:completion:"));
+    if(absHdrFlow){original_absinthe_headers_flow=(void *)method_setImplementation(absHdrFlow,(IMP)absinthe_headers_flow);++count;nabu_nac_diag("hook=absHdrFlow\n");}
+    Method akSync=class_getInstanceMethod(objc_getClass("AKAbsintheSigner"),sel_registerName("signatureForURLRequest:"));
+    if(akSync){method_setImplementation(akSync,(IMP)ak_absinthe_sig_req);++count;nabu_nac_diag("hook=akSync\n");}
+    Method akAsync=class_getInstanceMethod(objc_getClass("AKAbsintheSigner"),sel_registerName("signatureForURLRequest:completionHandler:"));
+    if(akAsync){method_setImplementation(akAsync,(IMP)ak_absinthe_sig_req_comp);++count;nabu_nac_diag("hook=akAsync\n");}
     Method done=class_getInstanceMethod(objc_getClass("AARequest"),sel_registerName("_handleDataTaskCompletionWithData:response:error:"));
     if(done){original_done=(void *)method_setImplementation(done,(IMP)completed);++count;}
     Method login=class_getInstanceMethod(objc_getClass("AALoginAccountRequest"),sel_registerName("urlRequest"));

@@ -532,7 +532,13 @@ class MunchAppleIdTest(unittest.TestCase):
                        "X-MMe-Nas-Qualify", "base64EncodedStringWithOptions",
                        "NABU AA16 hardware-signing nacd=1 bytes=%lu",
                        "NABU AA16 hardware-signing nacd=0",
-                       "original_absinthe_sign"):
+                       "original_absinthe_sign",
+                       "_additionalAbsintheHeadersForData:withFlowID:completion:",
+                       "signatureForURLRequest:",
+                       "signatureForURLRequest:completionHandler:",
+                       "absinthe_headers_flow", "ak_absinthe_sig_req",
+                       "hdrflow-nacd", "ak-sign-nacd", "final-shape",
+                       "login-req nasq=", "login-resp status="):
             self.assertIn(needle, src)
         # No NSURLSession anywhere in the file: the local NAC client uses plain
         # POSIX loopback sockets (the pre-existing session hooks resolve their
