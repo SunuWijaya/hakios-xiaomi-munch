@@ -123,6 +123,20 @@ the project again talks to Apple's services and touches FairPlay, so the origina
 to say what is true) still stands and needs the owner's and a lawyer's decision. This remains a risk
 map, not a legal review.
 
+**Update (26 December 2026): on-device NAC.** The tree also carries
+`userland/src/nacd/` (`munch_nacd.mm`, `LICENSE`), a GPL-3.0-or-later port adapted for munch from the
+AppleID fork's `src/idroid_nacd.mm` (`q-Mony/iauth`, from `tiann/iDroid`). Source builds and public
+kits compile it locally into `/redwood/sbin/munch_nacd` (loopback `127.0.0.1:19836`), stage
+`nacd-LICENSE` (and `unicorn-LICENSE`/`iosstore-LICENSE` when the fetched trees carry them), and keep
+its source in the repository and kit `source/` archive. `tools/mk-nacd-deps.sh` fetches and builds,
+never commits, Unicorn 2.1.1 (GPL-2.0, statically linked into `munch_nacd`, unlike `sapd-ios` which
+the kit does not ship) and iOSStore (MIT). `munch_nacd`'s first sign downloads Apple's
+`AppleAccount_26A434` image on the user's own device from Apple's restore archive, verifies its
+SHA-256, and caches it under `/private/var/nabu_auth/nacd/`; it is never in the repository or the kit
+zip. This is still not legal advice and does not change the caveats or the recommendation above:
+keep the project private, block outbound traffic by default with a documented switch, and let the
+owner and a lawyer decide.
+
 Whether any of that is unlawful depends on law I have not verified (terms of service, computer-misuse
 statutes, DRM rules), but it plainly contradicts the stated promise, and touching FairPlay and the
 store is what draws attention. **Fix:** keep these experiments out of the public repository (a private

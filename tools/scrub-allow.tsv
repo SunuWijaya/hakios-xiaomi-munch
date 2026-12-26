@@ -217,3 +217,9 @@ devices/munch/kit/assemble.sh	8aecfc7a5cd66a670ec145438dfe39b7ae0d92a9581dcdd825
 devices/munch/kit/assemble.sh	4c9dd3d269373fb9a0289cf45b631a9234f2deadc2b47669c2e19286410b9b80	settings.txt example: dt_serial placeholder XXXXXXXX, not a real serial.
 devices/munch/drivers/dsp/hakios.cdsp.c	761f7215b82026f07f9cf3ecfa2387437b0f31002dd4386ec3c7b25411de3ad9	FastRPC slot sequence counter named serial, not a device serial.
 devices/munch/drivers/dsp/hakios.cdsp.c	4686815f9e7f4ca3def451ef8003ee76c376f7f79ab64c58052350b699a55189	FastRPC slot sequence counter named serial, not a device serial.
+userland/src/nacd/munch_nacd.mm	4db8bac2988feff7337584e3ada9b771bf32d37e9945e419eed538805e86d14d	Synthetic NAC default UUID inherited from the AppleID fork, not a device serial.
+userland/src/nacd/munch_nacd.mm	6f657b0757d268b84d3b69abf040f5907e09b73ba8afa830c2875d05b2cd00e0	Synthetic NAC default boot UUID inherited from the AppleID fork, not a device serial.
+userland/src/nacd/munch_nacd.mm	c1265df04c82c03da9ed54f6ec6574bf2d504b5cff0e7dec1df975598f797fae	Synthetic NAC default serial string inherited from the AppleID fork, not a real device value.
+userland/src/nacd/munch_nacd.mm	44c0ba43f967f8e2cb1eb2d32971bc3f8805816e13e7a46c5c02afb76441cde0	Synthetic NAC default Wi-Fi MAC array inherited from the AppleID fork, not a real device value.
+userland/src/nacd/munch_nacd.mm	71403b8433df472dee8835e6ec1b2be4b31426464b3ec1ad0b0c15303566215f	Synthetic NAC serial derivation assignment, not a device serial literal.
+userland/src/nacd/munch_nacd.mm	37ab4f97bf764309b4ca77fae8864ebac7f3a2d8afe1acd225f51b1cd3992590	Synthetic NAC Wi-Fi MAC derivation assignment, not a device value.

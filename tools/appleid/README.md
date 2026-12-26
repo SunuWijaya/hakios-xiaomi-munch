@@ -1,8 +1,9 @@
 # Apple ID and App Store (`APPLEID=1` + local `sapd`) on POCO F4 (munch)
 
 This guide covers the Apple ID, iCloud and App Store layer on POCO F4 (`munch`, iOS 16.5, RAM-only),
-its FairPlay credential import/forget endpoints, and the on-device FairPlay SAP (Mescal) signer
-(`sapd`). For munch builds and kit assembly the layer is **on by default** (`APPLEID=1`).
+its FairPlay credential import/forget endpoints, the on-device NAC (Absinthe) signer `munch_nacd`,
+and the on-device FairPlay SAP (Mescal) signer (`sapd`). For munch builds and kit assembly the layer
+is **on by default** (`APPLEID=1`).
 
 ## Components
 
@@ -12,11 +13,13 @@ its FairPlay credential import/forget endpoints, and the on-device FairPlay SAP 
 | `userland/src/munch_anisetted.mm` | Ported from `GIT-LINCC/nx789j-hakios-ios26` (MPL-2.0); FairPlay watcher/import/forget portions are GPL-3.0-or-later from tiann/iDroid PR #4065 via the AppleID fork | On-device Anisette daemon (`127.0.0.1:6969`, built over `mbedTLS` + `apple-auth`, `MUNCH_FAIRPLAY=1` by default); also carries the FairPlay credential store, `/v1/fairplay/{status,import,forget,scan,decrypt}` HTTP API, watcher and `/var/log/munch_fpdec.log` summary log (helpers in `fairplay_api.h`) |
 | `userland/src/fpdec/` (`redwood_fpdec.c`, `redwood_fpdec.h`, `adhoc_sign.h`, `LICENSE`) | GPL-3.0-or-later, from [tiann/iDroid](https://github.com/tiann/iDroid) PR #4065 (`guest-store`) via the AppleID fork (`q-Mony/iauth`) | Offline FairPlay `cryptid=1` decryptor CLI, installed as `/redwood/bin/munch_fpdec` (its scan/decrypt summaries are written to `/var/log/munch_fpdec.log` by `munch_anisetted`) |
 | `userland/src/fairplay_api.h`, `installd` hook portions of `userland/src/appleid/munch_compat16.m` | GPL-3.0-or-later, from tiann/iDroid PR #4065 via the AppleID fork | `fairplay_api.h`: loopback FairPlay query/sanitizer/JSON helpers; `munch_compat16.m`: `installd` `validateSinfWithError:` / `finalizeInstallationWithError:` hooks (plain POSIX sockets, never `NSURLSession`) |
+| `userland/src/nacd/` (`munch_nacd.mm`, `LICENSE`) | GPL-3.0-or-later, adapted for munch from the AppleID fork (`q-Mony/iauth`) `src/idroid_nacd.mm`, from [tiann/iDroid](https://github.com/tiann/iDroid) | On-device Absinthe/NAC signer `/redwood/sbin/munch_nacd` on loopback `127.0.0.1:19836` (`/health`, `/absinthe-healthz`, `/absinthe-sign`, `/absinthe`; log `/var/log/munch_nacd.log`); uses Unicorn 2.1.1 (GPL-2.0) + iOSStore (MIT) and fetches/extracts Apple's `AppleAccount_26A434` (~55 MB) on first sign into `/private/var/nabu_auth/nacd` |
 | `userland/src/appleid/inject_fairplay.c` | MIT, from `oosexgang/hakios-xnu-kernel` | `libhakios.fairplay.dylib` stand-in inside `fairplayd.H2` so FairPlay MIG calls fail fast instead of hanging App Store bootstrap |
 | `tools/sapd/` | MIT, from `oosexgang/hakios-xnu-kernel` (builds against `ipatool` MIT + `Unicorn` GPL-2.0) | Cross-build script for `sapd-ios` (`127.0.0.1:8099/sign`) using `ipatool` v2.7.0 + Unicorn 2.1.4 + Apple's SAP assets |
 
-No prebuilt `sapd` binaries, Apple SAP assets, credentials, EFS, or system images are stored in this
-repository or in the public kit zip. Build them locally on your Linux/WSL host.
+No prebuilt `sapd` binaries, Apple SAP assets, `AppleAccount_26A434` images, credentials, EFS, or
+system images are stored in this repository or in the public kit zip. Build them locally on your
+Linux/WSL host (and `munch_nacd` fetches its AppleAccount image on the device itself).
 
 **Naming:** the installed decryptor is `/redwood/bin/munch_fpdec`; `munch_anisetted` writes its scan summaries to
 `/var/log/munch_fpdec.log`. `/redwood/...` is munch's existing root-image path prefix (an inherited
@@ -75,11 +78,15 @@ METAL=1 bash devices/munch/kit/build-kit.sh ../kit-out test
 
 `build-kit.sh` builds the Apple ID layer (`APPLEID=1 MUNCH_FAIRPLAY=1`) without running the test suite:
 it runs `tools/mk-appleid-deps.sh` (mbedTLS + `apple-auth`; idempotent, for both fresh and
-`KIT_PREPARED_REF` builds), compiles the userland including `munch_anisetted` and `/redwood/bin/munch_fpdec`,
-and leaves `prebuilt/userland/` with `libhakios.anisette16.dylib`, `munch_anisetted`, `munch_fpdec` and the
-`apple-auth-LICENSE` / `mbedtls-LICENSE` texts. It never fetches or builds `sapd`,
-and `tools/make-kit.sh` refuses to package `sapd-ios`, `apple-assets-v2`, `CoreFP*`, `CommerceKit` or
-`CommerceCore`; the kit zip therefore contains no SAP assets or `sapd`. `sapd` is built locally by the
+`KIT_PREPARED_REF` builds) and `tools/mk-nacd-deps.sh` (Unicorn 2.1.1 + iOSStore for `munch_nacd`,
+into `xnu-deps/build/nacd`), compiles the userland including `munch_anisetted`, `/redwood/sbin/munch_nacd`
+and `/redwood/bin/munch_fpdec`, and leaves `prebuilt/userland/` with `libhakios.anisette16.dylib`,
+`munch_anisetted`, `munch_nacd`, `munch_fpdec` and the `apple-auth-LICENSE` / `mbedtls-LICENSE` /
+`nacd-LICENSE` texts (plus `unicorn-LICENSE` / `iosstore-LICENSE` when the fetched trees carry
+them). It never fetches or builds `sapd`,
+and `tools/make-kit.sh` refuses to package `sapd-ios`, `apple-assets-v2`, `CoreFP*`, `CommerceKit`,
+`CommerceCore` or `AppleAccount_26A434`; the kit zip therefore contains no SAP assets, `sapd` or
+AppleAccount image. `sapd` is built locally by the
 kit's `ensure-sapd.sh`/`assemble.sh` on first assembly, or manually with the steps below.
 
 ## Prerequisites for a manual source build (Linux / WSL Ubuntu)
@@ -117,6 +124,20 @@ bash tools/mk-appleid-deps.sh
 ```
 
 This builds `mbedTLS` 3.6.2 and `apple-auth` 0.1.3 (with `tools/appleid/apple-auth-store-v1-md.patch`) into `xnu-deps/build/appleid/`.
+
+### Step 1b: Build NAC signer static dependencies (once)
+
+From the repository root:
+
+```sh
+bash tools/mk-nacd-deps.sh
+```
+
+This fetches pinned Unicorn 2.1.1 (`d568885d64c89db5b9a722f0c1bef05aa92f84ca`) and iOSStore
+(`9883225cbacb7af257477d009eaa2ef1dda2abba`) into `xnu-deps/build/nacd/src/` and builds
+`libunicorn_arm64.a` (strict-W^X mprotect patches for arm64 iOS) and `libipa_nac_ios.a` under
+`xnu-deps/build/nacd/prefix/lib/`. It is idempotent; pass `NACD_REBUILD=1` to rebuild. It needs
+`cmake`, `ninja`, `llvm-ar`, `git`, `python3`, the `xnu-deps/host/bin` compilers and the Theos SDK.
 
 ### Step 2: Build `sapd-ios` and fetch SAP assets (once)
 
@@ -160,29 +181,76 @@ What `userland/build.sh` does automatically when `APPLEID=1`:
    `sapd`, or `SAPD_DIR=/custom/path` to override; `APPLEID=0` ignores `SAPD_DIR`).
 2. Builds and installs the open-source Apple ID layer: `libhakios.*16.dylib`, `munch_anisetted`,
    `munch_fpdec` at `/redwood/bin/munch_fpdec` (the `fpdec-LICENSE`, `apple-auth-LICENSE` and
-   `mbedtls-LICENSE` texts are staged under `/redwood/share/appleid/`), `libhakios.fairplay.dylib`, and
+   `mbedtls-LICENSE` texts are staged under `/redwood/share/appleid/`), `munch_nacd` at
+   `/redwood/sbin/munch_nacd` with `org.munch.nacd.plist` and `nacd-LICENSE`
+   (`unicorn-LICENSE`/`iosstore-LICENSE` when the fetched trees carry their license text),
+   `libhakios.fairplay.dylib`, and
    `org.munch.anisetted.plist` (and `org.munch.sapd.plist` when `sapd` is staged). `munch_anisetted`
    carries the FairPlay import/forget/scan/decrypt HTTP API (helpers in `fairplay_api.h`) and writes
    `/var/log/munch_fpdec.log`; `munch_compat16` carries the `installd` hooks; `munch_fpdec` is the
-   decryptor CLI.
+   decryptor CLI; `munch_nacd` is the local NAC signer (`127.0.0.1:19836`). A source build needs
+   `xnu-deps/build/nacd` from `tools/mk-nacd-deps.sh`.
 3. Compiles `munch_anisetted` with `-DMUNCH_FAIRPLAY=${MUNCH_FAIRPLAY:-1}` (override with
    `MUNCH_FAIRPLAY=0` for source builds).
 4. Places `/usr/local/sapd` and
    `/usr/local/sapd-home/Library/Caches/ipatool/sap/apple-assets-v2/*` into `system.apfs` when
    `SAPD_DIR` holds `sapd-ios` and `sap-cache/apple-assets-v2`, and tracks `obj/system-sapd` so
    `system.apfs` rebuilds automatically when `sapd` is added or updated.
-5. With `PREBUILT=1` (kit assembly), copies the kit's prebuilt Apple ID/FairPlay binaries instead of
-   invoking `xnu-clang++` or requiring `xnu-deps/build/appleid`.
+5. With `PREBUILT=1` (kit assembly), copies the kit's prebuilt Apple ID/FairPlay/NAC binaries
+   (`munch_anisetted`, `munch_nacd`, `nacd-LICENSE`, ...) instead of invoking `xnu-clang++` or
+   requiring `xnu-deps/build/appleid` or `xnu-deps/build/nacd`.
+
+## On-device NAC signer (`munch_nacd`)
+
+`munch_nacd` is a loopback-only Absinthe/NAC signing daemon for munch (`127.0.0.1:19836`) that
+replaces the external macOS relay for Settings Apple ID sign-in. The Apple ID hook in
+`userland/src/appleid/munch_appleaccount16.m` posts raw request bytes to `POST /absinthe-sign`
+and sends the returned raw signature base64-encoded as `X-MMe-Nas-Qualify`.
+
+- **Endpoints (loopback `127.0.0.1:19836` only):** `GET /health` (JSON status) and
+  `GET /absinthe-healthz` (alias); `POST /absinthe-sign` and `POST /absinthe` accept raw request
+  bytes (Content-Length aware, no JSON framing) and return HTTP 200 `application/octet-stream`
+  raw signature, 503 JSON on failure, 404 elsewhere. CLI: `--port`, `--state-dir`, `--test-once`,
+  `--fetch-only` (defaults: port `19836`, state dir `/private/var/nabu_auth/nacd`).
+- **State dir and identity:** `/private/var/nabu_auth/nacd`. Identity loading tries
+  `<state-dir>/identity.json` (`device_id`, `hardware_hex`) first, then falls back to the munch
+  launcher's `/private/var/nabu_auth/adi/state.json` (`device_id`, `hw_hex` treated as
+  `hardware_hex`). Synthetic serial/MLB/Wi-Fi MAC/ECID/boot UUID values are derived with
+  `seed = hardware_hex + ":" + device_id + ":nac-arm64-v1"`; missing files use the built-in
+  defaults. Identities and request/response bytes are never logged.
+- **Dependencies:** `tools/mk-nacd-deps.sh` fetches pinned Unicorn 2.1.1 and iOSStore into
+  `xnu-deps/build/nacd/src/` and builds `libunicorn_arm64.a` + `libipa_nac_ios.a`; `build-kit.sh`
+  runs it before `userland/build.sh` (fresh and prepared worktrees alike), and the result is cached
+  in `xnu-deps/build/nacd`. `userland/build.sh` links those archives into `/redwood/sbin/munch_nacd`
+  and installs `org.munch.nacd.plist`.
+- **First sign and network:** on first use `munch_nacd` downloads and extracts Apple's
+  `AppleAccount_26A434` macOS 27.0.1 binary (~55 MB) over HTTP Range via iOSStore from Apple's
+  pinned restore archive, verifies SHA-256
+  `3ce4f8abcfadbd1728983b7f55b23098ef2ac14a3ea6f821d43e47dd79bbd145` (4,771,992 bytes), and caches
+  it at `/private/var/nabu_auth/nacd/AppleAccount_26A434`. It is never bundled in the repository
+  or kit zip. A RAM-only boot loses the cache each reboot, so the first sign after every boot
+  needs network access (the client allows up to ~120 s for receive; connect/send timeout ~5 s,
+  with a ~5 s dead-until backoff if `munch_nacd` is unreachable).
+- **External relay still first:** if `/private/var/nabu_auth/nac_signer.conf` (or
+  `/private/var/tmp/nabu_nac_signer.conf`) exists, the framed-JSON external `nac_signer.conf`
+  relay remains the first choice unchanged; no external macOS relay is required when it is absent.
+- **Logs and troubleshooting:** `munch_nacd` writes `/var/log/munch_nacd.log` (backup
+  `/var/log/munch_nacd.log.1`); launchd logs to `/dev/console`. Check `curl -s
+  http://127.0.0.1:19836/health` (expect `"ok":true` and `signer` `munch_nacd ...`; inspect
+  `appleaccount_cached`/`engine_ready`/`session_ready`). In the console, expect `munch_nacd`
+  start/ready lines and `NABU AA16 hardware-signing nacd=1 bytes=...` (or `nacd=0` on failure,
+  with no signature bytes logged). Use a burner Apple ID for testing.
 
 For private RAM test images with X55 cellular enabled, add your cellular flags and `MUNCH_EFS=1` (never share or commit `MUNCH_EFS=1` images).
 
 ## Verifying on the phone (RAM-only)
 
 1. Boot the generated `system.apfs` and `run-payload.bin` into RAM via `fastboot boot` (never flash partitions).
-2. Both `org.munch.anisetted` and `org.munch.sapd` start automatically via `launchd` and log to `/dev/console`.
-3. Connect to Wi-Fi (or LTE) and open the App Store.
+2. `org.munch.anisetted`, `org.munch.nacd` and `org.munch.sapd` (when staged) start automatically via `launchd` and log to `/dev/console`; `munch_nacd` also logs to `/var/log/munch_nacd.log`.
+3. Connect to Wi-Fi (or LTE) and open the App Store (or Settings Apple ID sign-in).
 4. Check the console log for:
    - `[redwood_anisetted] listening on 127.0.0.1:6969` and `provisioned OK`
+   - `munch_nacd` start/ready lines and `NABU AA16 hardware-signing nacd=1 bytes=...` after a sign-in request
    - `sapd: listening on 127.0.0.1:8099` and `sapd: signer ready`
    - `hakios: fairplayd: SERVING com.apple.fairplayd`
    - `sign(... bytes) -> signature ... bytes`
@@ -190,6 +258,7 @@ For private RAM test images with X55 cellular enabled, add your cellular flags a
 ### Manual checks over SSH (optional)
 
 ```sh
+curl -s http://127.0.0.1:19836/health                 # munch_nacd: ok, signer, appleaccount_cached/engine_ready/session_ready
 curl -s http://127.0.0.1:8099/sign                 # expects: POST only
 curl -s http://127.0.0.1:6969/v1/fairplay/status   # FairPlay endpoint status (watcher_active, fpdec_bin_present, cred_count)
 ```

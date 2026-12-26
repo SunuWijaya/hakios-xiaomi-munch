@@ -9,7 +9,7 @@
 #                               by git archive: only committed files
 #   assemble.sh/.bat, README.md devices/munch/kit's
 # Nothing of Apple's, of the phone's or of this computer's goes in: the kit is checked for fw-* files, IPSW parts, the
-# Wi-Fi files and the builder's names before it is zipped, and refused if any is there.
+# Wi-Fi files, AppleAccount_26A434 and the builder's names before it is zipped, and refused if any is there.
 #   KIT_USER=name   the user name to scrub (default: $USER)
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -132,7 +132,8 @@ done
 bad=$(cd "$OUT" && find . \( -path '*/fw-*' -o -name '*.ipsw' -o -name '*.im4p' -o -name 'identity.h' -o -name 'network' \
 	-o \( -name '*.apfs' \( ! -path './source/userland/rc.jobs.apfs' -o -size +64k \) \) -o -name 'mac' -o -name 'run-payload.bin' -o -name 'xnu-usb.img' -o -name 'efs*' \
 	-o -iname '*mdm1m9kefs*' -o -name '*.mbn' -o -name '*.bbfw' -o -name 'Mav17*' -o -name 'munch-voice-*.bin' \
-    -o -name 'dyld_shared_cache_arm*' -o -name 'usb-udid' -o -name '*.dmg' -o -name '*.mdt' -o -name '*.tlv' -o -name '*.img' \) -print -quit)
+    -o -name 'dyld_shared_cache_arm*' -o -name 'usb-udid' -o -name '*.dmg' -o -name '*.mdt' -o -name '*.tlv' -o -name '*.img' \
+    -o -name 'AppleAccount_26A434' \) -print -quit)
 [ -z "$bad" ] || die "refused: a forbidden file is in the kit"
 # no sapd or its SAP assets: those are built locally at assembly time and never go in the public kit
 bad_sap=$(cd "$OUT" && find . \( -name 'sapd-ios' -o -name 'CoreFP' -o -name 'CoreFP.icxs' \

@@ -7,7 +7,7 @@ Modelled on [xiongnemo/hakios-alioth](https://github.com/xiongnemo/hakios-alioth
 | Here | |
 |---|---|
 | `prebuilt/kernel-munch.bin` | The XNU kernel with this phone's drivers (no firmware in it) |
-| `prebuilt/userland/` | Our programs and libraries for iOS (including the open-source Apple ID layer and `munch_fpdec`), Mesa's OSMesa, the Metal plug-in |
+| `prebuilt/userland/` | Our programs and libraries for iOS (including the open-source Apple ID layer, `munch_nacd` and `munch_fpdec`), Mesa's OSMesa, the Metal plug-in |
 | `prebuilt/apps/` | System Check 1.5, built from [xiongnemo/ios-system-check](https://github.com/xiongnemo/ios-system-check) 00cee91 (MIT, its licence beside it) |
 | `prebuilt/silicium/` | Mu-Silicium's UEFI for munch (`SILICIUM_UEFI.fd`), its boot shim and device tree |
 | `prebuilt/dualboot-tail.bin` | The dual boot's tail (`devices/munch/dualboot`): the same bytes for every phone, for the package's `dualboot.py` |
@@ -25,12 +25,23 @@ Modelled on [xiongnemo/hakios-alioth](https://github.com/xiongnemo/hakios-alioth
 
 ## Apple ID and FairPlay
 
-The kit's `prebuilt/userland/` carries the open-source Apple ID layer (enabled by default) and the
-FairPlay decryptor `munch_fpdec`: `libhakios.anisette16.dylib`, `munch_anisetted`, `munch_fpdec`
-and the other Apple ID hooks, built from the kit's source. Source builds and kits also stage
-`apple-auth-LICENSE` (MIT), `mbedtls-LICENSE` (Apache-2.0) and `fpdec-LICENSE` (GPL-3.0-or-later) under
-`/redwood/share/appleid/`. No `sapd-ios`, Apple SAP assets
-(`CommerceKit`, `CommerceCore`, `CoreFP`, `CoreFP.icxs`) or credentials are in the kit zip.
+The kit's `prebuilt/userland/` carries the open-source Apple ID layer (enabled by default), the
+on-device NAC signer `munch_nacd` and the FairPlay decryptor `munch_fpdec`: `libhakios.anisette16.dylib`,
+`munch_anisetted`, `munch_nacd`, `munch_fpdec` and the other Apple ID hooks, built from the kit's
+source. Source builds and kits also stage `apple-auth-LICENSE` (MIT), `mbedtls-LICENSE` (Apache-2.0),
+`fpdec-LICENSE` (GPL-3.0-or-later) and `nacd-LICENSE` (GPL-3.0-or-later; plus `unicorn-LICENSE`
+and `iosstore-LICENSE` when the fetched dependencies carry them) under `/redwood/share/appleid/`.
+No `sapd-ios`, Apple SAP assets (`CommerceKit`, `CommerceCore`, `CoreFP`, `CoreFP.icxs`),
+credentials or `AppleAccount_26A434` image are in the kit zip.
+
+`munch_nacd` (GPL-3.0-or-later, source in `source/userland/src/nacd/`) listens only on loopback
+`127.0.0.1:19836` (`/health`, `/absinthe-sign`) with state directory `/private/var/nabu_auth/nacd`
+for the Settings Apple ID sign-in path. On the first sign after a boot it downloads and extracts
+Apple's `AppleAccount_26A434` image (~55 MB) from Apple's restore archive, verifies its SHA-256,
+and caches it under the state directory for that boot; nothing of it is in the kit zip. A RAM
+reboot loses the cache, so the first sign-in after each boot needs network access. If
+`/private/var/nabu_auth/nac_signer.conf` is present, the external macOS relay remains the first
+choice; otherwise no external relay is needed.
 
 When `assemble.bat` or `assemble.sh` runs with Apple ID on (the default), its first run calls
 `source/tools/appleid/ensure-sapd.sh`, which builds and fetches `sapd` locally into
@@ -207,10 +218,10 @@ The wrapper uses `git describe --tags --always --long` for the zip name and
 kernel suffix. It configures munch, builds the kernel, Metal seed tool and
 userland, verifies the tracked source still matches the requested commit, then
 runs `tools/make-kit.sh` against that same worktree. `build-kit.sh` runs
-`tools/mk-appleid-deps.sh` (idempotent) in both fresh and `KIT_PREPARED_REF`
-worktrees, so the input setup script does not need to prepare apple-auth/mbedTLS
-itself; the prepared environment still needs `cmake`, `ninja` and the `xnu-deps`
-host toolchain for it. For an older revision
+`tools/mk-appleid-deps.sh` and `tools/mk-nacd-deps.sh` (idempotent) in both fresh and
+`KIT_PREPARED_REF` worktrees, so the input setup script does not need to prepare apple-auth/mbedTLS
+or the Unicorn/iOSStore NAC deps itself; the prepared environment still needs `cmake`, `ninja` and
+the `xnu-deps` host toolchain for them. For an older revision
 without a packager, the wrapper uses the invoking checkout's copy or
 `KIT_PACKAGER=/absolute/path/to/make-kit.sh`. Its usual input checks, file list
 and source archive apply. The zip stays in the new worktree under `build/kit/`.

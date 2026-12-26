@@ -102,7 +102,7 @@ The [kit guide](devices/munch/kit/README.md#what-you-need) lists the requirement
 | Passcode | works | set, change and unlock with a passcode (`MUNCH_PASSCODE=1` image) |
 | NFC | partial | NXP SN100 answers and the reader comes up (`nfc=2`); Core NFC reader sessions for apps (`corenfc`); reading cards and tags not yet tried on this phone |
 | Tap to Wake | works | on by default; Settings > Accessibility > Touch > Tap to Wake |
-| Apple ID, Face ID | enabled (default `APPLEID=1`); kit/device validation pending | Apple ID, iCloud and App Store sign-in are enabled by default in the munch Apple ID layer (`APPLEID=0` opts out), with a locally built `sapd` (burner account recommended; the first kit assembly needs a network connection to build `sapd`); not yet validated end to end on the phone. Face ID and the Secure Enclave are still absent. FairPlay `cryptid=1` App Store apps need a per-account 16-byte credential imported over localhost (`munch_fpdec`); no Apple binaries, SAP assets or credentials are in the repository or kit zip |
+| Apple ID, Face ID | enabled (default `APPLEID=1`); kit/device validation pending | Apple ID, iCloud and App Store sign-in are enabled by default in the munch Apple ID layer (`APPLEID=0` opts out), with a locally built `sapd` (burner account recommended; the first kit assembly needs a network connection to build `sapd`); the open-source on-device NAC signer `munch_nacd` (`127.0.0.1:19836`) supplies `X-MMe-Nas-Qualify` for the Settings Apple ID sign-in path, so an external macOS relay is not required, though it still needs RAM-boot confirmation on the phone; not yet validated end to end on the phone. Face ID and the Secure Enclave are still absent. FairPlay `cryptid=1` App Store apps need a per-account 16-byte credential imported over localhost (`munch_fpdec`); no Apple binaries, SAP assets or credentials are in the repository or kit zip (the `AppleAccount_26A434` image is fetched on the user's own device on first NAC sign) |
 | Data across reboots | no, by design | everything lives in RAM |
 
 ### Games
@@ -190,6 +190,9 @@ Not there yet (measured on alioth, the same driver):
   and Apple SAP assets are fetched and built locally on your own computer on first assembly and are
   never in this repository or the kit zip; FairPlay `cryptid=1` apps need a per-account 16-byte
   credential imported over localhost, with the open-source GPL-3.0-or-later decryptor `munch_fpdec`.
+  The open-source on-device NAC signer `munch_nacd` (`127.0.0.1:19836`) covers the Settings Apple ID
+  sign-in path without an external macOS relay; its `AppleAccount_26A434` image is fetched and
+  extracted on the user's own device at first sign and is never in this repository or kit zip.
   No Apple binaries, SAP assets or credentials are in the repository or kit zip.
 - No writes to the phone's storage: no `fastboot flash`, no partition written (except the opt-in dual boot from
   `boot_a`, never done automatically: [docs/munch-dualboot.md](docs/munch-dualboot.md)). The modem's file systems, once

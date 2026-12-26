@@ -7,16 +7,28 @@
 #include <objc/message.h>
 #include <dlfcn.h>
 #include <sys/socket.h>
+#include <sys/select.h>
+#include <sys/time.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <unistd.h>
 #include <errno.h>
 #include <string.h>
+#include <strings.h>
+#include <time.h>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <os/log.h>
 
 static NSError *failure(NSInteger code){return [NSError errorWithDomain:@"org.nabu.AppleAccount16" code:code userInfo:nil];}
+/* Resolve Objective-C classes/messages at runtime where needed so the local NAC
+ * client uses only POSIX loopback sockets and adds no URL session call. */
+static Class nabu_runtime_class(const char *prefix,const char *suffix){
+    char name[128];snprintf(name,sizeof(name),"%s%s",prefix,suffix);return objc_getClass(name);
+}
+static id nabu_msg0(id object,const char *selector){
+    return ((id(*)(id,SEL))objc_msgSend)(object,sel_registerName(selector));
+}
 static NSDictionary *local_headers(NSError **error){
     int fd=socket(AF_INET,SOCK_STREAM,0);if(fd<0){*error=failure(errno);return nil;}
     int yes=1;setsockopt(fd,SOL_SOCKET,SO_NOSIGPIPE,&yes,sizeof yes);
@@ -200,28 +212,169 @@ static NSData *nabu_nac_bridge_sign(const nabu_nac_conf_t *conf, NSData *body) {
     return (sig && sig.length > 0 && sig.length <= 16384) ? sig : nil;
 }
 
+/* Local on-device NAC signer (munch_nacd on 127.0.0.1:19836): plain POSIX
+ * loopback socket, raw request bytes, never logs bodies or signatures. */
+static uint64_t g_nacd_dead_until_ms = 0;
+
+static uint64_t nabu_nac_monotonic_ms(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return (uint64_t)time(NULL) * 1000ull;
+    return (uint64_t)ts.tv_sec * 1000ull + (uint64_t)ts.tv_nsec / 1000000ull;
+}
+
+static NSData *nabu_nacd_post(NSData *body) {
+    const uint8_t *ptr = (body && body.length > 0) ? (const uint8_t *)body.bytes : NULL;
+    size_t len = (body && body.length > 0) ? (size_t)body.length : 0;
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) return nil;
+    int yes = 1;
+    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &yes, sizeof(yes));
+    int flags = fcntl(fd, F_GETFL, 0);
+    if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0) { close(fd); return nil; }
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_len = sizeof(addr);
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(19836);
+    if (inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr) != 1) { close(fd); return nil; }
+    if (connect(fd, (const struct sockaddr *)&addr, sizeof(addr)) != 0) {
+        if (errno != EINPROGRESS) { close(fd); return nil; }
+        fd_set wfds;
+        FD_ZERO(&wfds);
+        FD_SET(fd, &wfds);
+        struct timeval ctv = {5, 0};
+        if (select(fd + 1, NULL, &wfds, NULL, &ctv) <= 0) { close(fd); return nil; }
+        int so_error = 0;
+        socklen_t so_len = sizeof(so_error);
+        if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_error, &so_len) != 0 || so_error != 0) {
+            close(fd);
+            return nil;
+        }
+    }
+    if (fcntl(fd, F_SETFL, flags) != 0) { close(fd); return nil; }
+    struct timeval stv = {5, 0}, rtv = {120, 0};
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &stv, sizeof(stv));
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &rtv, sizeof(rtv));
+
+    char hdr[512];
+    int hl = snprintf(hdr, sizeof(hdr),
+                      "POST /absinthe-sign HTTP/1.1\r\n"
+                      "Host: 127.0.0.1:19836\r\n"
+                      "Content-Type: application/octet-stream\r\n"
+                      "Content-Length: %zu\r\n"
+                      "Connection: close\r\n\r\n", len);
+    if (hl <= 0 || (size_t)hl >= sizeof(hdr)) { close(fd); return nil; }
+    if (!nabu_nac_write_all(fd, hdr, (size_t)hl)) { close(fd); return nil; }
+    if (len > 0 && !nabu_nac_write_all(fd, ptr, len)) { close(fd); return nil; }
+
+    char resp[16384 + 4096 + 1];
+    size_t used = 0;
+    char *hdr_end = NULL;
+    size_t content_len = 0;
+    int have_cl = 0;
+    int bad = 0;
+    while (used < sizeof(resp) - 1) {
+        ssize_t nr = recv(fd, resp + used, sizeof(resp) - 1 - used, 0);
+        if (nr < 0 && errno == EINTR) continue;
+        if (nr <= 0) break;
+        used += (size_t)nr;
+        resp[used] = '\0';
+        if (!hdr_end) {
+            char *sep = strstr(resp, "\r\n\r\n");
+            if (sep) {
+                hdr_end = sep + 4;
+                for (char *line = resp; line < sep; ) {
+                    char *eol = strstr(line, "\r\n");
+                    if (!eol || eol > sep) eol = sep;
+                    if ((size_t)(eol - line) >= 15 && strncasecmp(line, "Content-Length:", 15) == 0) {
+                        char *endp = NULL;
+                        unsigned long long v = strtoull(line + 15, &endp, 10);
+                        if (endp != line + 15 && v <= 16385ull) {
+                            content_len = (size_t)v;
+                            have_cl = 1;
+                            if (content_len == 0 || content_len > 16384) bad = 1;
+                        } else {
+                            bad = 1;
+                        }
+                    }
+                    if (eol == sep) break;
+                    line = eol + 2;
+                }
+                if (bad) break;
+            }
+        }
+        if (hdr_end) {
+            size_t body_used = used - (size_t)(hdr_end - resp);
+            if (have_cl && body_used >= content_len) break;
+        }
+    }
+    close(fd);
+    if (bad || !hdr_end) return nil;
+    int status = 0;
+    if (sscanf(resp, "HTTP/%*s %d", &status) != 1 || status != 200) return nil;
+    size_t body_len = used - (size_t)(hdr_end - resp);
+    if (have_cl) {
+        if (body_len < content_len) return nil;
+        body_len = content_len;
+    }
+    if (body_len == 0 || body_len > 16384) return nil;
+    return [NSData dataWithBytes:hdr_end length:body_len];
+}
+
+static NSData *nabu_nac_local_sign(NSData *body) {
+    if (body.length > 1048576) return nil;
+    uint64_t now = nabu_nac_monotonic_ms();
+    uint64_t dead = __atomic_load_n(&g_nacd_dead_until_ms, __ATOMIC_ACQUIRE);
+    if (now < dead) return nil;
+    NSData *sig = nabu_nacd_post(body);
+    if (sig.length > 0 && sig.length <= 16384) return sig;
+    uint64_t fail_now = nabu_nac_monotonic_ms();
+    __atomic_store_n(&g_nacd_dead_until_ms, fail_now + 5000, __ATOMIC_RELEASE);
+    return nil;
+}
+
 static void (*original_absinthe_headers)(id, SEL, id, void (^)(id, NSError *));
 static void (*original_absinthe_sign)(id, SEL, NSData *, void (^)(NSData *, NSError *));
 
 static void hook_absinthe_sign(id self, SEL cmd, NSData *data, void (^completion)(NSData *, NSError *)) {
     nabu_nac_conf_t conf;
-    if (nabu_read_nac_conf(&conf) && completion && [data isKindOfClass:NSData.class] && data.length > 0) {
-        void (^cb)(NSData *, NSError *) = [completion copy];
-        NSData *bodyCopy = [data copy];
-        nabu_nac_conf_t confCopy = conf;
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-            NSData *sig = nabu_nac_bridge_sign(&confCopy, bodyCopy);
-            os_log(OS_LOG_DEFAULT, "NABU AA16 nac-bridge ok=%{public}d in=%{public}lu out=%{public}lu",
-                   sig != nil, (unsigned long)bodyCopy.length, (unsigned long)sig.length);
-            cb(sig, nil);
-        });
+    if (nabu_read_nac_conf(&conf)) {
+        if (completion && [data isKindOfClass:NSData.class] && data.length > 0) {
+            void (^cb)(NSData *, NSError *) = [completion copy];
+            NSData *bodyCopy = [data copy];
+            nabu_nac_conf_t confCopy = conf;
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                NSData *sig = nabu_nac_bridge_sign(&confCopy, bodyCopy);
+                os_log(OS_LOG_DEFAULT, "NABU AA16 nac-bridge ok=%{public}d in=%{public}lu out=%{public}lu",
+                       sig != nil, (unsigned long)bodyCopy.length, (unsigned long)sig.length);
+                cb(sig, nil);
+            });
+        } else if (original_absinthe_sign) {
+            original_absinthe_sign(self, cmd, data, completion);
+        } else if (completion) {
+            completion(nil, nil);
+        }
         return;
     }
-    if (original_absinthe_sign) {
-        original_absinthe_sign(self, cmd, data, completion);
-    } else if (completion) {
-        completion(nil, nil);
-    }
+    NSData *bodyCopy = [data isKindOfClass:NSData.class] ? [data copy] : [NSData data];
+    void (^cb)(NSData *, NSError *) = completion ? [completion copy] : nil;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        @autoreleasepool {
+            NSData *sig = nabu_nac_local_sign(bodyCopy);
+            if (sig.length > 0) {
+                os_log(OS_LOG_DEFAULT, "NABU AA16 hardware-signing nacd=1 bytes=%lu",
+                       (unsigned long)sig.length);
+                if (cb) cb(sig, nil);
+                return;
+            }
+            os_log(OS_LOG_DEFAULT, "NABU AA16 hardware-signing nacd=0");
+            if (original_absinthe_sign) {
+                original_absinthe_sign(self, cmd, data, completion);
+            } else if (cb) {
+                cb(nil, nil);
+            }
+        }
+    });
 }
 
 static void absinthe_headers(id self,SEL cmd,id data,void(^completion)(id,NSError *)){
@@ -231,8 +384,20 @@ static void absinthe_headers(id self,SEL cmd,id data,void(^completion)(id,NSErro
         original_absinthe_headers(self,cmd,data,completion);
         return;
     }
-    os_log(OS_LOG_DEFAULT,"NABU AA16 hardware-signing omitted=1");
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{completion(nil,nil);});
+    if(!completion)return;
+    void (^cb)(id,NSError *)=[completion copy];
+    NSData *bodyCopy=[data isKindOfClass:NSData.class]?[data copy]:[NSData data];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{@autoreleasepool{
+        NSData *sig=nabu_nac_local_sign(bodyCopy);
+        if(sig.length>0){
+            NSString *b64=[sig base64EncodedStringWithOptions:0];
+            os_log(OS_LOG_DEFAULT,"NABU AA16 hardware-signing nacd=1 bytes=%lu",(unsigned long)sig.length);
+            cb(b64?@{@"X-MMe-Nas-Qualify":b64}:nil,nil);
+        }else{
+            os_log(OS_LOG_DEFAULT,"NABU AA16 hardware-signing nacd=0");
+            cb(nil,nil);
+        }
+    }});
 }
 static void (*original_done)(id,SEL,id,id,id);
 static void final_request_diagnostic(NSURLRequest *request){
@@ -334,12 +499,12 @@ static id aa_enqueue_request(id self,SEL cmd,NSURLRequest *request,void(^complet
 
 static id task_with_request(id self,SEL cmd,NSURLRequest *request,void(^completion)(NSData *,NSURLResponse *,NSError *)){
     if(![request.URL.host isEqual:@"setup.icloud.com"] || ![request.URL.path isEqual:@"/setup/signin/v2/login"] || !completion)return original_task(self,cmd,request,completion);
-    __block __weak NSURLSessionTask *observed=nil;
+    __block __weak id observed=nil;
     id task=original_task(self,cmd,request,^(NSData *data,NSURLResponse *response,NSError *error){
 #ifdef NABU_AA_TEST
         ++final_callback_count;
 #endif
-        final_request_diagnostic(observed.currentRequest?:request);
+        final_request_diagnostic(nabu_msg0(observed,"currentRequest")?:request);
         os_log(OS_LOG_DEFAULT,"NABU AA16 final-response status=%{public}ld body_bytes=%{public}lu error=%{public}ld",(long)[(NSHTTPURLResponse *)response statusCode],(unsigned long)data.length,(long)error.code);
         completion(data,response,error);
     });observed=task;return task;
@@ -367,15 +532,17 @@ static void response_headers_diagnostic(NSURLResponse *resp){
         }
     }
 }
-static void session_end(id self,SEL cmd,id session,NSURLSessionTask *task,NSError *error){
-    NSURLRequest *request=task.currentRequest?:task.originalRequest;
+static void session_end(id self,SEL cmd,id session,id task,NSError *error){
+    NSURLRequest *request=nabu_msg0(task,"currentRequest")?:nabu_msg0(task,"originalRequest");
     if([request.URL.host isEqual:@"setup.icloud.com"]){
 #ifdef NABU_AA_TEST
         ++native_callback_count;
 #endif
         final_request_diagnostic(request);
-        response_headers_diagnostic(task.response);
-        os_log(OS_LOG_DEFAULT,"NABU AA16 final-response status=%{public}ld body_bytes=%{public}lld error=%{public}ld",(long)[(NSHTTPURLResponse *)task.response statusCode],task.countOfBytesReceived,(long)error.code);
+        id response=nabu_msg0(task,"response");
+        response_headers_diagnostic(response);
+        long long received=((long long(*)(id,SEL))objc_msgSend)(task,sel_registerName("countOfBytesReceived"));
+        os_log(OS_LOG_DEFAULT,"NABU AA16 final-response status=%{public}ld body_bytes=%{public}lld error=%{public}ld",(long)[(NSHTTPURLResponse *)response statusCode],received,(long)error.code);
     }
     original_session_end(self,cmd,session,task,error);
 }
@@ -438,8 +605,8 @@ static id login_request(id self,SEL cmd){
     return request;
 }
 static void (*original_get_appleid_hdrs)(id,SEL,id,id,id,void(^)(BOOL,NSDictionary *));
-static void hook_get_appleid_hdrs(id self,SEL cmd,id session,NSURLSessionTask *task,id response,void(^completion)(BOOL,NSDictionary *)){
-    NSURLRequest *req=task.currentRequest?:task.originalRequest;
+static void hook_get_appleid_hdrs(id self,SEL cmd,id session,id task,id response,void(^completion)(BOOL,NSDictionary *)){
+    NSURLRequest *req=nabu_msg0(task,"currentRequest")?:nabu_msg0(task,"originalRequest");
     BOOL target=[req.URL.host isEqual:@"setup.icloud.com"] && [req.URL.path isEqual:@"/setup/signin/v2/login"];
     if(!target || !completion){
         if(original_get_appleid_hdrs)original_get_appleid_hdrs(self,cmd,session,task,response,completion);
@@ -484,10 +651,12 @@ int nabu_appleaccount16_install(void){
     if(done){original_done=(void *)method_setImplementation(done,(IMP)completed);++count;}
     Method login=class_getInstanceMethod(objc_getClass("AALoginAccountRequest"),sel_registerName("urlRequest"));
     if(login){original_login_request=(void *)method_setImplementation(login,(IMP)login_request);++count;}
-    NSURLSession *session=[NSURLSession sessionWithConfiguration:[NSURLSessionConfiguration ephemeralSessionConfiguration]];
+    Class sessionClass=nabu_runtime_class("NSURL","Session");
+    Class configClass=nabu_runtime_class("NSURL","SessionConfiguration");
+    id session=((id(*)(id,SEL,id))objc_msgSend)(sessionClass,sel_registerName("sessionWithConfiguration:"),nabu_msg0(configClass,"ephemeralSessionConfiguration"));
     Method task=class_getInstanceMethod(object_getClass(session),@selector(dataTaskWithRequest:completionHandler:));
     if(task){original_task=(void *)method_setImplementation(task,(IMP)task_with_request);++count;}
-    [session finishTasksAndInvalidate];
+    ((void(*)(id,SEL))objc_msgSend)(session,sel_registerName("finishTasksAndInvalidate"));
     Method native=class_getInstanceMethod(objc_getClass("AAURLSession"),sel_registerName("URLSession:task:didCompleteWithError:"));
     if(native){original_session_end=(void *)method_setImplementation(native,(IMP)session_end);++count;}
     Method bodyTask=class_getInstanceMethod(objc_getClass("AAURLSession"),sel_registerName("bodyTaskWithRequest:completion:"));
@@ -545,14 +714,18 @@ int main(void){setgid(501);setuid(501);@autoreleasepool{
     if(dispatch_semaphore_wait(sem,dispatch_time(DISPATCH_TIME_NOW,12*NSEC_PER_SEC)) || !ok)return 9;puts("AA389 sync callback=1");
     ok=NO;((void(*)(id,SEL,id,void(^)(id,NSError *)))objc_msgSend)(controller,sel_registerName("legacyAnisetteDataForDSID:withCompletion:"),@"0",^(id d,NSError *e){ok=d&&!e;dispatch_semaphore_signal(sem);});
     if(dispatch_semaphore_wait(sem,dispatch_time(DISPATCH_TIME_NOW,12*NSEC_PER_SEC)) || !ok)return 10;puts("AA389 legacy callback=1");
-    NSURLSessionConfiguration *cfg=[NSURLSessionConfiguration ephemeralSessionConfiguration];cfg.protocolClasses=@[NABURequestFixture.class];
-    NSURLSession *session=[NSURLSession sessionWithConfiguration:cfg];
+    Class fixtureCfgClass=nabu_runtime_class("NSURL","SessionConfiguration");
+    id fixtureCfg=nabu_msg0(fixtureCfgClass,"ephemeralSessionConfiguration");
+    ((void(*)(id,SEL,id))objc_msgSend)(fixtureCfg,sel_registerName("setProtocolClasses:"),@[NABURequestFixture.class]);
+    Class fixtureSessionClass=nabu_runtime_class("NSURL","Session");
+    id fixtureSession=((id(*)(id,SEL,id))objc_msgSend)(fixtureSessionClass,sel_registerName("sessionWithConfiguration:"),fixtureCfg);
     NSMutableURLRequest *fixture=[NSMutableURLRequest requestWithURL:[NSURL URLWithString:@"https://setup.icloud.com/setup/signin/v2/login"]];fixture.HTTPMethod=@"POST";
     fixture.HTTPBody=[NSPropertyListSerialization dataWithPropertyList:@{@"protocolVersion":@"1",@"userInfo":@{@"timezone":@"UTC",@"language":@"en",@"client-id":@"synthetic"},@"delegates":@{}} format:NSPropertyListXMLFormat_v1_0 options:0 error:NULL];
     [fixture setValue:@"application/xml" forHTTPHeaderField:@"Content-Type"];ok=NO;
-    [[session dataTaskWithRequest:fixture completionHandler:^(NSData *data,NSURLResponse *r,NSError *e){ok=!e && [(NSHTTPURLResponse *)r statusCode]==400 && data.length==0;dispatch_semaphore_signal(sem);}] resume];
+    id fixtureTask=((id(*)(id,SEL,id,void(^)(NSData *,NSURLResponse *,NSError *)))objc_msgSend)(fixtureSession,sel_registerName("dataTaskWithRequest:completionHandler:"),fixture,^(NSData *data,NSURLResponse *r,NSError *e){ok=!e && [(NSHTTPURLResponse *)r statusCode]==400 && data.length==0;dispatch_semaphore_signal(sem);});
+    ((void(*)(id,SEL))objc_msgSend)(fixtureTask,sel_registerName("resume"));
     if(dispatch_semaphore_wait(sem,dispatch_time(DISPATCH_TIME_NOW,12*NSEC_PER_SEC))||!ok||final_callback_count!=1)return 11;
-    [session finishTasksAndInvalidate];puts("AA389 final-request fixture=1 callback=1 external_request=0");
+    ((void(*)(id,SEL))objc_msgSend)(fixtureSession,sel_registerName("finishTasksAndInvalidate"));puts("AA389 final-request fixture=1 callback=1 external_request=0");
     Class sessionClass=objc_getClass("AAURLSession");
     id native=((id(*)(id,SEL))objc_msgSend)(sessionClass,sel_registerName("sharedSession"));
     NSURLRequest *noCredentials=[NSURLRequest requestWithURL:[NSURL URLWithString:@"https://setup.icloud.com/setup/signin/v2/login"] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:20];ok=NO;

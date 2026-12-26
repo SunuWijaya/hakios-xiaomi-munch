@@ -418,6 +418,137 @@ class MunchAppleIdTest(unittest.TestCase):
         log = (ROOT / "CHANGELOG.md").read_text()
         self.assertIn("munch Apple ID", log)
 
+    def test_nacd_vendored_source_and_license(self):
+        nacd = ROOT / "userland/src/nacd/munch_nacd.mm"
+        lic = ROOT / "userland/src/nacd/LICENSE"
+        self.assertTrue(nacd.is_file(), nacd)
+        self.assertTrue(lic.is_file(), lic)
+        src = nacd.read_text(encoding="utf-8")
+        for needle in ("SPDX-License-Identifier: GPL-3.0-or-later",
+                       "tiann/iDroid", "AppleID",
+                       "/private/var/nabu_auth/nacd",
+                       "/var/log/munch_nacd.log",
+                       "/var/log/munch_nacd.log.1",
+                       "/private/var/nabu_auth/adi/state.json",
+                       "hw_hex", "/absinthe-sign", "/absinthe-healthz", "/absinthe",
+                       "AppleAccount_26A434",
+                       "3ce4f8abcfadbd1728983b7f55b23098ef2ac14a3ea6f821d43e47dd79bbd145",
+                       "4771992"):
+            self.assertIn(needle, src)
+        self.assertNotIn("/var/jb", src)
+        self.assertNotIn("idroid-nacd", src)
+        text = lic.read_text(encoding="utf-8")
+        for needle in ("GPL-3.0-or-later", "GNU GENERAL PUBLIC LICENSE", "munch_nacd"):
+            self.assertIn(needle, text)
+
+    def test_mk_nacd_deps_script(self):
+        script = ROOT / "tools/mk-nacd-deps.sh"
+        self.assertTrue(script.is_file(), script)
+        listed = subprocess.run(["git", "ls-files", "-s", "--", "tools/mk-nacd-deps.sh"],
+                                cwd=str(ROOT), capture_output=True, text=True)
+        self.assertTrue(listed.stdout.startswith("100755 "),
+                        listed.stdout or listed.stderr)
+        text = script.read_text(encoding="utf-8")
+        for needle in ("NACD_DEPS", "xnu-deps/build/nacd",
+                       "https://github.com/unicorn-engine/unicorn.git",
+                       "d568885d64c89db5b9a722f0c1bef05aa92f84ca",
+                       "https://github.com/WindySha/iOSStore.git",
+                       "9883225cbacb7af257477d009eaa2ef1dda2abba",
+                       "libunicorn_arm64.a", "libipa_nac_ios.a",
+                       "USE_MAP_JIT", "PROT_EXEC", "llvm-ar", "xnu-clang",
+                       "arm64-apple-ios16.0", "iPhoneOS16.5.sdk", "NACD_REBUILD",
+                       "UNICORN_ARCH=aarch64", "BUILD_SHARED_LIBS=OFF",
+                       "UNICORN_BUILD_TESTS=OFF", "UNICORN_INSTALL=OFF"):
+            self.assertIn(needle, text)
+        subprocess.run(["bash", "-n", str(script)], check=True)
+
+    def test_nacd_launchdaemon_plist(self):
+        import plistlib
+        path = ROOT / "userland/org.munch.nacd.plist"
+        self.assertTrue(path.is_file(), path)
+        job = plistlib.loads(path.read_bytes())
+        self.assertEqual(job["Label"], "org.munch.nacd")
+        self.assertEqual(job["ProgramArguments"],
+                         ["/redwood/sbin/munch_nacd", "--port", "19836",
+                          "--state-dir", "/private/var/nabu_auth/nacd"])
+        self.assertIs(job["RunAtLoad"], True)
+        self.assertIs(job["KeepAlive"], True)
+        self.assertEqual(job["UserName"], "root")
+        self.assertEqual(job["StandardOutPath"], "/dev/console")
+        self.assertEqual(job["StandardErrorPath"], "/dev/console")
+
+    def test_nacd_build_sh_source_and_prebuilt(self):
+        build = (ROOT / "userland/build.sh").read_text()
+        start = build.index('if [ "$APPLEID" = 1 ]')
+        block = build[start:build.index('if [ "${MUNCH_PASSCODE:-0}" = 1 ]', start)]
+        for needle in ("munch_nacd", "nacd-LICENSE", "org.munch.nacd.plist",
+                       "src/nacd/munch_nacd.mm", "tools/mk-nacd-deps.sh",
+                       "libunicorn_arm64.a", "libipa_nac_ios.a",
+                       "src/iOSStore/app/src/main/cpp",
+                       "-framework Foundation -framework Security -framework CoreFoundation"):
+            self.assertIn(needle, block)
+        self.assertIn("install -m 0755 obj/munch_nacd root/sbin/munch_nacd", block)
+        self.assertIn("install -m 0644 org.munch.nacd.plist root/LaunchDaemons/", block)
+        nacd = block[block.index("munch_nacd"):]
+        prebuilt_at = nacd.index('if [ -n "$PREBUILT" ]; then')
+        else_at = nacd.index("\n\telse\n", prebuilt_at)
+        prebuilt = nacd[prebuilt_at:else_at]
+        source = nacd[else_at:]
+        self.assertIn("../prebuilt/userland/nacd-LICENSE", prebuilt)
+        self.assertIn("obj/munch_nacd", prebuilt)
+        self.assertIn("root/share/appleid/", prebuilt)
+        for forbidden in ("xnu-clang++", "ldid", "NACD", "libunicorn_arm64.a",
+                          "libipa_nac_ios.a", "../xnu-deps/build/nacd"):
+            self.assertNotIn(forbidden, prebuilt)
+        self.assertIn("xnu-clang++", source)
+        self.assertIn("ldid", source)
+        self.assertIn("NACD=${NACD_DEPS:-../xnu-deps/build/nacd}", source)
+        self.assertIn("cp src/nacd/LICENSE obj/nacd-LICENSE", source)
+        self.assertIn("cp src/nacd/LICENSE root/share/appleid/nacd-LICENSE", source)
+
+    def test_nacd_kit_build_and_guards(self):
+        kit = (ROOT / "devices/munch/kit/build-kit.sh").read_text()
+        self.assertIn("run nacd-deps bash tools/mk-nacd-deps.sh", kit)
+        self.assertLess(kit.index("run appleid-deps bash tools/mk-appleid-deps.sh"),
+                        kit.index("run nacd-deps bash tools/mk-nacd-deps.sh"))
+        self.assertLess(kit.index("run nacd-deps bash tools/mk-nacd-deps.sh"),
+                        kit.index("bash userland/build.sh"))
+        self.assertIn("AppleAccount_26A434", kit)
+        self.assertNotIn("tools/sapd", kit)
+        self.assertNotIn("sap-assets", kit)
+        mk = (ROOT / "tools/make-kit.sh").read_text()
+        self.assertIn("AppleAccount_26A434", mk)
+        self.assertIn("-name 'AppleAccount_26A434'", mk)
+
+    def test_appleaccount16_local_nac_client(self):
+        src = (ROOT / "userland/src/appleid/munch_appleaccount16.m").read_text()
+        for needle in ("/private/var/nabu_auth/nac_signer.conf", "nabu_read_nac_conf",
+                       "127.0.0.1", "19836", "/absinthe-sign",
+                       "Content-Type: application/octet-stream",
+                       "X-MMe-Nas-Qualify", "base64EncodedStringWithOptions",
+                       "NABU AA16 hardware-signing nacd=1 bytes=%lu",
+                       "NABU AA16 hardware-signing nacd=0",
+                       "original_absinthe_sign"):
+            self.assertIn(needle, src)
+        # No NSURLSession anywhere in the file: the local NAC client uses plain
+        # POSIX loopback sockets (the pre-existing session hooks resolve their
+        # classes at runtime so no session call is added).
+        self.assertNotIn("NSURLSession", src)
+
+    def test_nacd_licenses_and_docs(self):
+        lic = (ROOT / "THIRD_PARTY_LICENSES.md").read_text()
+        for needle in ("iOSStore", "Unicorn", "munch_nacd", "AppleAccount_26A434"):
+            self.assertIn(needle, lic)
+        allow = (ROOT / "tools/provenance.allow").read_text()
+        self.assertIn("userland/src/nacd/", allow)
+        readme = (ROOT / "tools/appleid/README.md").read_text()
+        for needle in ("munch_nacd", "19836", "/absinthe-sign", "mk-nacd-deps.sh"):
+            self.assertIn(needle, readme)
+        self.assertIn("munch_nacd", (ROOT / "devices/munch/kit/README.md").read_text())
+        self.assertIn("NAC", (ROOT / "CHANGELOG.md").read_text())
+        self.assertIn("NAC", (ROOT / "README.md").read_text())
+        self.assertIn("munch_nacd", (ROOT / "docs/legal-review.md").read_text())
+
 
 if __name__ == "__main__":
     unittest.main()

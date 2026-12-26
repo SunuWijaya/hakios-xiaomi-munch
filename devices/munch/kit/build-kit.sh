@@ -58,7 +58,9 @@ if [[ -z ${KIT_PREPARED_REF:-} ]]; then
 fi
 # apple-auth/mbedTLS are needed by userland/build.sh APPLEID=1 in fresh and prepared worktrees alike;
 # mk-appleid-deps.sh is idempotent (clones once, reconfigures/rebuilds only when inputs changed).
+# Unicorn 2.1.1 and iOSStore for munch_nacd are fetched/built the same way into xnu-deps/build/nacd.
 run appleid-deps bash tools/mk-appleid-deps.sh
+run nacd-deps bash tools/mk-nacd-deps.sh
 run kernel make kernel DEVICE=munch
 command -v ld64 >/dev/null || die "missing kernel linker ld64"
 run seed bash tools/mk-mesa-metal.sh --seed-tool
@@ -71,10 +73,11 @@ fi
 check_revision
 run package env KIT_OUT_DIR="$out" bash tools/make-kit.sh "$version" "$PWD"
 [[ -s "$out/munch-kit-$version.zip" ]] || die "packager did not produce munch-kit-$version.zip"
-# the kit is public: sapd and its SAP assets are built locally at assembly time, never shipped.
+# the kit is public: sapd and its SAP assets are built locally at assembly time, never shipped;
+# no AppleAccount_26A434 image may be bundled either (munch_nacd fetches it on device).
 # Capture the whole listing first: a failing unzip aborts under set -e, and no writer can be SIGPIPE'd.
 members=$(unzip -Z1 "$out/munch-kit-$version.zip")
-if grep -Eq '(^|/)(sapd-ios|CoreFP|CoreFP\.icxs|CommerceKit|CommerceCore|apple-assets-v2)(/|$)' <<<"$members"; then
-    die "refused: the kit contains sapd or SAP files"
+if grep -Eq '(^|/)(sapd-ios|CoreFP|CoreFP\.icxs|CommerceKit|CommerceCore|apple-assets-v2|AppleAccount_26A434)(/|$)' <<<"$members"; then
+    die "refused: the kit contains sapd, SAP or AppleAccount files"
 fi
 echo "build-kit: $out/munch-kit-$version.zip"

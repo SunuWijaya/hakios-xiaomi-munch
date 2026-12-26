@@ -31,9 +31,12 @@
 #                      MUNCH_TEL_OLD=1 register the legacy service for tel_old=1 on RAM boots
 #                      MUNCH_PASSCODE=1 stage stock keybagd for munch_passcode=1 RAM boots
 #                      APPLEID=0    leave out the Apple ID, iCloud and App Store layer (munch builds it in by default:
-#                                   src/appleid hooks, munch_anisetted, munch_fpdec and its FairPlay endpoints; sapd is
-#                                   staged from SAPD_DIR or $HOME/hakios-build/sapd when present. A source build needs
-#                                   xnu-deps/build/appleid from tools/mk-appleid-deps.sh; PREBUILT=1 copies the kit's files)
+#                                   src/appleid hooks, munch_anisetted, munch_fpdec and its FairPlay endpoints, and the
+#                                   on-device NAC signer munch_nacd with org.munch.nacd.plist; sapd is staged from
+#                                   SAPD_DIR or $HOME/hakios-build/sapd when present. A source build needs
+#                                   xnu-deps/build/appleid from tools/mk-appleid-deps.sh and xnu-deps/build/nacd from
+#                                   tools/mk-nacd-deps.sh; PREBUILT=1 copies the kit's files including munch_nacd and
+#                                   nacd-LICENSE)
 #                      ZH_IME=1     Chinese IME data (LinguisticData, ~255 MiB, on re-extraction) and English fallback
 #                                   resources in zh_CN/zh-Hans.lproj (thyids 908d271); off by default for the RAM budget
 #                      MUNCH_COMMCENTER=1 stage the stock 20F66 CommCenter for the Munch RAM SIM profile
@@ -641,6 +644,43 @@ if [ "$APPLEID" = 1 ]; then
 		install -m 0644 org.munch.sapd.plist root/LaunchDaemons/
 	fi
 	cp src/appleid/LICENSE.nabu root/share/appleid/
+	# On-device Absinthe/NAC signer (munch_nacd). Source builds need the Unicorn/iOSStore
+	# archives from tools/mk-nacd-deps.sh (xnu-deps/build/nacd); PREBUILT=1 copies the kit's
+	# signed munch_nacd and nacd-LICENSE instead.
+	if [ -n "$PREBUILT" ]; then
+		[ -f ../prebuilt/userland/munch_nacd ] || { echo "build.sh: PREBUILT Apple ID needs ../prebuilt/userland/munch_nacd" >&2; exit 1; }
+		cp ../prebuilt/userland/munch_nacd obj/munch_nacd
+		[ -f ../prebuilt/userland/nacd-LICENSE ] || { echo "build.sh: PREBUILT Apple ID needs ../prebuilt/userland/nacd-LICENSE (rebuild the kit from source)" >&2; exit 1; }
+		cp ../prebuilt/userland/nacd-LICENSE root/share/appleid/nacd-LICENSE
+		for lic in unicorn-LICENSE iosstore-LICENSE; do
+			if [ -f "../prebuilt/userland/$lic" ]; then cp "../prebuilt/userland/$lic" root/share/appleid/; fi
+		done
+	else
+		NACD=${NACD_DEPS:-../xnu-deps/build/nacd}
+		[ -f "$NACD/prefix/lib/libunicorn_arm64.a" ] && [ -f "$NACD/prefix/lib/libipa_nac_ios.a" ] && [ -d "$NACD/src/iOSStore/app/src/main/cpp" ] ||
+			{ echo "build.sh: APPLEID=1 needs $NACD with Unicorn/iOSStore deps (run tools/mk-nacd-deps.sh)" >&2; exit 1; }
+		xnu-clang++ -arch arm64 -isysroot "${THEOS:-$HOME/theos}/sdks/iPhoneOS16.5.sdk" -miphoneos-version-min=16.0 -std=c++20 -fobjc-arc -O2 \
+		    -Isrc/nacd -I"$NACD/src/iOSStore/app/src/main/cpp" -I"$NACD/prefix/include" \
+		    -o obj/munch_nacd src/nacd/munch_nacd.mm \
+		    "$NACD/prefix/lib/libipa_nac_ios.a" "$NACD/prefix/lib/libunicorn_arm64.a" \
+		    -framework Foundation -framework Security -framework CoreFoundation
+		"${LDID:-ldid}" -S obj/munch_nacd
+		cp src/nacd/LICENSE obj/nacd-LICENSE
+		cp src/nacd/LICENSE root/share/appleid/nacd-LICENSE
+		if [ -f "$NACD/src/unicorn/COPYING" ]; then
+			cp "$NACD/src/unicorn/COPYING" obj/unicorn-LICENSE
+			cp "$NACD/src/unicorn/COPYING" root/share/appleid/unicorn-LICENSE
+		fi
+		for lic in LICENSE LICENSE.md LICENSE.txt; do
+			if [ -f "$NACD/src/iOSStore/$lic" ]; then
+				cp "$NACD/src/iOSStore/$lic" obj/iosstore-LICENSE
+				cp "$NACD/src/iOSStore/$lic" root/share/appleid/iosstore-LICENSE
+				break
+			fi
+		done
+	fi
+	install -m 0755 obj/munch_nacd root/sbin/munch_nacd
+	install -m 0644 org.munch.nacd.plist root/LaunchDaemons/
 fi
 if [ "${MUNCH_PASSCODE:-0}" = 1 ]; then
 	mkdir -p root/lib
