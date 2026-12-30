@@ -7,8 +7,6 @@ $DsuKeepFree = [int64]10GB
 $DsuImage = Join-Path $PSScriptRoot 'system.apfs'
 $DsuAdb = Join-Path $PSScriptRoot 'bin\adb.exe'
 $DsuFastboot = Join-Path $PSScriptRoot 'bin\fastboot.exe'
-$DsuDataDir = '/data/gsi/dsu/dsu'
-$DsuMapFile = '/metadata/gsi/dsu/dsu/lp_metadata'
 $DsuCacheFile = Join-Path $PSScriptRoot 'dsu-binding.json'
 
 function Invoke-DsuTool([string]$Tool, [string[]]$Arguments, [int]$Timeout = 30) {
@@ -22,6 +20,9 @@ function Invoke-DsuTool([string]$Tool, [string[]]$Arguments, [int]$Timeout = 30)
     $start.CreateNoWindow = $true
     $start.RedirectStandardOutput = $true
     $start.RedirectStandardError = $true
+    if ($start.EnvironmentVariables.ContainsKey('ANDROID_SERIAL')) {
+        $start.EnvironmentVariables.Remove('ANDROID_SERIAL')
+    }
     $process = [Diagnostics.Process]::Start($start)
     try {
         $output = $process.StandardOutput.ReadToEndAsync()
@@ -32,6 +33,17 @@ function Invoke-DsuTool([string]$Tool, [string[]]$Arguments, [int]$Timeout = 30)
         }
         if ($process.ExitCode -ne 0) {
             # Platform tools can put identifiers or Android service details in their error output.
+            # Forward only short, safe fastboot remote reasons (e.g. from xnuloader).
+            if ($Tool -eq $DsuFastboot) {
+                $errOut = $errors.Result + "`n" + $output.Result
+                $remote = [regex]::Match($errOut, "FAILED \(remote:\s*'?([A-Za-z0-9 _,.;:/()-]{1,120}?)'?\)")
+                if ($remote.Success) {
+                    $reason = $remote.Groups[1].Value.Trim()
+                    if ($reason -and $reason -notmatch '(?i)serial' -and $reason -notmatch '[0-9a-fA-F]{8,}') {
+                        throw "The platform tool reported exit code $($process.ExitCode) ($reason)."
+                    }
+                }
+            }
             throw "The platform tool reported exit code $($process.ExitCode)."
         }
         return ($output.Result + "`n" + $errors.Result).Trim()
@@ -43,24 +55,36 @@ function Invoke-DsuTool([string]$Tool, [string[]]$Arguments, [int]$Timeout = 30)
 $script:DsuAdbDevice = ''
 
 function Resolve-DsuAdbDevice {
-    if ($script:Serial -cmatch '^[a-zA-Z0-9_-]{1,80}$') {
-        return $script:Serial
-    }
-    if (![string]::IsNullOrWhiteSpace($script:Serial)) {
-        throw 'Supply a valid USB Android device with -Serial or ANDROID_SERIAL.'
-    }
     if ($script:DsuAdbDevice) {
         return $script:DsuAdbDevice
     }
+    $wanted = $script:Serial
+    if (![string]::IsNullOrWhiteSpace($wanted) -and $wanted -cnotmatch '^[a-zA-Z0-9_-]{1,80}$') {
+        throw 'Supply a valid USB Android device with -Serial or ANDROID_SERIAL.'
+    }
     $list = Invoke-DsuTool $DsuAdb @('devices')
-    $devs = [regex]::Matches($list, '(?m)^([A-Za-z0-9_-]+)\s+device\s*$')
+    $devs = @([regex]::Matches($list, '(?m)^([A-Za-z0-9_-]+)\s+device\s*$') | ForEach-Object { $_.Groups[1].Value })
+    if ($wanted) {
+        if ($wanted -cin $devs) {
+            $script:DsuAdbDevice = $wanted
+            return $script:DsuAdbDevice
+        }
+        if ($env:ANDROID_SERIAL -and $wanted -ceq $env:ANDROID_SERIAL -and $devs.Count -eq 1) {
+            $script:DsuAdbDevice = $devs[0]
+            return $script:DsuAdbDevice
+        }
+        if ($devs.Count -eq 0) {
+            throw 'No Android USB device found. Connect the POCO F4 in Android with USB debugging enabled.'
+        }
+        throw 'The specified Android USB device was not found in adb devices.'
+    }
     if ($devs.Count -eq 0) {
         throw 'No Android USB device found. Connect the POCO F4 in Android with USB debugging enabled.'
     }
     if ($devs.Count -ne 1) {
         throw 'Multiple Android USB devices found. Supply one with -Serial or ANDROID_SERIAL.'
     }
-    $script:DsuAdbDevice = $devs[0].Groups[1].Value
+    $script:DsuAdbDevice = $devs[0]
     return $script:DsuAdbDevice
 }
 

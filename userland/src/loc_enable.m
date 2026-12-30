@@ -318,12 +318,19 @@ allow_all(void)
 	return 0;
 }
 
+static volatile sig_atomic_t g_loc_timeout_sec = 45;
+
 static void
 location_enable_timeout(int signo)
 {
 	(void)signo;
-	static const char message[] = "loc_enable: Location Services did not answer within 30 s\n";
-	(void)write(STDERR_FILENO, message, sizeof(message) - 1);
+	if (g_loc_timeout_sec >= 90) {
+		static const char msg90[] = "loc_enable: Location Services did not answer within 90 s\n";
+		(void)write(STDERR_FILENO, msg90, sizeof(msg90) - 1);
+	} else {
+		static const char msg45[] = "loc_enable: Location Services did not answer within 45 s\n";
+		(void)write(STDERR_FILENO, msg45, sizeof(msg45) - 1);
+	}
 	_exit(2);
 }
 
@@ -344,10 +351,12 @@ main(int argc, char **argv)
 			return 0;
 		}
 		setvbuf(stdout, NULL, _IOLBF, 0);
+		unsigned timeout_sec = boot_arg_number(boot, "dsu_data=") == 1 ? 90 : 45;
+		g_loc_timeout_sec = (sig_atomic_t)timeout_sec;
 		struct sigaction action = { .sa_handler = location_enable_timeout };
 		sigemptyset(&action.sa_mask);
 		(void)sigaction(SIGALRM, &action, NULL);
-		alarm(30);
+		alarm(timeout_sec);
 		BOOL want = argc < 2 || strcmp(argv[1], "0") != 0, before, after = NO;
 
 		before = [CLLocationManager locationServicesEnabled];

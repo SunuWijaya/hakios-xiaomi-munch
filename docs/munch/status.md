@@ -21,7 +21,7 @@ For individual boot arguments, see [../boot-args.md](../boot-args.md).
 | Cellular / GPS | partial | X55 single SIM LTE icon, signal, data (`munch_cc_kernel_data=1`), and GPS; calls, SMS, and `munch_dsds=1` pending |
 | NFC | partial | NXP SN100 NCI reader (`nfc=2`) and Core NFC service start; physical card read pending |
 | USB shell | works | `usbsh_fork=1` on by default for non-blocking TCP `-l PORT` connections (`usbsh_fork=0` restores sequential mode) |
-| DSU | works | Optional Android DSU system image (`start.bat` Menu 2 auto-enables keep-data when installed with a data area, `CONFIG_HAKIOS_UFS=y` on by default); requires Magisk root and Android `/data` on `device-mapper` |
+| DSU | works | Optional Android DSU system image (`start.bat` Menu 2 auto-enables keep-data when installed with a data area, `CONFIG_HAKIOS_UFS=y` on by default); requires Magisk/KernelSU root and Android `/data` on `device-mapper`. Tested on POCO F4 by [@SunuWijaya](https://github.com/SunuWijaya) |
 | Dual boot (`boot_a`) | untested | Experimental port from `hakios-alioth` ([dualboot.md](dualboot.md), `LOADER_BOOTPART=1`); **not tested on POCO F4 hardware** |
 
 ## Differences from `hakios-alioth`

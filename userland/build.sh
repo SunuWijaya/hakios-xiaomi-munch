@@ -249,7 +249,7 @@ if [ -z "$INJECT_SET" ] && [ "${APPLEID:-0}" = 1 ]; then
 /redwood/lib/libhakios.anisette16.dylib akd
 /redwood/lib/libhakios.keychain16.dylib akd accountsd appleaccountd AppStore appstored amsaccountsd amsengagementd storekitd itunesstored cdpd cloudd com.apple.sbd ProtectedCloudKeySyncing bird cloudphotod ckdiscretionaryd dataaccessd calaccessd mstreamd
 /redwood/lib/libhakios.appleaccount16.dylib accountsd appleaccountd Preferences AAUIFollowUpExtension AppleIDSettings AppleAccountUIService AppleIDSetupUIService dataaccessd calaccessd mstreamd
-/redwood/lib/libhakios.store16.dylib accountsd AppStore appstored amsaccountsd amsengagementd storekitd itunesstored
+/redwood/lib/libhakios.store16.dylib accountsd AppStore appstored amsaccountsd amsengagementd storekitd itunesstored jetpackassetd appstorecomponentsd
 /redwood/lib/libhakios.compat16.dylib AppStore appstored amsaccountsd installd
 /redwood/lib/libhakios.icloud16.dylib cdpd cloudd findmydeviced
 /redwood/lib/libhakios.apns16.dylib apsd

@@ -196,7 +196,7 @@ DISP_OFF_AR	arg	disp_off_ar	GPU and display	k	munch_dsi.c	1 pauses display autor
 DISPLAY_PROBE	arg	display_probe	GPU and display	k	hakios.adreno.c	before any step: read what the firmware left the display controller doing (display_probe() below; two clocks are turned on, nothing else written)
 DL_MAX	arg	dl_max	User space	u	inject_sb.c	
 DSU_BOOT	arg	dsu_boot	Loader	l	loader.c	1 loads a plaintext DSU system into RAM for an explicit one-shot boot.
-DSU_DATA	arg	dsu_data	Storage and APFS	klu	(patch),gnss_bootargs.h,hakios.munch_x55.c,hakios.ufs.c,init.c,ipainstall.m,loader.c,logsave.c	1 keeps /private/var on DSU HFS+, 2 uses the DSU archive (requires verified DSU map).
+DSU_DATA	arg	dsu_data	Storage and APFS	klu	(patch),gnss_bootargs.h,gnss_feed.m,hakios.munch_x55.c,hakios.ufs.c,init.c,ipainstall.m,loader.c,loc_enable.m,logsave.c	1 keeps /private/var on DSU HFS+, 2 uses the DSU archive (requires verified DSU map).
 DSU_NEWFS	arg	dsu_newfs	Loader	l	loader.c	1 permits first-time formatting of a newly claimed DSU HFS+ data area.
 DT_BUTTONS	arg	dt_buttons	Loader	lu	inject_prefs.c,loader.c	0 suppresses the loader's buttons and multi-touch nodes on Munch.
 DT_SERIAL	arg	dt_serial	Loader	l	loader.c	

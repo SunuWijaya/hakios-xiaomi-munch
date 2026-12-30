@@ -69,7 +69,7 @@ if [[ -z ${KIT_PREPARED_REF:-} ]]; then
         [[ -s userland/obj/$file ]] || die "userland did not build $file"
     done
     if [[ ${APPLEID:-0} == 1 ]]; then
-        for file in munch_anisetted munch_anisetted_launch munch_nacd libhakios.anisette16.dylib libhakios.appleaccount16.dylib libhakios.fairplay.dylib; do
+        for file in munch_anisetted munch_anisetted_launch munch_nacd libhakios.anisette16.dylib libhakios.appleaccount16.dylib libhakios.keychain16.dylib libhakios.store16.dylib libhakios.compat16.dylib libhakios.icloud16.dylib libhakios.apns16.dylib libhakios.fairplay.dylib; do
             [[ -s userland/obj/$file ]] || die "userland did not build $file"
         done
     fi

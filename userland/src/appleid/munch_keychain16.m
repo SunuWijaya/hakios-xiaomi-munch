@@ -22,22 +22,77 @@ static CFDictionaryRef adjusted(CFDictionaryRef attrs) {
     CFDictionarySetValue(copy,kSecAttrAccessible,kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly);
     return copy;
 }
+static CFDictionaryRef strip_auth_context(CFDictionaryRef attrs) {
+    if (!attrs || !CFDictionaryContainsKey(attrs, kSecUseAuthenticationContext)) return NULL;
+    CFMutableDictionaryRef copy = CFDictionaryCreateMutableCopy(NULL, 0, attrs);
+    CFDictionaryRemoveValue(copy, kSecUseAuthenticationContext);
+    return copy;
+}
+static int is_auth_ctx_error(OSStatus status) {
+    return status == errSecAuthFailed || status == errSecInteractionNotAllowed || status == errSecParam;
+}
 #ifndef NABU_KEYCHAIN_TEST
 static OSStatus (*original_add)(CFDictionaryRef,CFTypeRef *);
 static OSStatus (*original_update)(CFDictionaryRef,CFDictionaryRef);
+static OSStatus (*original_copy)(CFDictionaryRef,CFTypeRef *);
 static _Thread_local unsigned in_call;
 static OSStatus item_add(CFDictionaryRef attrs,CFTypeRef *result) {
     if(in_call)return original_add(attrs,result);
     ++in_call;CFDictionaryRef mapped=adjusted(attrs);
-    OSStatus status=original_add(mapped?mapped:attrs,result);
-    if(mapped){CFRelease(mapped);os_log(OS_LOG_DEFAULT,"NABU KC16 add mapped=1 status=%{public}d",(int)status);}
+    CFDictionaryRef eff=mapped?mapped:attrs;
+    OSStatus status=original_add(eff,result);
+    if(mapped){os_log(OS_LOG_DEFAULT,"NABU KC16 add mapped=1 status=%{public}d",(int)status);}
+    if(is_auth_ctx_error(status)){
+        CFDictionaryRef nolac=strip_auth_context(eff);
+        if(nolac){
+            OSStatus first=status;
+            status=original_add(nolac,result);
+            CFRelease(nolac);
+            os_log(OS_LOG_DEFAULT,"NABU KC16 add retry-no-lac=%{public}d -> %{public}d proc=%{public}s",(int)first,(int)status,getprogname());
+        }
+    }
+    if(mapped)CFRelease(mapped);
+    if(status!=errSecSuccess && status!=errSecDuplicateItem){
+        os_log(OS_LOG_DEFAULT,"NABU KC16 add err=%{public}d proc=%{public}s",(int)status,getprogname());
+    }
     --in_call;return status;
 }
 static OSStatus item_update(CFDictionaryRef query,CFDictionaryRef attrs) {
     if(in_call)return original_update(query,attrs);
     ++in_call;CFDictionaryRef mapped=adjusted(attrs);
-    OSStatus status=original_update(query,mapped?mapped:attrs);
-    if(mapped){CFRelease(mapped);os_log(OS_LOG_DEFAULT,"NABU KC16 update mapped=1 status=%{public}d",(int)status);}
+    CFDictionaryRef eff_attrs=mapped?mapped:attrs;
+    OSStatus status=original_update(query,eff_attrs);
+    if(mapped){os_log(OS_LOG_DEFAULT,"NABU KC16 update mapped=1 status=%{public}d",(int)status);}
+    if(is_auth_ctx_error(status)){
+        CFDictionaryRef q_nolac=strip_auth_context(query);
+        CFDictionaryRef a_nolac=strip_auth_context(eff_attrs);
+        if(q_nolac || a_nolac){
+            OSStatus first=status;
+            status=original_update(q_nolac?q_nolac:query,a_nolac?a_nolac:eff_attrs);
+            if(q_nolac)CFRelease(q_nolac);
+            if(a_nolac)CFRelease(a_nolac);
+            os_log(OS_LOG_DEFAULT,"NABU KC16 update retry-no-lac=%{public}d -> %{public}d proc=%{public}s",(int)first,(int)status,getprogname());
+        }
+    }
+    if(mapped)CFRelease(mapped);
+    if(status!=errSecSuccess && status!=errSecItemNotFound){
+        os_log(OS_LOG_DEFAULT,"NABU KC16 update err=%{public}d proc=%{public}s",(int)status,getprogname());
+    }
+    --in_call;return status;
+}
+static OSStatus item_copy(CFDictionaryRef query,CFTypeRef *result) {
+    if(in_call)return original_copy(query,result);
+    ++in_call;
+    OSStatus status=original_copy(query,result);
+    if(status==errSecAuthFailed || status==errSecInteractionNotAllowed){
+        CFDictionaryRef nolac=strip_auth_context(query);
+        if(nolac){
+            OSStatus first=status;
+            status=original_copy(nolac,result);
+            CFRelease(nolac);
+            os_log(OS_LOG_DEFAULT,"NABU KC16 copy retry-no-lac=%{public}d -> %{public}d proc=%{public}s",(int)first,(int)status,getprogname());
+        }
+    }
     --in_call;return status;
 }
 int nabu_keychain16_install(void) {
@@ -46,7 +101,8 @@ int nabu_keychain16_install(void) {
     if(!hook){os_log_error(OS_LOG_DEFAULT,"NABU KC16 hook engine unavailable");return 1;}
     hook((void *)SecItemAdd,(void *)item_add,(void **)&original_add);
     hook((void *)SecItemUpdate,(void *)item_update,(void **)&original_update);
-    os_log(OS_LOG_DEFAULT,"NABU KC16 installed=2 revision=2 proc=%{public}s",getprogname());
+    hook((void *)SecItemCopyMatching,(void *)item_copy,(void **)&original_copy);
+    os_log(OS_LOG_DEFAULT,"NABU KC16 installed=3 revision=3 proc=%{public}s",getprogname());
     return 0;
 }
 static int wants_kc_compat(const char *p) {

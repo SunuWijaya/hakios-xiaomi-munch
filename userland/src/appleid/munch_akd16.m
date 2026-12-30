@@ -454,14 +454,16 @@ static NSString *hook_ak_absinthe_sig_req(id self, SEL cmd, NSURLRequest *req) {
 }
 
 static void hook_ak_absinthe_sig_req_comp(id self, SEL cmd, NSURLRequest *req, void (^completion)(NSString *, NSError *)) {
-    (void)self; (void)cmd;
+    (void)cmd;
     if (!completion) return;
+    id keptSelf = self;
     void (^cb)(NSString *, NSError *) = [completion copy];
     NSData *bodyCopy = ([req isKindOfClass:NSURLRequest.class] && req.HTTPBody) ? [req.HTTPBody copy] : [NSData data];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         @autoreleasepool {
             NSData *sig = ak_fetch_nac_sig(bodyCopy);
             cb(sig.length > 0 ? [sig base64EncodedStringWithOptions:0] : nil, nil);
+            (void)keptSelf;
         }
     });
 }
@@ -733,6 +735,47 @@ static unsigned replace_method(const char *cls_name, const char *sel_name, IMP i
 }
 
 static atomic_bool g_installed = false;
+static void hook_ak_fetch_ids_cert(id self, SEL cmd, void (^completion)(id, id, NSError *)) {
+    (void)self; (void)cmd;
+    static _Atomic uint32_t s_ids_cnt = 0;
+    uint32_t c = atomic_fetch_add(&s_ids_cnt, 1u) + 1u;
+    if (c <= 5u || (c % 25u) == 0u) {
+        os_log(OS_LOG_DEFAULT, "NABU AKD16 ids-cert fast-fail=1 #%u", c);
+    }
+    if (!completion) return;
+    /* Verified 20F66 akd 0x10007af54: 3-arg completion (cert, certInfo, error). */
+    void (^cb)(id, id, NSError *) = [completion copy];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        cb(nil, nil, [NSError errorWithDomain:@"AKAuthenticationError" code:-7027 userInfo:nil]);
+    });
+}
+
+static dispatch_queue_t ak_in_use_queue(void) {
+    static dispatch_queue_t q;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        q = dispatch_queue_create("com.munch.akd.service-in-use", DISPATCH_QUEUE_SERIAL);
+    });
+    return q;
+}
+
+static void (*orig_ak_set_in_use)(id, SEL, id, BOOL, NSInteger, void (^)(BOOL, NSError *));
+static void hook_ak_set_in_use(id self, SEL cmd, id account, BOOL inUse, NSInteger service, void (^completion)(BOOL, NSError *)) {
+    if (!orig_ak_set_in_use) {
+        if (completion) completion(NO, [NSError errorWithDomain:@"AKAuthenticationError" code:-7000 userInfo:nil]);
+        return;
+    }
+    id keptSelf = self;
+    id keptAcct = account;
+    void (^cb)(BOOL, NSError *) = completion ? [completion copy] : nil;
+    os_log(OS_LOG_DEFAULT, "NABU AKD16 offload-in-use svc=%{public}ld in_use=%{public}d", (long)service, inUse ? 1 : 0);
+    dispatch_async(ak_in_use_queue(), ^{
+        @autoreleasepool {
+            orig_ak_set_in_use(keptSelf, cmd, keptAcct, inUse, service, cb);
+        }
+    });
+}
+
 static void install_akd_hooks(void) {
     if (!objc_getClass("AKNativeAnisetteService")) return;
     if (atomic_exchange(&g_installed, true)) return;
@@ -792,7 +835,10 @@ static void install_akd_hooks(void) {
     n += replace_class_method("AKAppleIDCodeGenerator", "generateLoginCode:", (IMP)hook_ak_generate_login_code, (IMP *)&orig_ak_generate_login_code);
     n += replace_method("AKAppleIDPushHelperService", "_publicAPSToken", (IMP)hook_public_aps_token, (IMP *)&orig_public_aps_token);
     n += replace_method("AKAppleIDPushHelperService", "_shouldProcessPushMessage:withAccount:", (IMP)hook_ak_should_process_push, (IMP *)&orig_ak_should_process_push);
-    os_log(OS_LOG_DEFAULT, "NABU AKD16 installed=%{public}u revision=10 aias=%{public}d aias_on=%{public}d mac_ci=%{public}d self_2fa=%{public}d", n, orig_aias_req_with_url != NULL, ak_want_aias_hook() ? 1 : 0, ak_want_mac_client_info() ? 1 : 0, self_2fa_enabled() ? 1 : 0);
+    /* Avoid 20s FetchIDSPhoneCertificate timeout & break AKAuthVerificationQueue <-> accountsd deadlock */
+    n += replace_method("AKDServerUIController", "_fetchIDSCertificateWithCompletionHandler:", (IMP)hook_ak_fetch_ids_cert, NULL);
+    n += replace_method("AKAppleIDAuthenticationService", "_setAuthKitAccount:inUse:forService:completion:", (IMP)hook_ak_set_in_use, (IMP *)&orig_ak_set_in_use);
+    os_log(OS_LOG_DEFAULT, "NABU AKD16 installed=%{public}u revision=11 aias=%{public}d aias_on=%{public}d mac_ci=%{public}d self_2fa=%{public}d", n, orig_aias_req_with_url != NULL, ak_want_aias_hook() ? 1 : 0, ak_want_mac_client_info() ? 1 : 0, self_2fa_enabled() ? 1 : 0);
 }
 
 static void install_aias_late(void) {

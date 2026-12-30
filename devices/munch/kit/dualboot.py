@@ -143,12 +143,13 @@ def phone_facts():
     f = {'slot': adb(['shell', 'getprop ro.boot.slot_suffix']).strip()}
     lines = [l.strip() for l in su('gsi_tool status 2>&1; true', 60).splitlines() if l.strip()]
     f['dsu_lines'] = lines
-    sizes = {}
+    plain_sizes, split_sizes = {}, {}
     for l in su('find /data/gsi/dsu -name "*_gsi.img*" -type f -exec stat -c "%s %n" {} + 2>/dev/null; true', 60).splitlines():
         m = re.match(r'^(\d+)\s+\S*/(system_gsi|userdata_gsi)\.img(\.\d+)?$', l.strip())
         if m:
-            sizes[m.group(2)] = sizes.get(m.group(2), 0) + int(m.group(1))
-    f['dsu_sizes'] = sizes
+            target = split_sizes if m.group(3) else plain_sizes
+            target[m.group(2)] = target.get(m.group(2), 0) + int(m.group(1))
+    f['dsu_sizes'] = {k: split_sizes.get(k, plain_sizes[k]) for k in set(plain_sizes) | set(split_sizes)}
     head = su('dd if=%s bs=4096 count=2 2>/dev/null | od -An -tx1 -v -N 4100 | tr -d " \\n"' % PART)
     f['magic'] = bytes.fromhex(head[:16]) if len(head) >= 16 else b''
     f['tail'] = len(head) >= 8200 and bytes.fromhex(head[8192:8200]) == CODE0

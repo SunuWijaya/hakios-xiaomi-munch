@@ -502,6 +502,9 @@ main(int argc, char **argv)
 		}
 		/* gnss_seed_auth=S  Enables the RAM-only seed and waits up to S seconds for Location Services (default 0). */
 		unsigned seed_wait = munch_cell_number(args, "gnss_seed_auth=");
+		if (seed_wait > 0 && seed_wait < 90 && boot_arg_number(args, "dsu_data=") == 1) {
+			seed_wait = 90;
+		}
 		seed_wait = seed_wait > 120 ? 120 : seed_wait;
 		/* gnss_seed_for=N  Caps Wi-Fi updates at N seconds (default 120), or 20 s after the first accepted seed. */
 		unsigned seed_for = boot_arg_number_default(args, "gnss_seed_for=", 120);

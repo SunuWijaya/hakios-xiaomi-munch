@@ -24,14 +24,24 @@ function Find-PlatformTool([string]$Name) {
     throw "$Name not found. Install Android Platform Tools, or set PT to the folder that has it."
 }
 
+$script:FastbootDevice = ''
+
 function Invoke-PlatformTool([string]$Tool, [string[]]$Arguments, [int]$Seconds = 5) {
+    $callArgs = $Arguments
+    if (([IO.Path]::GetFileName($Tool) -ieq 'fastboot.exe') -and $script:FastbootDevice -and
+        $Arguments.Count -gt 0 -and $Arguments[0] -ne 'devices' -and $Arguments[0] -ne '-s') {
+        $callArgs = @('-s', $script:FastbootDevice) + $Arguments
+    }
     $start = New-Object System.Diagnostics.ProcessStartInfo
     $start.FileName = $Tool
-    $start.Arguments = ($Arguments | ForEach-Object { '"' + $_ + '"' }) -join ' '
+    $start.Arguments = ($callArgs | ForEach-Object { '"' + $_ + '"' }) -join ' '
     $start.UseShellExecute = $false
     $start.CreateNoWindow = $true
     $start.RedirectStandardOutput = $true
     $start.RedirectStandardError = $true
+    if ($start.EnvironmentVariables.ContainsKey('ANDROID_SERIAL')) {
+        $start.EnvironmentVariables.Remove('ANDROID_SERIAL')
+    }
     $process = [System.Diagnostics.Process]::Start($start)
     try {
         $output = $process.StandardOutput.ReadToEndAsync()
@@ -50,14 +60,22 @@ function Invoke-PlatformTool([string]$Tool, [string[]]$Arguments, [int]$Seconds 
 }
 
 function Find-FastbootProduct {
+    $script:FastbootDevice = ''
     $devices = Invoke-PlatformTool $fastboot @('devices')
-    $connected = @($devices -split '\r?\n' | Where-Object { $_ -match '\sfastboot\s*$' })
-    if (!$connected.Count) { return '' }
+    $connected = [regex]::Matches($devices, '(?m)^([A-Za-z0-9_-]+)\s+fastboot\s*$')
+    if ($connected.Count -eq 0) { return '' }
     if ($connected.Count -ne 1) { throw 'Connect only one phone in fastboot.' }
-    $product = Invoke-PlatformTool $fastboot @('getvar', 'product')
+    $script:FastbootDevice = $connected[0].Groups[1].Value
+    try {
+        $product = Invoke-PlatformTool $fastboot @('getvar', 'product')
+    } catch {
+        $script:FastbootDevice = ''
+        throw
+    }
     if ($product -match '(?m)^\s*(?:\(bootloader\)\s*)?product:\s*(\S+)\s*$') {
         return $Matches[1]
     }
+    $script:FastbootDevice = ''
     throw 'Fastboot did not give the device name.'
 }
 

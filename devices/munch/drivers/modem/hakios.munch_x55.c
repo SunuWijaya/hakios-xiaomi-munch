@@ -4379,7 +4379,8 @@ x55_mission_m0(struct hk_mhi *h)
 
 /*
  * A saved /private/var turns the modem features off, except on the DSU keep-data
- * boot: there the loader adds var_hfs=ufs_darwin_data beside dsu_data=1.
+ * boot: there the loader adds var_hfs=ufs_darwin_data beside dsu_data=1
+ * (ported from SunuWijaya/hakios-xiaomi-munch 29f2a03754).
  */
 static bool
 munch_var_hfs_blocks(void)

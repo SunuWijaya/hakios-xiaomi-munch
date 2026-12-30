@@ -95,7 +95,7 @@ jobs:
           bash devices/munch/kit/build-kit.sh /tmp/munch-out "$version"
           kit="munch-kit-$version"
           unzip -Z1 "/tmp/munch-out/$kit.zip" > /tmp/kit-members
-          for file in kernel-munch.bin userland/libhakios.metal.dylib userland/libhakios.air.dylib userland/munch_anisetted userland/munch_nacd userland/libhakios.anisette16.dylib userland/libhakios.appleaccount16.dylib userland/libhakios.fairplay.dylib; do
+          for file in kernel-munch.bin userland/libhakios.metal.dylib userland/libhakios.air.dylib userland/munch_anisetted userland/munch_nacd userland/libhakios.anisette16.dylib userland/libhakios.appleaccount16.dylib userland/libhakios.keychain16.dylib userland/libhakios.store16.dylib userland/libhakios.compat16.dylib userland/libhakios.icloud16.dylib userland/libhakios.apns16.dylib userland/libhakios.fairplay.dylib; do
             grep -Fx "$kit/prebuilt/$file" /tmp/kit-members
           done
           bash tools/mk-nacd-deb.sh /tmp/munch-src/userland/obj/munch_nacd /tmp/munch-src/NOTICE /tmp/munch-out "0.1.0+${version}"

@@ -177,8 +177,8 @@ select_ram_commcenter_jobs(int passcode)
 	if (value == NULL || strcmp(value, "1") != 0) return;
 	value = boot_arg("var_store");
 	if (value != NULL && strcmp(value, "0") != 0) return;
-	/* A kept volume is allowed only for the DSU keep-data boot (SunuWijaya/hakios-xiaomi-munch 516d4747). */
-	/* boot_arg() returns one shared buffer: compare dsu_data before the next call overwrites it. */
+	/* A kept volume is allowed only for the DSU keep-data boot (SunuWijaya/hakios-xiaomi-munch 516d4747, 0a9b644d).
+	 * boot_arg() returns one shared buffer: compare dsu_data before the next call overwrites it. */
 	const char *dsu = boot_arg("dsu_data");
 	const int dsu_keep = dsu != NULL && strcmp(dsu, "1") == 0;
 	if (boot_arg("var_hfs") != NULL && !dsu_keep) return;
@@ -1157,6 +1157,8 @@ mount_writable(void)
 
 	/* the directories of the data volume, as listed in the template that ships with Darwin (sysimage/mkvarskel.py) */
 	read_whole(in_image("/etc/var.skel"), skeleton, sizeof(skeleton));
+	const char *dsu_seed = boot_arg("dsu_data");
+	const int dsu_keep_seed = var_kept && dsu_seed != NULL && strcmp(dsu_seed, "1") == 0;
 	for (char *line = skeleton; ok && *line;) {
 		char *end = strchr(line, '\n'), *f[6];
 		int count;
@@ -1165,8 +1167,8 @@ mount_writable(void)
 			*end = 0;
 		}
 		count = split_tabs(line, f, 6);
-		/* 'r' entries are directories, links or files for volatile boots without the saver. */
-		const int ram_seed = f[0][0] == 'r' && !var_kept && ram_seeds;
+		/* 'r' entries are directories, links or files for volatile boots and first-boot DSU keep-data seeding. */
+		const int ram_seed = f[0][0] == 'r' && (!var_kept || dsu_keep_seed) && ram_seeds;
 		if (count == 5 && (f[0][0] == 'd' || ram_seed)) {
 			int mode = (int)parse_number(f[1], 8);
 
@@ -2536,6 +2538,7 @@ main(int argc, char **argv, char **envp)
 		const char *dsu = boot_arg("dsu_data");
 		if (dsu != NULL && strcmp(dsu, "1") == 0) {
 			fresh_gestalt_cache();
+			system_language();
 		}
 	}
 	if (!var_kept && !flash_root_mode && boot_arg("root_apfs") == NULL) {

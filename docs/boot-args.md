@@ -761,7 +761,7 @@ Use the phone's matching `cdsp.mdt`, `cdsp.bNN` and `fastrpc_shell_unsigned_3` i
 | `apfs_write_byte` | K | `hakios.apfs_check.c` | `CONFIG_APFS_WRITE_BYTE` |  | what to fill them with (default 0xa5) |
 | `apfs_write_len` | K | `hakios.apfs_check.c` | `CONFIG_APFS_WRITE_LEN` |  | how many bytes (default 4096, at most APFS_WRITE_MAX) |
 | `apfs_write_path` | K | `hakios.apfs_check.c` | `CONFIG_APFS_WRITE_PATH` |  | the file in it, by path from the volume's root |
-| `dsu_data` | KLU | `(patch)`, `gnss_bootargs.h`, `hakios.munch_x55.c`, `hakios.ufs.c`, `init.c`, `ipainstall.m`, `loader.c`, `logsave.c` | `CONFIG_DSU_DATA` |  | 1 keeps /private/var on DSU HFS+, 2 uses the DSU archive (requires verified DSU map). |
+| `dsu_data` | KLU | `(patch)`, `gnss_bootargs.h`, `gnss_feed.m`, `hakios.munch_x55.c`, `hakios.ufs.c`, `init.c`, `ipainstall.m`, `loader.c`, `loc_enable.m`, `logsave.c` | `CONFIG_DSU_DATA` |  | 1 keeps /private/var on DSU HFS+, 2 uses the DSU archive (requires verified DSU map). |
 | `ufs_bench` | K | `hakios.ufs.c` | `CONFIG_UFS_BENCH` |  | what one request through the loader costs, by size |
 | `ufs_check` | K | `hakios.ufs.c` | `CONFIG_UFS_CHECK` |  |  |
 | `ufs_native` | KLU | `hakios.ufs.c`, `init.c`, `loader.c` | `CONFIG_UFS_NATIVE` |  | through this kernel's own driver instead, its own transfer list in the controller for the run, if all is as expected; 2: only look; 3: a dry run -- |

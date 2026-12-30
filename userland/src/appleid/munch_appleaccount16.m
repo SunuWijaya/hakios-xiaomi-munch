@@ -59,9 +59,12 @@ static void data_completion(id self,SEL cmd,void(^completion)(id,NSError *)){
 static void request_completion(id self,SEL cmd,id request,void(^completion)(id,NSError *)){(void)request;data_completion(self,cmd,completion);}
 static void fetch_completion(id self,SEL cmd,BOOL provision,void(^completion)(id,NSError *)){(void)provision;data_completion(self,cmd,completion);}
 static void provision_completion(id self,SEL cmd,void(^completion)(BOOL,NSError *)){
-    (void)self;(void)cmd;
+    (void)cmd;
+    if(!completion)return;
+    id keptSelf=self;
+    void(^cb)(BOOL,NSError *)=[completion copy];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{@autoreleasepool{
-        NSError *error=nil;BOOL ok=local_headers(&error)!=nil;completion(ok,error);
+        NSError *error=nil;BOOL ok=local_headers(&error)!=nil;cb(ok,error);(void)keptSelf;
     }});
 }
 static void sync_completion(id self,SEL cmd,id sim,void(^completion)(BOOL,NSError *)){(void)sim;provision_completion(self,cmd,completion);}
@@ -318,7 +321,10 @@ static void absinthe_headers(id self,SEL cmd,id data,void(^completion)(id,NSErro
         return;
     }
     os_log(OS_LOG_DEFAULT,"NABU AA16 hardware-signing omitted=1");
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{completion(nil,nil);});
+    if(!completion)return;
+    id keptSelf=self;
+    void(^cb)(id,NSError *)=[completion copy];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{cb(nil,nil);(void)keptSelf;});
 }
 
 /* Ported from SunuWijaya/hakios-xiaomi-munch 8ee511be and 7561c780:
@@ -1315,7 +1321,7 @@ int nabu_appleaccount16_install(void){
 #ifndef NABU_AA_TEST
     nabu_install_signout_hooks();
 #endif
-    installed=(int)count;os_log(OS_LOG_DEFAULT,"NABU AA16 installed=%{public}d revision=23 proc=%{public}s",installed,getprogname());return installed;
+    installed=(int)count;os_log(OS_LOG_DEFAULT,"NABU AA16 installed=%{public}d revision=24 proc=%{public}s",installed,getprogname());return installed;
 }
 #ifndef NABU_AA_TEST
 static int wants_aa_hooks(const char *p){

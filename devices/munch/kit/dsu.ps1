@@ -105,7 +105,7 @@ try {
                 $copySize = if ($copy) { $copy.Length } else { 'the length of the package system.apfs' }
                 Write-Host "PLAN: /data/local/tmp/hakios-dsu-install/system.apfs offset 0 length $copySize."
                 Write-Host "PLAN: system_gsi offset 0 length $DsuSystemBytes; userdata_gsi offset 0 length $dataSize."
-                Write-Host 'Android gsid allocates the files and updates /metadata/gsi/dsu/dsu. Keep 10 GiB free after installation.'
+                Write-Host 'Android gsid allocates the files and updates /metadata/gsi/dsu. Keep 10 GiB free after installation.'
             }
             'remove' { Write-Host 'PLAN: gsi_tool wipe removes both DSU images in full and their Android DSU metadata.' }
             'reset-data' { Write-Host 'PLAN: gsi_tool wipe-data zeroes the first 4096 bytes of userdata_gsi (offset 0).' }

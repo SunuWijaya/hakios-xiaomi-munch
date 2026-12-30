@@ -1605,6 +1605,7 @@ static std::string derive_serial_number(const apple_auth::HardwareId &hw, const 
 
 struct AnisetteState {
 	pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+	pthread_mutex_t sap_mu = PTHREAD_MUTEX_INITIALIZER;
 	std::string state_dir = RW_ANI_DEFAULT_STATE_DIR;
 	apple_auth::HardwareId hw{};
 	std::string device_id;
@@ -1623,6 +1624,7 @@ struct AnisetteState {
 	rw_ani_backoff_t store_backoff = { 0u, 0LL };
 	rw_ani_backoff_t sap_backoff = { 0u, 0LL };
 	uint64_t sap_hits = 0ULL;
+	long sap_last_http = 0L;
 
 	std::string meta_path(void) const { return state_dir + "/state.json"; }
 	std::string identity_path(void) const { return state_dir + "/identity.json"; }
@@ -2276,13 +2278,17 @@ struct AnisetteState {
 		}
 		NSData *certResp = https_apple_ipv4(@"GET", certUrl, hdrs, nil, &st);
 		if (st != 200 || !certResp.length) {
-			(void)rw_ani_backoff_on_failure(&sap_backoff, rw_ani_monotonic_ms(), 2000LL, 30000LL);
+			sap_last_http = st;
+			int64_t base_b = (st == 0) ? 1000LL : 2000LL;
+			int64_t max_b = (st == 0) ? 3000LL : 30000LL;
+			(void)rw_ani_backoff_on_failure(&sap_backoff, rw_ani_monotonic_ms(), base_b, max_b);
 			fprintf(stderr, "[redwood_anisetted] SAP cert fetch failed http=%ld\n", st);
 			return false;
 		}
 		NSDictionary *certDoc = [NSPropertyListSerialization propertyListWithData:certResp options:0 format:NULL error:nil];
 		NSData *certBytes = extract_plist_binary(certDoc, @"sign-sap-setup-cert");
 		if (!certBytes.length) {
+			sap_last_http = st;
 			(void)rw_ani_backoff_on_failure(&sap_backoff, rw_ani_monotonic_ms(), 2000LL, 30000LL);
 			fprintf(stderr, "[redwood_anisetted] SAP cert missing binary\n");
 			return false;
@@ -2296,6 +2302,7 @@ struct AnisetteState {
 			NSData *setupBody = [NSPropertyListSerialization dataWithPropertyList:@{ @"sign-sap-setup-buffer": reqBuf }
 			    format:NSPropertyListXMLFormat_v1_0 options:0 error:nil];
 			if (!setupBody.length) {
+				sap_last_http = st;
 				(void)rw_ani_backoff_on_failure(&sap_backoff, rw_ani_monotonic_ms(), 2000LL, 30000LL);
 				return false;
 			}
@@ -2305,25 +2312,33 @@ struct AnisetteState {
 			};
 			NSData *setupResp = https_apple_ipv4(@"POST", setupUrl, setupHdrs, setupBody, &st);
 			if (st != 200 || !setupResp.length) {
-				(void)rw_ani_backoff_on_failure(&sap_backoff, rw_ani_monotonic_ms(), 2000LL, 30000LL);
+				sap_last_http = st;
+				int64_t base_b = (st == 0) ? 1000LL : 2000LL;
+				int64_t max_b = (st == 0) ? 3000LL : 30000LL;
+				(void)rw_ani_backoff_on_failure(&sap_backoff, rw_ani_monotonic_ms(), base_b, max_b);
 				fprintf(stderr, "[redwood_anisetted] SAP setup failed http=%ld\n", st);
 				return false;
 			}
 			NSDictionary *setupDoc = [NSPropertyListSerialization propertyListWithData:setupResp options:0 format:NULL error:nil];
 			NSData *replyBuf = extract_plist_binary(setupDoc, @"sign-sap-setup-buffer");
 			if (!replyBuf.length) {
+				sap_last_http = st;
 				(void)rw_ani_backoff_on_failure(&sap_backoff, rw_ani_monotonic_ms(), 2000LL, 30000LL);
 				fprintf(stderr, "[redwood_anisetted] SAP setup missing reply buffer\n");
 				return false;
 			}
 			pending->finish(apple_auth::ByteView((const uint8_t *)replyBuf.bytes, replyBuf.length));
 			sap_session = std::move(pending);
+			sap_last_http = 200L;
 			rw_ani_backoff_on_success(&sap_backoff);
 			fprintf(stderr, "[redwood_anisetted] SAP-200 session ready\n");
 			return true;
 		} catch (const std::exception &e) {
 			sap_session.reset();
-			(void)rw_ani_backoff_on_failure(&sap_backoff, rw_ani_monotonic_ms(), 2000LL, 30000LL);
+			sap_last_http = st;
+			int64_t base_b = (st == 0) ? 1000LL : 2000LL;
+			int64_t max_b = (st == 0) ? 3000LL : 30000LL;
+			(void)rw_ani_backoff_on_failure(&sap_backoff, rw_ani_monotonic_ms(), base_b, max_b);
 			fprintf(stderr, "[redwood_anisetted] SAP setup exception: %s\n", e.what());
 			return false;
 		}
@@ -2331,29 +2346,54 @@ struct AnisetteState {
 
 	bool mescal_sign(const std::vector<uint8_t> &body, std::vector<uint8_t> &sig_out) {
 		sig_out.clear();
-		pthread_mutex_lock(&mu);
-		if (!sap_session || !sap_session->ready()) {
-			if (!prepare_sap_locked()) {
-				pthread_mutex_unlock(&mu);
+		pthread_mutex_lock(&sap_mu);
+		for (int attempt = 0; attempt < 2; attempt++) {
+			bool was_ready = (sap_session && sap_session->ready());
+			if (!was_ready) {
+				if (!prepare_sap_locked()) {
+					pthread_mutex_unlock(&sap_mu);
+					return false;
+				}
+			}
+			try {
+				auto sig = sap_session->sign(apple_auth::ByteView(body.data(), body.size()));
+				sig_out.assign(sig.begin(), sig.end());
+				++sap_hits;
+				if (sap_hits <= 10u || (sap_hits % 50u) == 0u) {
+					fprintf(stderr, "[redwood_anisetted] SAP-200 sign #%llu in=%zu -> sig=%zu\n",
+					    (unsigned long long)sap_hits, body.size(), sig_out.size());
+				}
+				pthread_mutex_unlock(&sap_mu);
+				return !sig_out.empty();
+			} catch (const std::exception &e) {
+				sap_session.reset();
+				fprintf(stderr, "[redwood_anisetted] SAP-200 sign error (attempt %d): %s\n", attempt + 1, e.what());
+				if (was_ready && attempt == 0) {
+					rw_ani_backoff_on_success(&sap_backoff);
+					continue;
+				}
+				pthread_mutex_unlock(&sap_mu);
 				return false;
 			}
 		}
-		try {
-			auto sig = sap_session->sign(apple_auth::ByteView(body.data(), body.size()));
-			sig_out.assign(sig.begin(), sig.end());
-			++sap_hits;
-			if (sap_hits <= 10u || (sap_hits % 50u) == 0u) {
-				fprintf(stderr, "[redwood_anisetted] SAP-200 sign #%llu in=%zu -> sig=%zu\n",
-				    (unsigned long long)sap_hits, body.size(), sig_out.size());
-			}
-			pthread_mutex_unlock(&mu);
-			return !sig_out.empty();
-		} catch (const std::exception &e) {
-			sap_session.reset();
-			fprintf(stderr, "[redwood_anisetted] SAP-200 sign error: %s\n", e.what());
-			pthread_mutex_unlock(&mu);
-			return false;
-		}
+		pthread_mutex_unlock(&sap_mu);
+		return false;
+	}
+
+	std::string build_mescal_status_json(void) {
+		int64_t now_ms = rw_ani_monotonic_ms();
+		pthread_mutex_lock(&sap_mu);
+		bool ready = (sap_session && sap_session->ready());
+		uint64_t hits = sap_hits;
+		long last_http = sap_last_http;
+		int64_t backoff_ms = (sap_backoff.fail_streak > 0u && sap_backoff.until_ms > now_ms)
+		    ? (sap_backoff.until_ms - now_ms) : 0LL;
+		pthread_mutex_unlock(&sap_mu);
+		char buf[160];
+		snprintf(buf, sizeof(buf),
+		    "{\"ready\":%s,\"hits\":%llu,\"last_http\":%ld,\"backoff_ms\":%lld}",
+		    ready ? "true" : "false", (unsigned long long)hits, last_http, (long long)backoff_ms);
+		return std::string(buf);
 	}
 
 	std::string build_kbsync_json(uint64_t dsid, const std::string &hw_hex_opt) {
@@ -3641,6 +3681,16 @@ handle_client(int cfd)
 			} else {
 				send_http_json(cfd, 500, "Internal Server Error", "{\"error\":\"kbsync_failed\"}");
 			}
+			close(cfd);
+			return;
+		}
+		if (path_is_endpoint(path, "/v1/mescal/status")) {
+			if (strcmp(method, "GET") != 0) {
+				send_http_json(cfd, 405, "Method Not Allowed", "{\"error\":\"method_not_allowed\"}");
+				close(cfd);
+				return;
+			}
+			send_http_json(cfd, 200, "OK", g_state.build_mescal_status_json());
 			close(cfd);
 			return;
 		}

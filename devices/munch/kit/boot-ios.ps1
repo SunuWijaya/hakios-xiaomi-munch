@@ -128,13 +128,61 @@ try {
     } else {
         $productReply = ''
         try { $productReply = Invoke-DsuFastboot $stock @('getvar', 'product') 5 } catch { }
-        if ($productReply -notmatch '(?m)\bproduct:\s*munch\s*$') {
+        if ($productReply -match '(?m)\bproduct:\s*xnuloader\s*$') {
+            $state = ''
+            try { $state = Invoke-DsuFastboot $stock @('getvar', 'result') 5 } catch { }
+            if ($state -match '\bresult:\s+running\b') {
+                Write-Host 'HakiOS is already running.'
+                exit 0
+            }
+            if ($state -notmatch '(?m)\bresult:\s+(?:idle|returned\s+\d+\s+0)\s*$') {
+                throw "The loader is not ready. Go back to the phone's own fastboot and run Menu 2 again."
+            }
+            Write-Host 'Mu-Silicium (xnuloader) is already running.'
+            $target = $stock
+            try { $null = Invoke-DsuFastboot $target @('oem', 'dsu', 'unbind') 5 } catch { }
+        } elseif ($productReply -notmatch '(?m)\bproduct:\s*munch\s*$') {
             throw 'The connected fastboot device is not the POCO F4 (munch).'
         }
     }
-    try { $null = Invoke-DsuFastboot $stock @('boot', $loader) 20 } catch { }
-    $target = Wait-DsuFastboot 'xnuloader' 45
-    $null = Invoke-DsuFastboot $target (@('oem', 'dsu', 'bind') + $binding) 120
+    if (!$target) {
+        Write-Host 'Booting Mu-Silicium (xnuloader) into RAM...'
+        for ($attempt = 1; $attempt -le 2; $attempt++) {
+            $bootErr = $null
+            try {
+                $null = Invoke-DsuFastboot $stock @('boot', $loader) 20
+            } catch {
+                $bootErr = $_.Exception.Message
+                Write-Host 'USB dropped during loader boot. Checking whether Mu-Silicium came up...'
+            }
+            try {
+                $target = Wait-DsuFastboot 'xnuloader' 45
+                break
+            } catch {
+                $stillStock = Get-DsuFastbootDevice
+                $stillMunch = $false
+                if ($stillStock) {
+                    try {
+                        $stillMunch = (Invoke-DsuFastboot $stillStock @('getvar', 'product') 5) -match '(?m)\bproduct:\s*munch\s*$'
+                    } catch { }
+                }
+                if ($attempt -eq 2 -or !$stillMunch) {
+                    if ($bootErr) { throw "$bootErr $($_.Exception.Message)" }
+                    throw
+                }
+                $stock = $stillStock
+                Write-Host 'The phone is still in its own fastboot. Booting Mu-Silicium once more...'
+            }
+        }
+    }
+    try {
+        $null = Invoke-DsuFastboot $target (@('oem', 'dsu', 'bind') + $binding) 120
+    } catch {
+        if ($coldBoot -and $_.Exception.Message -match 'DSU map|SHA-256|not found') {
+            throw "Cached dsu-binding.json does not match the phone's current DSU ($($_.Exception.Message)). Boot into Android and run Menu 3 (DSU: status) to refresh it."
+        }
+        throw
+    }
 
     if ($UpdateDsu) {
         $null = Invoke-DsuFastboot $target @('oem', 'ramdisk') 15
@@ -150,8 +198,16 @@ try {
         Remove-Item -LiteralPath $temp -Force
         $temp = $null
         $hex = $size.ToString('x')
-        $null = Invoke-DsuFastboot $target @('oem', 'dsu', 'load', $hex) 120
-        Assert-DsuVerify $target
+        try {
+            $null = Invoke-DsuFastboot $target @('oem', 'dsu', 'load', $hex) 120
+            Assert-DsuVerify $target
+        } catch {
+            $msg = $_.Exception.Message
+            if ($msg -match 'DSU image size or RAM window mismatch|Resident image SHA-256 differs') {
+                throw "Installed DSU system_gsi differs from this kit's system.apfs ($msg). Boot into Android and run Menu 5 (DSU: update) first."
+            }
+            throw
+        }
         if ($mode -ne 0) {
             $plan = if ($mode -eq 2) { 'archive' } else { 'hfs' }
             Write-Host (Invoke-DsuFastboot $target @('oem', 'dsu', 'plan', $plan) 120)

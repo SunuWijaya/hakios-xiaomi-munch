@@ -1,5 +1,7 @@
 # Exact repository path, SHA-256 of a reviewed line (whole file for binaries), reason.
 README.md	ee4bf5165cfe35870acfbbfbf69f72846ef0b6a07351df6651907b664c93e23d	Public device model designation.
+README.uk.md	f00bb2f5a0a20cf0f04c56c4f85b9b551a9e82779f14162f0e2e772cd919348b	Public device model designation.
+README.zh.md	8a3b594c61d36e33e18ca404ef9af9308dde380254a7fa9c93c36738bd0ced44	Public device model designation.
 devices/munch/drivers/display/munch_dsi.c	e78f8bb08d3844af4ecc6312de2e894a5827fd7629f092330794ee8ccb4330d9	Source identifier, numeric literal or documented format name.
 devices/munch/drivers/display/munch_dsi.c	fe678be346aeeff49a2fc50d60647af3001402181750ce9a3e5665c4f5c31501	Source identifier, numeric literal or documented format name.
 devices/munch/drivers/dsp/hakios.cdsp.c	4686815f9e7f4ca3def451ef8003ee76c376f7f79ab64c58052350b699a55189	FastRPC slot sequence counter named serial, not a device serial.
