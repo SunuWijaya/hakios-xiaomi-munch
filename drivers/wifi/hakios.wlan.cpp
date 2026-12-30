@@ -217,7 +217,8 @@ HakiosWLANAPStart(const char * interface, const uint8_t * address)
 	}
 	ap->setProperty("IOBuiltin", true);
 	ap->setProperty("IOPrimaryInterface", false);
-	ap->setProperty("IO80211InterfaceRole", "AP");
+	ap->setProperty("IO80211InterfaceRole", "SoftAP");
+	ap->setProperty("IO80211VirtualInterfaceRole", "SoftAP");
 	if (publish(ap, parent, "HakiosWLANAP") == NULL) {
 		IOLog("HakiosWLAN: the AP service did not start\n");
 	} else {

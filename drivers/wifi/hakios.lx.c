@@ -393,6 +393,12 @@ lx_os_ap_input(const unsigned char *frame, unsigned long length)
 	}
 }
 
+int
+lx_os_ap_address(unsigned char *address)
+{
+	return hakios_net_ap_address(address) ? 1 : 0;
+}
+
 /* ---- the radio's interrupts ------------------------------------------------------------------------------- */
 
 extern kern_return_t gic_v3_spi_attach(uint32_t intid, bool edge, void (*handler)(void *context, uint32_t intid), void *context);

@@ -1573,7 +1573,14 @@ station_up(struct lx_radio *radio)
 	vif = (struct ieee80211_vif *)roundup2((uintptr_t)radio->vif_memory, 64);
 	vif->type = radio->ap_wanted ? NL80211_IFTYPE_AP : NL80211_IFTYPE_STATION;
 	memcpy(vif->addr, hw->wiphy->perm_addr, ETH_ALEN);
-	memcpy(vif->bss_conf.addr, hw->wiphy->perm_addr, ETH_ALEN);
+	if (radio->ap_wanted) {
+		uint8_t ap_address[ETH_ALEN];
+
+		if (lx_os_ap_address(ap_address)) {
+			memcpy(vif->addr, ap_address, ETH_ALEN);
+		}
+	}
+	memcpy(vif->bss_conf.addr, vif->addr, ETH_ALEN);
 	vif->bss_conf.vif = vif;
 	/* (a station's: the driver compares every beacon's sender with it; an access point's is its own address) */
 	vif->bss_conf.bssid = radio->ap_wanted ? vif->addr : no_network;
@@ -3339,20 +3346,31 @@ ap_channel_number(const struct lx_radio *radio)
 {
 	unsigned frequency = radio->ap.frequency != 0 ? radio->ap.frequency : 2437;
 
-	return (frequency >= 2412 && frequency <= 2472 ? (frequency - 2407) / 5 : 6);
+	if (frequency == 2484) {
+		return (14);
+	}
+	if (frequency >= 2412 && frequency <= 2472) {
+		return ((frequency - 2407) / 5);
+	}
+	if (frequency >= 5000 && frequency <= 5925) {
+		return ((frequency - 5000) / 5);
+	}
+	return (6);
 }
 
 /* A beacon (true) or an answer to a probe: the frame, for the driver's template. tim: where the TIM element begins. */
 static struct sk_buff *
 ap_frame(struct lx_radio *radio, bool beacon, uint16_t *tim, uint16_t *tim_length)
 {
-	static const uint8_t rates[] = { 1, 8, 0x82, 0x84, 0x8b, 0x96, 0x0c, 0x12, 0x18, 0x24 };   /* 1 2 5.5 11 basic; 6 9 12 18 */
-	static const uint8_t more_rates[] = { 50, 4, 0x30, 0x48, 0x60, 0x6c };                     /* 24 36 48 54 */
+	static const uint8_t rates_2g[] = { 1, 8, 0x82, 0x84, 0x8b, 0x96, 0x0c, 0x12, 0x18, 0x24 };   /* 1 2 5.5 11 basic; 6 9 12 18 */
+	static const uint8_t more_rates_2g[] = { 50, 4, 0x30, 0x48, 0x60, 0x6c };                     /* 24 36 48 54 */
+	static const uint8_t rates_5g[] = { 1, 8, 0x8c, 0x12, 0x98, 0x24, 0xb0, 0x48, 0x60, 0x6c };   /* 6 12 24 basic; 9 18 36 48 54 */
 	static const uint8_t rsn[] = { 48, 20, 1, 0, 0x00, 0x0f, 0xac, 4, 1, 0, 0x00, 0x0f, 0xac, 4, 1, 0, 0x00, 0x0f, 0xac, 2,
 		                       0, 0 };     /* version 1; group CCMP; one pairwise, CCMP; one AKM, PSK; no capabilities */
 	struct ieee80211_vif *vif = radio->vif;
 	struct sk_buff *skb = dev_alloc_skb(256 + 128);
 	uint8_t *f, *p;
+	bool band_5g = (radio->ap.frequency != 0 ? radio->ap.frequency : 2437) >= 5000;
 
 	if (skb == NULL || vif == NULL) {
 		if (skb != NULL) {
@@ -3369,17 +3387,27 @@ ap_frame(struct lx_radio *radio, bool beacon, uint16_t *tim, uint16_t *tim_lengt
 	p = f + 24 + 8;					/* the timestamp is the firmware's */
 	*p++ = AP_BEACON_INTERVAL & 0xff;
 	*p++ = AP_BEACON_INTERVAL >> 8;
-	*p++ = 0x31;					/* an infrastructure network, protected, short preambles */
-	*p++ = 0x04;					/* short slots */
+	if (band_5g) {
+		*p++ = 0x11;				/* an infrastructure network, protected */
+		*p++ = 0x00;
+	} else {
+		*p++ = 0x31;				/* an infrastructure network, protected, short preambles */
+		*p++ = 0x04;				/* short slots */
+	}
 	*p++ = 0;
 	*p++ = radio->ap.ssid_length;
 	memcpy(p, radio->ap.ssid, radio->ap.ssid_length);
 	p += radio->ap.ssid_length;
-	memcpy(p, rates, sizeof(rates));
-	p += sizeof(rates);
-	*p++ = 3;
-	*p++ = 1;
-	*p++ = (uint8_t)ap_channel_number(radio);
+	if (band_5g) {
+		memcpy(p, rates_5g, sizeof(rates_5g));
+		p += sizeof(rates_5g);
+	} else {
+		memcpy(p, rates_2g, sizeof(rates_2g));
+		p += sizeof(rates_2g);
+		*p++ = 3;
+		*p++ = 1;
+		*p++ = (uint8_t)ap_channel_number(radio);
+	}
 	if (beacon) {
 		if (tim != NULL) {
 			*tim = (uint16_t)(p - f);
@@ -3394,13 +3422,17 @@ ap_frame(struct lx_radio *radio, bool beacon, uint16_t *tim, uint16_t *tim_lengt
 			*tim_length = 6;
 		}
 	}
-	*p++ = 42;					/* ERP: no protection asked */
-	*p++ = 1;
-	*p++ = 0;
+	if (!band_5g) {
+		*p++ = 42;				/* ERP: no protection asked */
+		*p++ = 1;
+		*p++ = 0;
+	}
 	memcpy(p, rsn, sizeof(rsn));
 	p += sizeof(rsn);
-	memcpy(p, more_rates, sizeof(more_rates));
-	p += sizeof(more_rates);
+	if (!band_5g) {
+		memcpy(p, more_rates_2g, sizeof(more_rates_2g));
+		p += sizeof(more_rates_2g);
+	}
 	skb_trim(skb, (unsigned)(p - f));
 	return (skb);
 }
@@ -3736,7 +3768,7 @@ ap_authentication(struct lx_radio *radio, const uint8_t *f, unsigned length)
 static void
 ap_association(struct lx_radio *radio, const uint8_t *f, unsigned length, bool again)
 {
-	struct ieee80211_supported_band *band = radio->wiphy->bands[NL80211_BAND_2GHZ];
+	struct ieee80211_supported_band *band = radio->wiphy->bands[radio->channel->def.chan->band];
 	struct lx_client *c = ap_client(radio, f + 10, false);
 	unsigned at = 24 + 4 + (again ? 6 : 0), status = 0;
 	const uint8_t *rates = NULL, *more = NULL, *rsn = NULL;
@@ -3772,28 +3804,33 @@ ap_association(struct lx_radio *radio, const uint8_t *f, unsigned length, bool a
 		status = 18;				/* no rate in common */
 	}
 	if (status == 0) {
-		c->sta->deflink.supp_rates[NL80211_BAND_2GHZ] = has;
+		c->sta->deflink.supp_rates[band->band] = has;
 		c->sta->wme = false;
 		c->sta->aid = c->aid;
 		if (ap_client_state(radio, c, IEEE80211_STA_ASSOC) != 0) {
 			status = 1;
 		}
 	}
-	if ((skb = ap_management_new(radio, c, again ? 0x30 : 0x10, 6 + 10 + 6, &body)) != NULL) {
-		static const uint8_t rate_elements[] = { 1, 8, 0x82, 0x84, 0x8b, 0x96, 0x0c, 0x12, 0x18, 0x24, 50, 4, 0x30, 0x48,
-			                                 0x60, 0x6c };
+	{
+		static const uint8_t rate_elements_2g[] = { 1, 8, 0x82, 0x84, 0x8b, 0x96, 0x0c, 0x12, 0x18, 0x24, 50, 4, 0x30, 0x48,
+			                                    0x60, 0x6c };
+		static const uint8_t rate_elements_5g[] = { 1, 8, 0x8c, 0x12, 0x98, 0x24, 0xb0, 0x48, 0x60, 0x6c };
+		const uint8_t *rate_elements = band->band == NL80211_BAND_5GHZ ? rate_elements_5g : rate_elements_2g;
+		unsigned rate_length = band->band == NL80211_BAND_5GHZ ? sizeof(rate_elements_5g) : sizeof(rate_elements_2g);
 
-		body[0] = 0x31;
-		body[1] = 0x04;
-		body[2] = (uint8_t)status;
-		body[3] = (uint8_t)(status >> 8);
-		body[4] = (uint8_t)c->aid;
-		body[5] = (uint8_t)(0xc0 | c->aid >> 8);
-		memcpy(body + 6, rate_elements, sizeof(rate_elements));
-		ap_send(radio, c, skb);
+		if ((skb = ap_management_new(radio, c, again ? 0x30 : 0x10, 6 + rate_length, &body)) != NULL) {
+			body[0] = 0x31;
+			body[1] = band->band == NL80211_BAND_5GHZ ? 0x00 : 0x04;
+			body[2] = (uint8_t)status;
+			body[3] = (uint8_t)(status >> 8);
+			body[4] = (uint8_t)c->aid;
+			body[5] = (uint8_t)(0xc0 | c->aid >> 8);
+			memcpy(body + 6, rate_elements, rate_length);
+			ap_send(radio, c, skb);
+		}
 	}
-	lx_tell("lx: access point: ASSOCIATION of ..:%02x:%02x: %s (status %u); station number %u, rates %#x\n", f[14], f[15],
-	    status == 0 ? "ACCEPTED" : "REFUSED", status, c->aid, has);
+	lx_tell("lx: access point: ASSOCIATION of ..:%02x:%02x: %s (status %u); station number %u, rates %#x, band %u\n", f[14],
+	    f[15], status == 0 ? "ACCEPTED" : "REFUSED", status, c->aid, has, band->band);
 	if (status != 0) {
 		ap_client_gone(radio, c, "its association was refused");
 		return;
@@ -3974,8 +4011,11 @@ ap_stop(struct lx_radio *radio)
 {
 	struct ieee80211_hw *hw = &radio->hw;
 	struct ieee80211_vif *vif = radio->vif;
+	bool was_on = radio->ap_on || radio->ap_wanted;
 
-	lx_os_ap_link(0);
+	if (was_on) {
+		lx_os_ap_link(0);
+	}
 	if (radio->ap_works_ready) {
 		radio->ap_on = false;
 		cancel_delayed_work_sync(&radio->ap_tick);
@@ -4034,9 +4074,23 @@ ap_start(struct lx_radio *radio, const struct hakios_sta_ap *what)
 		return (EINVAL);
 	}
 	channel = linuxkpi_ieee80211_get_channel(radio->wiphy, frequency);
-	if (channel == NULL || (channel->flags & IEEE80211_CHAN_DISABLED) || frequency > 2472) {
-		lx_tell("lx: access point: %u MHz is not a channel the radio may use here: not started\n", frequency);
+	if ((channel == NULL || (channel->flags & IEEE80211_CHAN_DISABLED) ||
+	    (channel->band != NL80211_BAND_2GHZ && channel->band != NL80211_BAND_5GHZ)) && frequency != 2437) {
+		lx_tell("lx: access point: %u MHz is not a channel the radio may use here, trying 2437 MHz\n", frequency);
+		frequency = 2437;
+		channel = linuxkpi_ieee80211_get_channel(radio->wiphy, frequency);
+	}
+	if (channel == NULL || (channel->flags & IEEE80211_CHAN_DISABLED) ||
+	    (channel->band != NL80211_BAND_2GHZ && channel->band != NL80211_BAND_5GHZ)) {
+		lx_tell("lx: access point: no usable channel for the access point: not started\n");
 		return (EINVAL);
+	}
+	if (radio->ap_on && radio->ap.ssid_length == what->ssid_length && radio->ap.frequency == (uint16_t)frequency &&
+	    memcmp(radio->ap.ssid, what->ssid, what->ssid_length) == 0 && radio->ap.pmk_set == what->pmk_set &&
+	    (what->pmk_set ? memcmp(radio->ap.pmk, what->pmk, sizeof(what->pmk)) == 0 :
+	    (radio->ap.passphrase_length == what->passphrase_length &&
+	    memcmp(radio->ap.passphrase, what->passphrase, what->passphrase_length) == 0))) {
+		return (0);				/* (the same access point is already up) */
 	}
 	/* a station first leaves, and the radio comes up again as an access point */
 	if (radio->sta != NULL) {
@@ -4044,7 +4098,9 @@ ap_start(struct lx_radio *radio, const struct hakios_sta_ap *what)
 	}
 	if (radio->ap_wanted || radio->vif != NULL) {
 		ap_stop(radio);
-		station_down(radio);
+		if (radio->vif != NULL) {
+			station_down(radio);
+		}
 	}
 	radio->ap = *what;
 	radio->ap.frequency = (uint16_t)frequency;
@@ -4093,9 +4149,9 @@ ap_start(struct lx_radio *radio, const struct hakios_sta_ap *what)
 	vif->cfg.ssid_len = radio->ap.ssid_length;
 	vif->bss_conf.beacon_int = AP_BEACON_INTERVAL;
 	vif->bss_conf.dtim_period = AP_DTIM_PERIOD;
-	vif->bss_conf.basic_rates = 0xf;
-	vif->bss_conf.use_short_slot = true;
-	vif->bss_conf.use_short_preamble = true;
+	vif->bss_conf.basic_rates = channel->band == NL80211_BAND_5GHZ ? 0x15 : 0xf;
+	vif->bss_conf.use_short_slot = channel->band != NL80211_BAND_5GHZ;
+	vif->bss_conf.use_short_preamble = channel->band != NL80211_BAND_5GHZ;
 	vif->bss_conf.hidden_ssid = false;
 	mutex_lock(&hw->wiphy->mtx);
 	ret = radio->ops->add_chanctx(hw, radio->channel);
@@ -4115,8 +4171,9 @@ ap_start(struct lx_radio *radio, const struct hakios_sta_ap *what)
 	radio->ap_on = true;
 	lx_os_ap_link(1);
 	queue_delayed_work(radio->work, &radio->ap_tick, msecs_to_jiffies(1000));
-	lx_tell("lx: THE ACCESS POINT IS UP: a network of %u bytes' name, WPA2 with a passphrase (%u characters), channel %u; "
-	    "beacons every %u TU\n", radio->ap.ssid_length, radio->ap.passphrase_length, ap_channel_number(radio), AP_BEACON_INTERVAL);
+	lx_tell("lx: THE ACCESS POINT IS UP: a network of %u bytes' name, %s, channel %u; "
+	    "beacons every %u TU\n", radio->ap.ssid_length, radio->ap.pmk_set ? "WPA2 with a raw PSK" : "WPA2 with a passphrase",
+	    ap_channel_number(radio), AP_BEACON_INTERVAL);
 	return (0);
 }
 

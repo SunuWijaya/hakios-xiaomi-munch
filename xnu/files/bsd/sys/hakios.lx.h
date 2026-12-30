@@ -74,6 +74,7 @@ void	 lx_os_net_input(const unsigned char *frame, unsigned long length);	/* an E
 /* the access point's interface ap1: its link and the frames it gives the stack, and TX from the stack */
 void	 lx_os_ap_link(int up);
 void	 lx_os_ap_input(const unsigned char *frame, unsigned long length);
+int	 lx_os_ap_address(unsigned char *address);	/* ap1's address, 1 when there is one */
 
 /*
  * ---- the radio's interrupts (wifi_irq=1). The radio raises one by writing a number to an address

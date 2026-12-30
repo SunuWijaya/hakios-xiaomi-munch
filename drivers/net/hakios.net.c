@@ -47,6 +47,7 @@ static LCK_GRP_DECLARE(net_lck_grp, "hakios-net");
 static LCK_MTX_DECLARE(ap_lock, &net_lck_grp);
 static ifnet_t ap_ifp;
 static bool ap_up;
+static uint8_t ap_address[ETHER_ADDR_LEN];
 
 /* One interface: enN on its link. */
 struct net_if {
@@ -582,6 +583,7 @@ hakios_net_ap_register(const uint8_t *address)
 	if (ap_ifp != NULL) {
 		if (nonzero) {
 			ifnet_set_lladdr(ap_ifp, mac, ETHER_ADDR_LEN);
+			memcpy(ap_address, mac, ETHER_ADDR_LEN);
 		}
 		lck_mtx_unlock(&ap_lock);
 		HakiosWLANAPStart("ap1", mac);
@@ -611,6 +613,7 @@ hakios_net_ap_register(const uint8_t *address)
 	bpfattach(ifp, DLT_EN10MB, ETHER_HDR_LEN);
 	ap_ifp = ifp;
 	ap_up = false;
+	memcpy(ap_address, mac, ETHER_ADDR_LEN);
 	lck_mtx_unlock(&ap_lock);
 	printf("net: ap1 attached (SoftAP stub, link down)\n");
 	HakiosWLANAPStart("ap1", mac);
@@ -641,6 +644,23 @@ hakios_net_ap_set_up(bool up)
 	if (!up) {
 		HakiosWLANAPStop();
 	}
+}
+
+bool
+hakios_net_ap_address(uint8_t *address)
+{
+	bool there = false;
+
+	if (address == NULL) {
+		return false;
+	}
+	lck_mtx_lock(&ap_lock);
+	if (ap_ifp != NULL) {
+		memcpy(address, ap_address, ETHER_ADDR_LEN);
+		there = true;
+	}
+	lck_mtx_unlock(&ap_lock);
+	return there;
 }
 
 void

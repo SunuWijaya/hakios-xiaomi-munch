@@ -798,10 +798,7 @@ int
 hakios_sta_ask_ap(const struct hakios_sta_ap *what)
 {
 	lck_mtx_lock(&sta_lock);
-	if (sta_ops == NULL) {
-		lck_mtx_unlock(&sta_lock);
-		return ENXIO;
-	}
+	/* (before the radio's driver is registered the request stays queued and runs as soon as it is) */
 	asked_ap = true;
 	asked_ap_on = what != NULL;
 	if (what != NULL) {

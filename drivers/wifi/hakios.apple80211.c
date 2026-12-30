@@ -413,36 +413,33 @@ hex_nibble(uint8_t c)
 	    c >= 'A' && c <= 'F' ? (uint8_t)(c - 'A' + 10) : 0xff;
 }
 
-/*
- * What wifid wrote for hostapd: interface=, ssid=, wpa_passphrase= (or wpa_psk=), channel=. The kernel's access point
- * takes them from here; hostapd's own Apple80211 requests only trigger the start (and are otherwise accepted quietly).
- * 0 if there is no complete configuration yet, else 0/errno from asking the station side to start it.
- */
-static int
-ap_configure(const uint8_t *ssid, uint8_t ssid_length, uint16_t frequency)
+/* Read /var/run/hostapd.conf into `what` (`path` is filled for errors). True when there is a usable configuration to ask for. */
+static bool
+ap_read_config(struct hakios_sta_ap *what, const uint8_t *ssid, uint8_t ssid_length, uint16_t frequency, char *path)
 {
-	char path[] = "/var/run/hostapd.conf";
 	vfs_context_t context = vfs_context_kernel();
 	vnode_t vnode = NULLVP;
 	struct vnode_attr attributes;
-	struct hakios_sta_ap what;
 	uint8_t *data = NULL;
 	char *line, *end;
-	int left = 0, error = 0;
+	char hw_mode = 'g';
+	unsigned channel_number = 0;
+	int left = 0;
 
-	memset_s(&what, sizeof(what), 0, sizeof(what));
-	if (ssid != NULL && ssid_length != 0 && ssid_length <= sizeof(what.ssid)) {
-		memcpy(what.ssid, ssid, ssid_length);
-		what.ssid_length = ssid_length;
+	memset_s(what, sizeof(*what), 0, sizeof(*what));
+	if (ssid != NULL && ssid_length != 0 && ssid_length <= sizeof(what->ssid)) {
+		memcpy(what->ssid, ssid, ssid_length);
+		what->ssid_length = ssid_length;
 	}
-	what.frequency = frequency != 0 ? frequency : 2437;
+	what->frequency = frequency != 0 ? frequency : 2437;
 	if (rootvnode != NULLVP && vnode_lookup(path, 0, &vnode, context) == 0) {
 		VATTR_INIT(&attributes);
 		VATTR_WANTED(&attributes, va_data_size);
 		if (vnode_getattr(vnode, &attributes, context) == 0 && attributes.va_data_size > 0 &&
 		    attributes.va_data_size <= 16384 && (data = kalloc_data(attributes.va_data_size + 1, Z_WAITOK)) != NULL) {
-			error = vn_rdwr(UIO_READ, vnode, (caddr_t)data, (int)attributes.va_data_size, 0, UIO_SYSSPACE, 0,
+			int error = vn_rdwr(UIO_READ, vnode, (caddr_t)data, (int)attributes.va_data_size, 0, UIO_SYSSPACE, 0,
 			    vfs_context_ucred(context), &left, vfs_context_proc(context));
+
 			data[attributes.va_data_size] = 0;
 			if (error == 0 && left == 0) {
 				line = (char *)data;
@@ -460,14 +457,14 @@ ap_configure(const uint8_t *ssid, uint8_t ssid_length, uint16_t frequency)
 							value_length--;
 						}
 						if (key_length == 4 && memcmp(line, "ssid", 4) == 0 && value_length > 0 &&
-						    value_length <= sizeof(what.ssid)) {
-							memcpy(what.ssid, value, value_length);
-							what.ssid_length = (uint8_t)value_length;
+						    value_length <= sizeof(what->ssid)) {
+							memcpy(what->ssid, value, value_length);
+							what->ssid_length = (uint8_t)value_length;
 						} else if (key_length == 14 && memcmp(line, "wpa_passphrase", 14) == 0 &&
 						    value_length >= 8 && value_length <= 63) {
-							memcpy(what.passphrase, value, value_length);
-							what.passphrase_length = (uint8_t)value_length;
-							what.pmk_set = false;
+							memcpy(what->passphrase, value, value_length);
+							what->passphrase_length = (uint8_t)value_length;
+							what->pmk_set = false;
 						} else if (key_length == 7 && memcmp(line, "wpa_psk", 7) == 0 && value_length == 64) {
 							bool good = true;
 							uint8_t psk[32];
@@ -480,37 +477,74 @@ ap_configure(const uint8_t *ssid, uint8_t ssid_length, uint16_t frequency)
 								psk[i] = (uint8_t)(high << 4 | low);
 							}
 							if (good) {
-								memcpy(what.pmk, psk, sizeof(psk));
-								what.pmk_set = true;
-								what.passphrase_length = 0;
+								memcpy(what->pmk, psk, sizeof(psk));
+								what->pmk_set = true;
+								what->passphrase_length = 0;
 							}
 							memset_s(psk, sizeof(psk), 0, sizeof(psk));
 						} else if (key_length == 7 && memcmp(line, "channel", 7) == 0) {
-							unsigned channel = 0;
-
+							channel_number = 0;
 							for (size_t i = 0; i < value_length && value[i] >= '0' && value[i] <= '9'; i++) {
-								channel = channel * 10 + (unsigned)(value[i] - '0');
+								channel_number = channel_number * 10 + (unsigned)(value[i] - '0');
 							}
-							if (channel >= 1 && channel <= 13) {
-								what.frequency = (uint16_t)(2407 + 5 * channel);
-							} else if (channel >= 2412 && channel <= 2472) {
-								what.frequency = (uint16_t)channel;
-							}
+						} else if (key_length == 7 && memcmp(line, "hw_mode", 7) == 0 && value_length >= 1) {
+							hw_mode = value[0];
 						}
 					}
 					line = newline != NULL ? newline + 1 : end;
 				}
 			}
 		}
+		if (data != NULL) {
+			kfree_data(data, attributes.va_data_size + 1);
+		}
 		vnode_put(vnode);
 	}
-	if (data != NULL) {
-		kfree_data(data, attributes.va_data_size + 1);
+	if (channel_number != 0) {
+		if (channel_number >= 2412 && channel_number <= 5925) {
+			what->frequency = (uint16_t)channel_number;
+		} else if (channel_number == 14) {
+			what->frequency = 2484;
+		} else if (channel_number <= 14 && hw_mode != 'a') {
+			what->frequency = (uint16_t)(2407 + 5 * channel_number);
+		} else if (channel_number >= 1 && channel_number <= 196) {
+			what->frequency = (uint16_t)(5000 + 5 * channel_number);
+		}
 	}
-	if (what.ssid_length == 0) {
+	return (what->ssid_length != 0);
+}
+
+/* Keep the name/channel the configuration named, so hostapd's own SSID query gets it. */
+static void
+ap_store_config(const struct hakios_sta_ap *what)
+{
+	if (what->ssid_length == 0 || what->ssid_length > sizeof(ap_ssid)) {
+		return;
+	}
+	lck_mtx_lock(&apple80211_lock);
+	memcpy(ap_ssid, what->ssid, what->ssid_length);
+	ap_ssid_length = what->ssid_length;
+	ap_frequency = what->frequency;
+	lck_mtx_unlock(&apple80211_lock);
+}
+
+/*
+ * What wifid wrote for hostapd: interface=, ssid=, wpa_passphrase= (or wpa_psk=), channel=. The kernel's access point
+ * takes them from here; hostapd's own Apple80211 requests only trigger the start (and are otherwise accepted quietly).
+ * 0 if there is no complete configuration yet, else 0/errno from asking the station side to start it.
+ */
+static int
+ap_configure(const uint8_t *ssid, uint8_t ssid_length, uint16_t frequency)
+{
+	char path[] = "/var/run/hostapd.conf";
+	struct hakios_sta_ap what;
+	int error;
+
+	if (!ap_read_config(&what, ssid, ssid_length, frequency, path)) {
 		memset_s(&what, sizeof(what), 0, sizeof(what));
 		return 0;
 	}
+	ap_store_config(&what);
 	if (!what.pmk_set && what.passphrase_length < 8) {
 		printf("apple80211: access point config has a name (%u bytes) but no passphrase: not started\n", what.ssid_length);
 		memset_s(&what, sizeof(what), 0, sizeof(what));
@@ -567,8 +601,8 @@ get(struct apple80211req *request)
 
 		return give(request, &answer, sizeof(answer));
 	}
-	case 15:                                /* the mode: STA (1) on en0, HOSTAP (4) on ap1 */
-		request->req_val = is_ap ? 4 : 1;
+	case 15:                                /* the mode: STA (1) on en0, HOSTAP (8) on ap1 (as hostapd's Apple80211 checks) */
+		request->req_val = is_ap ? 8 : 1;
 		return 0;
 	case 25:                                /* HOST_AP_MODE */
 		lck_mtx_lock(&apple80211_lock);
@@ -718,6 +752,30 @@ get(struct apple80211req *request)
 	}
 
 	if (is_ap) {
+		if (request->req_type == 1) {
+			uint8_t name[32];
+			uint8_t length;
+
+			lck_mtx_lock(&apple80211_lock);
+			length = ap_ssid_length;
+			memcpy(name, ap_ssid, length);
+			lck_mtx_unlock(&apple80211_lock);
+			if (length == 0) {
+				char path[] = "/var/run/hostapd.conf";
+				struct hakios_sta_ap what;
+
+				if (ap_read_config(&what, NULL, 0, 2437, path)) {
+					ap_store_config(&what);
+					lck_mtx_lock(&apple80211_lock);
+					length = ap_ssid_length;
+					memcpy(name, ap_ssid, length);
+					lck_mtx_unlock(&apple80211_lock);
+				}
+				memset_s(&what, sizeof(what), 0, sizeof(what));
+			}
+			request->req_len = length;
+			return give(request, name, length);
+		}
 		if (request->req_type == 13) {
 			lck_mtx_lock(&apple80211_lock);
 			request->req_val = ap_active ? 4 : 0;
@@ -1033,13 +1091,25 @@ set(const struct apple80211req *request, char *said, size_t said_size)
 			uint16_t frequency = ap_frequency;
 
 			if (request->req_len >= sizeof(channel) && copyin(request->req_data, &channel, sizeof(channel)) == 0) {
-				if (channel.channel >= 1 && channel.channel <= 13) {
-					frequency = (uint16_t)(2407 + 5 * channel.channel);
-				} else if (channel.channel >= 2412 && channel.channel <= 2472) {
+				if (channel.channel >= 2412 && channel.channel <= 5925) {
 					frequency = (uint16_t)channel.channel;
+				} else if (channel.channel == 14) {
+					frequency = 2484;
+				} else if (channel.channel >= 1 && channel.channel <= 13) {
+					frequency = (uint16_t)(2407 + 5 * channel.channel);
+				} else if (channel.channel >= 32 && channel.channel <= 196) {
+					frequency = (uint16_t)(5000 + 5 * channel.channel);
 				}
-			} else if (request->req_val >= 1 && request->req_val <= 13) {
-				frequency = (uint16_t)(2407 + 5 * request->req_val);
+			} else if (request->req_val >= 1 && request->req_val <= 196) {
+				unsigned number = (unsigned)request->req_val;
+
+				if (number == 14) {
+					frequency = 2484;
+				} else if (number <= 13) {
+					frequency = (uint16_t)(2407 + 5 * number);
+				} else {
+					frequency = (uint16_t)(5000 + 5 * number);
+				}
 			}
 			lck_mtx_lock(&apple80211_lock);
 			ap_frequency = frequency;
