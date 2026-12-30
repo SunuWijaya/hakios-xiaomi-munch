@@ -60,6 +60,7 @@
  *   air_metal_test --attrib-sweep VERTEXLIB FRAGMENTLIB FRAGMENTFUNCTION
  *   air_metal_test --vertex-formats VF.bc VU.bc VI.bc FS.bc   (tools/air/vfmt_*.ll)
  *   air_metal_test --argbufs FILE[.metallib|.bc] [FUNCTION]
+ *   air_metal_test --argbuf-sparse FILE.bc
  *   air_metal_test --draw-argbuf SETMODULE DIRECTMODULE
  */
 
@@ -4787,6 +4788,110 @@ run_argbufs(const char *path, const char *only)
 }
 
 /*
+ * --argbuf-sparse: a set whose declared ids have a gap -- 0, 1, 2 and 5 in
+ * tools/air/argbuf_sparse.ll -- must still yield a layout, with Metal's
+ * encodedLength over the highest id (48 bytes), and the runtime encoder must
+ * accept id 5 in a buffer that long. This is the shape Google Maps' argument
+ * encoder descriptors have; refusing the gap used to return a nil encoder
+ * from -newArgumentEncoderWithArguments:, and Maps' draws then named argument
+ * buffers at Metal buffer indices 21 and 23 that nothing had bound.
+ *
+ *   air_metal_test --argbuf-sparse FILE.bc
+ */
+static int
+run_argbuf_sparse(const char *path)
+{
+   struct metallib lib = { 0 };
+   if (!load_metallib(path, &lib))
+      return 1;
+
+   setenv("RWA_SOFTWARE", "1", 0);
+   char why[WHY] = "";
+   struct rwa_device *device = rwa_device_open(why, sizeof(why));
+   if (!device) {
+      printf("air_metal_test: rwa_device_open: %s\n", why);
+      free(lib.bytes);
+      return 1;
+   }
+
+   static const struct { unsigned id, kind, index, write; const char *name; } want[] = {
+      { 0, RWA_ARGBUF_BUFFER, 0, 1, "devrw0" },
+      { 1, RWA_ARGBUF_SAMPLER, 0, 0, "sampler1" },
+      { 2, RWA_ARGBUF_TEXTURE, 0, 0, "texture2" },
+      { 5, RWA_ARGBUF_TEXTURE, 1, 0, "texture3" },
+   };
+   struct rwa_argbuf_layout layout[2];
+   unsigned nsets = 0;
+   int failed = 0;
+
+   if (rwa_module_argbufs(device, lib.bytes, lib.size, "argbuf_sparse", layout,
+                          COUNT_OF(layout), &nsets, why, sizeof(why)) != 0) {
+      printf("argbuf-sparse: refused: %s\n", why);
+      failed = 1;
+   } else {
+      if (nsets != 1 || layout[0].metal_index != 0 || layout[0].alignment != 8 ||
+          layout[0].member_count != COUNT_OF(want) || layout[0].encoded_length != 8 * 6) {
+         printf("argbuf-sparse: layout is %u set%s, buffer(%u), encodedLength %u, "
+                "alignment %u, %u members; want 1 set, buffer(0), encodedLength 48, "
+                "alignment 8, %u members\n", nsets, nsets == 1 ? "" : "s",
+                nsets ? layout[0].metal_index : 0, nsets ? layout[0].encoded_length : 0,
+                nsets ? layout[0].alignment : 0, nsets ? layout[0].member_count : 0,
+                (unsigned)COUNT_OF(want));
+         failed = 1;
+      }
+      if (nsets == 1 && layout[0].member_count == COUNT_OF(want)) {
+         for (unsigned i = 0; i < COUNT_OF(want); i++) {
+            const struct rwa_argbuf_member *m = &layout[0].members[i];
+            if (m->id != want[i].id || m->kind != want[i].kind || m->index != want[i].index ||
+                m->write != want[i].write || strcmp(m->name, want[i].name) != 0) {
+               printf("argbuf-sparse: member %u is id %u kind %u index %u write %u name "
+                      "%s; want id %u kind %u index %u write %u name %s\n", i, m->id,
+                      m->kind, m->index, m->write, m->name, want[i].id, want[i].kind,
+                      want[i].index, want[i].write, want[i].name);
+               failed = 1;
+            }
+         }
+      }
+   }
+
+   if (!failed && nsets == 1) {
+      struct rwa_buffer *dest = rwa_buffer_create(device, layout[0].encoded_length, why,
+                                                   sizeof(why));
+      struct rwa_buffer *src = rwa_buffer_create(device, 16, why, sizeof(why));
+      if (!dest || !src) {
+         printf("argbuf-sparse: rwa_buffer_create: %s\n", why);
+         failed = 1;
+      } else {
+         if (rwa_argbuf_encode_buffer(dest, 0, 5, src, 0, why, sizeof(why)) != 0) {
+            printf("argbuf-sparse: encoding id 5 failed: %s\n", why);
+            failed = 1;
+         } else if (rwa_argbuf_encoded_members(dest, 0) != 1) {
+            printf("argbuf-sparse: id 5 encoded, and rwa_argbuf_encoded_members says %u\n",
+                   rwa_argbuf_encoded_members(dest, 0));
+            failed = 1;
+         }
+         why[0] = 0;
+         if (rwa_argbuf_encode_buffer(dest, 0, 6, src, 0, why, sizeof(why)) == 0) {
+            printf("argbuf-sparse: encoding id 6 succeeded in a 48-byte buffer, which is "
+                   "past its encodedLength\n");
+            failed = 1;
+         }
+      }
+      if (dest)
+         rwa_buffer_destroy(dest);
+      if (src)
+         rwa_buffer_destroy(src);
+   }
+
+   if (!failed)
+      printf("argbuf-sparse: ids 0, 1, 2, 5 -- encodedLength 48, alignment 8, 4 members; "
+             "id 5 recorded and id 6 refused\n");
+   rwa_device_close(device);
+   free(lib.bytes);
+   return failed ? 1 : 0;
+}
+
+/*
  * --draw-argbuf: the same picture through an argument buffer as through direct
  * arguments, and a NAMED DIFFERENT picture for every record that is deliberately wrong.
  *
@@ -6830,6 +6935,17 @@ main(int argc, char **argv)
          return 2;
       }
       return run_argbufs(argv[2], argc > 3 ? argv[3] : NULL);
+   }
+
+   /* --argbuf-sparse: an argument-buffer set whose declared ids have a gap must yield
+    * Metal's encodedLength over the highest id, and encode at the sparse id.
+    */
+   if (argc >= 2 && !strcmp(argv[1], "--argbuf-sparse")) {
+      if (argc < 3) {
+         fprintf(stderr, "usage: air_metal_test --argbuf-sparse FILE.bc\n");
+         return 2;
+      }
+      return run_argbuf_sparse(argv[2]);
    }
 
    /* --draw-argbuf is the runtime half of docs/air.md 8.2: the same picture through an

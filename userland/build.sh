@@ -1169,6 +1169,11 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 	# the local Files provider's root; /private/var is a fresh ramfs, so make it on every boot.
 	grep -q '	/private/var/mobile/Documents$' root/etc/var.skel ||
 		printf 'd\t755\t501\t501\t/private/var/mobile/Documents\n' >> root/etc/var.skel
+	# ScreenTimeAgent's Core Data store (RMAdminStore-Local.sqlite lives in com.apple.remotemanagementd): without the
+	# directory addPersistentStore fails with NSCocoaErrorDomain 512 ("Failed to create file; code = 2") every ~3 s,
+	# and Settings' Screen Time pane hangs until the 0x8badf00d watchdog ends Preferences. Fresh ramfs, so every boot.
+	grep -q '	/private/var/mobile/Library/Application Support/com.apple.remotemanagementd$' root/etc/var.skel ||
+		printf 'd\t755\t501\t501\t/private/var/mobile/Library/Application Support/com.apple.remotemanagementd\n' >> root/etc/var.skel
 	# Metal's compiled shader stages (HakiosMetalCA.m: HM_CACHE_DIR): in /var/db so that var_store keeps them (it
 	# leaves tmp out), open to every user like tmp, since the window server may not be root
 	printf 'd\t1777\t0\t0\t/private/var/db/hakios-metal-cache\n' >> root/etc/var.skel

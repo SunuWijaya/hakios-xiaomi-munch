@@ -420,10 +420,12 @@ struct rwa_argbuf_member {
  * what it needs: the application calls -newBufferWithLength:encodedLength and then
  * encodes at multiples of it, so a number of ours that was too small would have the
  * application overlapping its own encodings, and one too large would waste memory in a
- * way that is invisible until something runs out. They are 8 bytes per member the set
- * DECLARES -- used or not, which is why the member list below is never compacted -- and
- * 8 bytes, which is what `air.arg_type_size` and `air.arg_type_align_size` say in the
- * metadata of every one of Resident Evil 4's 7 857 sets (docs/air.md 8.2.1).
+ * way that is invisible until something runs out. They are 8 bytes per id slot through
+ * the highest id the set DECLARES -- used or not, which is why the member list below is
+ * never compacted -- i.e. 8 x (highest id + 1). For dense sets that is 8 bytes per
+ * member, which is what `air.arg_type_size` and `air.arg_type_align_size` say in the
+ * metadata of every one of Resident Evil 4's 7 857 sets (docs/air.md 8.2.1); a set with
+ * a gap in its ids is longer by the slots in the gap.
  */
 struct rwa_argbuf_layout {
 	unsigned metal_index;      /* the [[buffer(n)]] the SET is bound at */
@@ -445,10 +447,11 @@ struct rwa_argbuf_layout {
  *
  * REFUSED BY NAME here rather than at the draw, because each would otherwise be a
  * length the application allocates against: a set with more members than this library
- * records; two sets at one Metal buffer index; a member whose id is past the number of
- * members the set declares (Apple's encodedLength is over the highest id, and a set with
- * a gap in its ids would be allocated too short); and anything the module cannot be
- * translated at all for, with the sentence rwa_compute_create would give.
+ * records; two sets at one Metal buffer index; two members of a set with the same id
+ * (one encoding slot cannot hold both); and anything the module cannot be
+ * translated at all for, with the sentence rwa_compute_create would give. A set whose
+ * ids have gaps is not refused: its encodedLength is over its highest id, so the
+ * application allocates enough for every slot.
  */
 int rwa_module_argbufs(struct rwa_device *device, const void *bitcode, size_t size,
 		       const char *entry, struct rwa_argbuf_layout *out, unsigned max,

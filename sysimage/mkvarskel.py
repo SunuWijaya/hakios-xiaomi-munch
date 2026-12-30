@@ -33,6 +33,9 @@ EXTRA = [   # path, mode, uid, gid
     ('/private/var/mobile/Library/Caches', 0o755, 501, 501),
     ('/private/var/mobile/Library/Preferences', 0o755, 501, 501),
     ('/private/var/mobile/Library/Logs', 0o755, 501, 501),
+    # ScreenTimeAgent's Core Data store (RMAdminStore-Local.sqlite); without the directory addPersistentStore fails
+    # with NSCocoaErrorDomain 512, and Settings' Screen Time pane hangs until the watchdog ends Preferences.
+    ('/private/var/mobile/Library/Application Support/com.apple.remotemanagementd', 0o755, 501, 501),
     # CommCenter (_wireless, 25) sets a SIM's carrier bundle up here: links, overrides, country bundles. Without
     # them the match ends in kSetupError and the APN stays empty (munch run 10, 2026-12-13).
     ('/private/var/mobile/Library/Carrier Bundles', 0o775, 25, 501),
