@@ -574,8 +574,9 @@ state_reply(NSString *name, const struct hk_cell_snapshot *state, unsigned slot,
 	    IS("needToLaunchSetUpeSIMWithCompletion:") || IS("supportsHydraWithCompletion:") ||
 	    IS("usingBootstrapDataServiceWithCompletion:") || IS("getSupportDynamicDataSimSwitch:") ||
 	    IS("getInternationalDataAccess:completion:") || IS("isNetworkSelectionMenuAvailable:completion:") ||
-	    IS("isTetheringEditingSupported:completion:") || IS("isAnyPlanTransferableFromThisDeviceWithCompletion:") ||
+	    IS("isAnyPlanTransferableFromThisDeviceWithCompletion:") ||
 	    IS("isAnyPlanOfTransferCapability:availableForThisDeviceWithCompletion:")) REPLY(@NO);
+	if (IS("isTetheringEditingSupported:completion:")) REPLY(@YES);
 	if (IS("copyCarrierBundleLocation:completion:") || IS("copyCarrierBundleVersion:completion:") ||
 	    IS("copyBundleIdentifier:bundleType:completion:") || IS("copyBundleLocation:bundleType:completion:") ||
 	    IS("copyBundleVersion:bundleType:completion:") || IS("copyCarrierBundleValue:key:bundleType:completion:") ||

@@ -14491,27 +14491,37 @@ static int
 mhi_bb_qmap_next(const uint8_t *frame, size_t length, size_t *at, uint8_t *mux,
     const uint8_t **payload, size_t *payload_length)
 {
-	size_t p, n, pad;
+	size_t header, n, p, pad;
 
 	if (!frame || !at || *at > length || length - *at < 4) {
 		return -1;
 	}
 	p = *at;
+	header = 4;
+	/* QMAPv5 checksum extension: bit 6 adds an 8-byte header whose payload follows the
+	 * base header. The modem may mark downlink checksums, but this interface leaves
+	 * transport checksums to the stack, so strip the header and pass the packet up. */
+	if (frame[p] & 0x40) {
+		if ((frame[p] & 0x80) || length - p < 8 || frame[p + 4] != 4) {
+			return -1;
+		}
+		header = 8;
+	}
 	pad = frame[p] & 0x3f;
 	n = ((size_t)frame[p + 2] << 8) | frame[p + 3];
-	if (!n || pad > n || n > length - p - 4) {
+	if (!n || pad > n || n > length - p - header) {
 		return -1;
 	}
 	if (mux) {
 		*mux = frame[p + 1];
 	}
 	if (payload) {
-		*payload = frame + p + 4;
+		*payload = frame + p + header;
 	}
 	if (payload_length) {
 		*payload_length = n - pad;
 	}
-	*at = p + 4 + n;
+	*at = p + header + n;
 	return 0;
 }
 
@@ -14549,7 +14559,7 @@ mhi_bb_data_poll(void)
 				mhi_bb_data_drop++;
 				break;
 			}
-			if (!(mhi_bb_rxdata[start] & 0xc0)) {
+			if (!(mhi_bb_rxdata[start] & 0x80)) {
 				if (munch_alt_bb_data_input(mux, ip, (uint32_t)n)) {
 					mhi_bb_data_rx++;
 				} else {

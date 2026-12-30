@@ -208,6 +208,7 @@ hakios_net_input_unit(unsigned unit, const uint8_t *frame, size_t length)
 	mbuf_pkthdr_setheader(packet, header);
 	mbuf_pkthdr_adjustlen(packet, -ETHER_HDR_LEN);
 	mbuf_setdata(packet, header + ETHER_HDR_LEN, length - ETHER_HDR_LEN);
+	mbuf_clear_csum_performed(packet);
 	bpf_tap_in(n->ifp, DLT_EN10MB, packet, header, ETHER_HDR_LEN);
 	n->count.received++;
 	n->count.received_bytes += length;

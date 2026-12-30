@@ -188,6 +188,10 @@ DARWIN_JOBS=${JOBS-"
 # (Count a QEMU run log with its duplicate lines removed: run-darwin.sh prints launchd's log twice.)
 # WIFID=0 leaves it out.
 [ "${WIFID-1}" != 0 ] && DARWIN_JOBS="$DARWIN_JOBS com.apple.wifid"
+# Mobile hotspot: Internet Sharing (misd) runs at boot, pfd brokers PF ioctls to /dev/pfm, and hostapd starts
+# on demand through its Mach service. Their stock plists are named here so --rest keeps RunAtLoad/MachServices
+# and does not drop hostapd with the rest of the wifi jobs.
+DARWIN_JOBS="$DARWIN_JOBS com.apple.MobileInternetSharing com.apple.pfd com.apple.wifi.hostapd"
 # Clock's alarm and timer daemon: named here so its stock plist keeps RunAtLoad and its
 # com.apple.alarm LaunchEvents instead of being reduced to an on-demand job by --rest (REST=1).
 # The Clock notification bundle is kept in system.apfs by sysimage/select-system.py.
