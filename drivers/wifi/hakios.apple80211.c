@@ -292,6 +292,7 @@ _Static_assert(sizeof(struct apple80211_rssi_changed) == 0xb4 && offsetof(struct
 #define RSSI_EVERY_SECONDS      5
 
 static const char interface_name[16] = "en0";   /* (drivers/net/hakios.net.c makes one interface, and that is its name) */
+static const char ap_interface_name[16] = "ap1";
 
 static LCK_GRP_DECLARE(apple80211_lock_group, "hakios-apple80211");
 static LCK_MTX_DECLARE(apple80211_lock, &apple80211_lock_group);
@@ -302,6 +303,11 @@ static bool join_pending;
 static bool assoc_told;                         /* event 9 has been posted for the 802.1X join under way (on association) */
 static uint8_t country[3];                      /* wifi_answers=1: the country code wifid set last (not told to the radio) */
 static bool country_set;
+static bool ap_active;                          /* SoftAP virtual interface ap1 state (ioctls 25/26/48/94/95) */
+static int32_t host_ap_mode;
+static int32_t ap_mode;
+static uint8_t ap_ie_list[1024];
+static uint32_t ap_ie_len;
 
 /*
  * wifi_answers=1  Take wifid's optional requests on Munch by default; 0 refuses them.
@@ -400,6 +406,7 @@ static int
 get(struct apple80211req *request)
 {
 	struct hakios_sta_state *state;
+	bool is_ap = memcmp(request->req_if_name, ap_interface_name, sizeof("ap1")) == 0;
 	int error = 0;
 
 	switch (request->req_type) {
@@ -437,9 +444,45 @@ get(struct apple80211req *request)
 
 		return give(request, &answer, sizeof(answer));
 	}
-	case 15:                                /* the mode: a station (APPLE80211_M_STA) */
-		request->req_val = 1;
+	case 15:                                /* the mode: STA (1) on en0, HOSTAP (4) on ap1 */
+		request->req_val = is_ap ? 4 : 1;
 		return 0;
+	case 25:                                /* HOST_AP_MODE */
+		lck_mtx_lock(&apple80211_lock);
+		request->req_val = host_ap_mode;
+		lck_mtx_unlock(&apple80211_lock);
+		return 0;
+	case 26:                                /* AP_MODE */
+		lck_mtx_lock(&apple80211_lock);
+		request->req_val = ap_mode;
+		lck_mtx_unlock(&apple80211_lock);
+		return 0;
+	case 48: {                              /* AP_IE_LIST */
+		uint32_t len;
+		uint8_t *copy;
+
+		lck_mtx_lock(&apple80211_lock);
+		len = ap_ie_len;
+		if (len == 0) {
+			lck_mtx_unlock(&apple80211_lock);
+			request->req_len = 0;
+			return 0;
+		}
+		lck_mtx_unlock(&apple80211_lock);
+		if ((copy = kalloc_data(sizeof(ap_ie_list), Z_WAITOK | Z_ZERO)) == NULL) {
+			return ENOMEM;
+		}
+		lck_mtx_lock(&apple80211_lock);
+		len = ap_ie_len;
+		memcpy(copy, ap_ie_list, len);
+		lck_mtx_unlock(&apple80211_lock);
+		error = give(request, copy, len);
+		if (error == 0) {
+			request->req_len = len;
+		}
+		kfree_data(copy, sizeof(ap_ie_list));
+		return error;
+	}
 	case 106: {
 		/*
 		 * (2026-12-06, W8) Boot-arg wifi_rssi_bounds=1 (default 0: refused, as before): the bounds wifid's auto-join
@@ -549,6 +592,16 @@ get(struct apple80211req *request)
 	}
 	default:
 		break;
+	}
+
+	if (is_ap) {
+		if (request->req_type == 13) {
+			lck_mtx_lock(&apple80211_lock);
+			request->req_val = ap_active ? 4 : 0;
+			lck_mtx_unlock(&apple80211_lock);
+			return 0;
+		}
+		return EOPNOTSUPP;
 	}
 
 	/*
@@ -851,6 +904,88 @@ set(const struct apple80211req *request, char *said, size_t said_size)
 	}
 	case 10:
 		return set_scan(request, said, said_size);
+	case 25:                                /* HOST_AP_MODE */
+		lck_mtx_lock(&apple80211_lock);
+		host_ap_mode = request->req_val != 0;
+		lck_mtx_unlock(&apple80211_lock);
+		snprintf(said, said_size, " (HOST_AP_MODE=%d)", request->req_val != 0);
+		return 0;
+	case 26:                                /* AP_MODE */
+		lck_mtx_lock(&apple80211_lock);
+		ap_mode = request->req_val;
+		lck_mtx_unlock(&apple80211_lock);
+		snprintf(said, said_size, " (AP_MODE=%d)", request->req_val);
+		return 0;
+	case 48: {                              /* AP_IE_LIST */
+		int error;
+
+		if (request->req_len > sizeof(ap_ie_list)) {
+			return EINVAL;
+		}
+		if (request->req_len == 0) {
+			lck_mtx_lock(&apple80211_lock);
+			ap_ie_len = 0;
+			lck_mtx_unlock(&apple80211_lock);
+			snprintf(said, said_size, " (AP_IE_LIST cleared)");
+			return 0;
+		}
+		uint8_t *tmp = kalloc_data(sizeof(ap_ie_list), Z_WAITOK | Z_ZERO);
+		if (tmp == NULL) {
+			return ENOMEM;
+		}
+		error = copyin(request->req_data, tmp, request->req_len);
+		if (error == 0) {
+			lck_mtx_lock(&apple80211_lock);
+			memcpy(ap_ie_list, tmp, request->req_len);
+			ap_ie_len = request->req_len;
+			lck_mtx_unlock(&apple80211_lock);
+			snprintf(said, said_size, " (AP_IE_LIST %u bytes)", request->req_len);
+		}
+		kfree_data(tmp, sizeof(ap_ie_list));
+		return error;
+	}
+	case 94: {                              /* VIRTUAL_IF_CREATE */
+		uint8_t raw[32] = { 0 };
+		uint8_t mac[6] = { 0 };
+		bool mac_set = false;
+
+		if (request->req_len > 0 && request->req_data != USER_ADDR_NULL) {
+			size_t n = request->req_len < sizeof(raw) ? request->req_len : sizeof(raw);
+			if (copyin(request->req_data, raw, n) == 0 && n >= 10) {
+				memcpy(mac, &raw[4], sizeof(mac));
+				for (unsigned i = 0; i < 6; i++) {
+					mac_set |= mac[i] != 0;
+				}
+			}
+		}
+		if (!mac_set && hakios_sta_address(mac)) {
+			mac[0] |= 0x02;
+			mac[5] ^= 0x01;
+		}
+		if (!hakios_net_ap_register(mac)) {
+			return ENXIO;
+		}
+		lck_mtx_lock(&apple80211_lock);
+		ap_active = true;
+		host_ap_mode = 1;
+		if (ap_mode == 0) {
+			ap_mode = 1;
+		}
+		lck_mtx_unlock(&apple80211_lock);
+		hakios_net_ap_set_up(true);
+		snprintf(said, said_size, " (VIRTUAL_IF_CREATE ap1)");
+		return 0;
+	}
+	case 95:                                /* VIRTUAL_IF_DELETE */
+		lck_mtx_lock(&apple80211_lock);
+		ap_active = false;
+		host_ap_mode = 0;
+		ap_mode = 0;
+		ap_ie_len = 0;
+		lck_mtx_unlock(&apple80211_lock);
+		hakios_net_ap_set_up(false);
+		snprintf(said, said_size, " (VIRTUAL_IF_DELETE ap1)");
+		return 0;
 	case 383:                               /* wifi_answers=1: SET_PROPERTY, taken (nothing to do with it here) */
 		return answers() ? 0 : EOPNOTSUPP;
 	case 51: {                              /* wifi_answers=1: COUNTRY_CODE, 8 bytes: a version word, then the code's */
@@ -1287,7 +1422,8 @@ hakios_apple80211_ioctl(u_long command, void *data)
 		return EOPNOTSUPP;
 	}
 	if (hakios_sta_settings()) {
-		if (memcmp(request->req_if_name, interface_name, sizeof("en0")) != 0) {
+		if (memcmp(request->req_if_name, interface_name, sizeof("en0")) != 0 &&
+		    memcmp(request->req_if_name, ap_interface_name, sizeof("ap1")) != 0) {
 			return ENXIO;
 		}
 		if (request->req_len != 0 && request->req_data == USER_ADDR_NULL) {

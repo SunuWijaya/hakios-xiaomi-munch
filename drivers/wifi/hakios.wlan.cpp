@@ -41,6 +41,8 @@
 #include <libkern/c++/OSNumber.h>
 
 extern "C" void HakiosWLANStart(const char * interface, const uint8_t * address);
+extern "C" void HakiosWLANAPStart(const char * interface, const uint8_t * address);
+extern "C" void HakiosWLANAPStop(void);
 
 class IONetworkController : public IOService
 {
@@ -111,6 +113,9 @@ publish(IOService * service, IOService * provider, const char * name)
 	return service;
 }
 
+static IO80211Controller * wlan_controller;
+static HakiosWLAN * wlan_ap;
+
 /* Once, when the interface of a radio exists. */
 void
 HakiosWLANStart(const char * interface, const uint8_t * address)
@@ -147,6 +152,7 @@ HakiosWLANStart(const char * interface, const uint8_t * address)
 		IOLog("HakiosWLAN: the controller did not start\n");
 		return;
 	}
+	wlan_controller = controller;
 
 	wlan->setProperty("IOInterfaceName", interface);
 	wlan->setProperty("BSD Name", interface);
@@ -167,5 +173,62 @@ HakiosWLANStart(const char * interface, const uint8_t * address)
 	} else {
 		wlan->release();
 	}
-	controller->release();
+}
+
+/* Publish the virtual SoftAP interface (ap1) under the existing controller. */
+void
+HakiosWLANAPStart(const char * interface, const uint8_t * address)
+{
+	IOService * parent = wlan_controller != NULL ? (IOService *) wlan_controller : IOService::getPlatform();
+	HakiosWLAN * ap;
+	OSData * mac;
+	OSNumber * number;
+
+	if (parent == NULL || interface == NULL) {
+		return;
+	}
+	if (wlan_ap != NULL) {
+		if (address != NULL && (mac = OSData::withBytes(address, 6)) != NULL) {
+			wlan_ap->setProperty("IOMACAddress", mac);
+			mac->release();
+		}
+		return;
+	}
+	ap = OSTypeAlloc(HakiosWLAN);
+	if (ap == NULL || !ap->init()) {
+		OSSafeReleaseNULL(ap);
+		IOLog("HakiosWLAN: cannot create AP service\n");
+		return;
+	}
+	ap->setProperty("IOInterfaceName", interface);
+	ap->setProperty("BSD Name", interface);
+	ap->setProperty("IOInterfaceNamePrefix", "ap");
+	if (address != NULL && (mac = OSData::withBytes(address, 6)) != NULL) {
+		ap->setProperty("IOMACAddress", mac);
+		mac->release();
+	}
+	if ((number = OSNumber::withNumber(6ULL, 32)) != NULL) {        /* IFT_ETHER */
+		ap->setProperty("IOInterfaceType", number);
+		number->release();
+	}
+	if ((number = OSNumber::withNumber(1ULL, 32)) != NULL) {
+		ap->setProperty("IOInterfaceUnit", number);
+		number->release();
+	}
+	ap->setProperty("IOBuiltin", true);
+	ap->setProperty("IOPrimaryInterface", false);
+	ap->setProperty("IO80211InterfaceRole", "AP");
+	if (publish(ap, parent, "HakiosWLANAP") == NULL) {
+		IOLog("HakiosWLAN: the AP service did not start\n");
+	} else {
+		wlan_ap = ap;
+	}
+}
+
+void
+HakiosWLANAPStop(void)
+{
+	if (wlan_ap != NULL) {
+		IOLog("HakiosWLAN: AP interface stopped\n");
+	}
 }

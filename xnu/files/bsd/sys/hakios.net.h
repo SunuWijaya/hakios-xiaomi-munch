@@ -61,6 +61,10 @@ void hakios_net_link_state_unit(unsigned unit, bool up);
 void hakios_net_init(void);            /* the links there are: each looks for its hardware (or its boot-arg) */
 /* an Apple80211 request (SIOCGA80211, SIOCSA80211) for the interface of a radio: hakios.apple80211.c */
 errno_t hakios_apple80211_ioctl(u_long command, void *data);
+/* virtual SoftAP interface (ap1) lifecycle: hakios.net.c */
+bool hakios_net_ap_register(const uint8_t *address);
+void hakios_net_ap_set_up(bool up);
+void hakios_net_ap_input(const uint8_t *frame, size_t length);
 void hakios_virtio_net_init(void);     /* boot-arg virtio_net=1: QEMU's virtio network device */
 #endif /* KERNEL */
 
