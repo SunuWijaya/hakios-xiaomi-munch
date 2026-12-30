@@ -33,6 +33,17 @@
 
 extern void thread_set_thread_name(thread_t thread, const char *name);
 
+/* (memory that held a passphrase, cleared so that the compiler cannot leave it out: the kernel has no explicit_bzero) */
+static void
+wipe(void *memory, size_t length)
+{
+	volatile uint8_t *p = memory;
+
+	while (length-- != 0) {
+		*p++ = 0;
+	}
+}
+
 #define HEARD_MOST      128
 #define CHANNELS_MOST   96
 
@@ -47,6 +58,9 @@ static bool sta_on;                             /* the radio's power, as last as
 
 /* what has been asked for and not begun */
 static bool asked_power, asked_power_on, asked_scan, asked_join, asked_leave;
+static bool asked_ap, asked_ap_on;              /* the hotspot on (with asked_ap_what) or off */
+static struct hakios_sta_ap asked_ap_what;
+static bool ap_running;                         /* the radio is an access point */
 static bool asked_power_off;                   /* finish an accepted off even if an on follows it */
 static bool asked_join_report;                  /* a caller is waiting for this association */
 static uint64_t intent, active_join_intent;
@@ -192,16 +206,18 @@ sta_runs(__unused void *parameter, __unused wait_result_t result)
 {
 	static struct hakios_sta_scan scan;
 	static struct hakios_sta_join join;
+	static struct hakios_sta_ap ap;
 
 	for (;;) {
 		const struct hakios_sta_ops *ops;
 		bool power = false, power_on = false, leave = false, do_join = false, do_scan = false, was_standing = false;
+		bool do_ap = false, ap_on = false;
 		bool report_join = false, settings = hakios_sta_settings();
 		uint64_t this_intent;
 		int error = 0;
 
 		lck_mtx_lock(&sta_lock);
-		while (sta_ops == NULL || !(asked_power || asked_leave || asked_join || asked_scan)) {
+		while (sta_ops == NULL || !(asked_power || asked_leave || asked_join || asked_scan || asked_ap)) {
 			if (retry_at != 0 && sta_ops != NULL) {
 				if (mach_absolute_time() >= retry_at) {
 					/* (the standing network again: nobody has asked for anything meanwhile) */
@@ -221,7 +237,13 @@ sta_runs(__unused void *parameter, __unused wait_result_t result)
 		ops = sta_ops;
 		this_intent = intent;
 		/* one thing at a time, in the order that makes sense when several wait */
-		if (asked_power) {
+		if (asked_ap) {
+			do_ap = true;
+			ap_on = asked_ap_on;
+			ap = asked_ap_what;
+			wipe(&asked_ap_what, sizeof(asked_ap_what));
+			asked_ap = false;
+		} else if (asked_power) {
 			power = true;
 			power_on = asked_power_on && !asked_power_off;
 			asked_power = asked_power_off && asked_power_on;
@@ -247,7 +269,24 @@ sta_runs(__unused void *parameter, __unused wait_result_t result)
 		sta_calls = true;
 		lck_mtx_unlock(&sta_lock);
 
-		if (power) {
+		if (do_ap) {
+			if (ops->ap == NULL) {
+				error = ENOTSUP;
+			} else {
+				error = ops->ap(ap_on ? &ap : NULL);
+			}
+			wipe(&ap, sizeof(ap));
+			lck_mtx_lock(&sta_lock);
+			ap_running = ap_on && error == 0;
+			/* the hotspot off: the radio a station again, and the standing network joined */
+			if (!ap_on && sta_on && standing.ssid_length != 0 && !asked_join && !asked_leave && !asked_power) {
+				asked_power = true;
+				asked_power_on = true;
+			}
+			lck_mtx_unlock(&sta_lock);
+			hakios_wifi_tell(ap_on ? (error == 0 ? "wifi: the hotspot is on\n" : "wifi: the hotspot did not start\n") :
+			    "wifi: the hotspot is off\n");
+		} else if (power) {
 			struct hakios_sta_state *state = kalloc_data(sizeof(*state), Z_WAITOK | Z_ZERO);
 			bool was_joined = false;
 
@@ -270,7 +309,7 @@ sta_runs(__unused void *parameter, __unused wait_result_t result)
 					sta_on = !power_on;
 				}
 			}
-			if (error == 0 && power_on && standing.ssid_length != 0 && !asked_join &&
+			if (error == 0 && power_on && standing.ssid_length != 0 && !asked_join && !ap_running &&
 			    (!settings || (sta_on && this_intent == intent))) {
 				asked_join_what = standing;
 				asked_join = true;
@@ -449,6 +488,8 @@ hakios_sta_attach(const struct hakios_sta_ops *ops)
 		lck_mtx_lock(&sta_lock);
 		sta_ops = NULL;
 		asked_power = asked_scan = asked_join = asked_leave = false;
+		asked_ap = asked_ap_on = ap_running = false;
+		wipe(&asked_ap_what, sizeof(asked_ap_what));
 		asked_power_off = asked_join_report = false;
 		if (hakios_sta_settings()) {
 			join_intent_changed(false);
@@ -525,7 +566,7 @@ hakios_sta_asked(void)
 	bool asked;
 
 	lck_mtx_lock(&sta_lock);
-	asked = sta_ops == NULL || asked_power || asked_leave || asked_join ||
+	asked = sta_ops == NULL || asked_power || asked_leave || asked_join || asked_ap ||
 	    (active_join_intent != 0 && active_join_intent != intent);
 	lck_mtx_unlock(&sta_lock);
 	return asked;
@@ -577,7 +618,7 @@ hakios_sta_busy(void)
 	bool busy;
 
 	lck_mtx_lock(&sta_lock);
-	busy = sta_ops != NULL && (sta_calls || asked_power || asked_leave || asked_join || asked_scan);
+	busy = sta_ops != NULL && (sta_calls || asked_power || asked_leave || asked_join || asked_scan || asked_ap);
 	lck_mtx_unlock(&sta_lock);
 	return busy;
 }
@@ -601,6 +642,11 @@ hakios_sta_ask_power(bool on)
 	asked_power_on = on;
 	retry_blocked = false;
 	if (!on) {
+		if (ap_running || asked_ap_on) {
+			asked_ap = true;
+			asked_ap_on = false;
+			wipe(&asked_ap_what, sizeof(asked_ap_what));
+		}
 		asked_scan = asked_join = asked_leave = false;
 		if (settings) {
 			asked_power_off = true;
@@ -700,6 +746,11 @@ hakios_sta_ask_join(const struct hakios_sta_join *what)
 	asked_join = true;
 	asked_join_report = settings;
 	asked_leave = false;
+	if (ap_running || asked_ap_on) {
+		asked_ap = true;
+		asked_ap_on = false;
+		wipe(&asked_ap_what, sizeof(asked_ap_what));
+	}
 	retry_blocked = false;
 	retry_at = 0;
 	lck_mtx_unlock(&sta_lock);
@@ -718,6 +769,11 @@ hakios_sta_ask_leave(void)
 	asked_leave = true;
 	asked_join = false;
 	asked_join_report = false;
+	if (ap_running || asked_ap_on) {
+		asked_ap = true;
+		asked_ap_on = false;
+		wipe(&asked_ap_what, sizeof(asked_ap_what));
+	}
 	memset_s(&asked_join_what, sizeof(asked_join_what), 0, sizeof(asked_join_what));
 	memset_s(&fallback, sizeof(fallback), 0, sizeof(fallback));
 	if (hakios_sta_settings()) {
@@ -728,6 +784,33 @@ hakios_sta_ask_leave(void)
 	}
 	retry_blocked = true;                   /* (left on purpose: not joined again until asked) */
 	retry_at = 0;
+	lck_mtx_unlock(&sta_lock);
+	thread_wakeup((event_t)&sta_ops);
+	return 0;
+}
+
+/*
+ * The hotspot: the radio an access point (what: its name, passphrase, channel), or a station again (NULL). While it is
+ * one, scans and joins are refused (EBUSY) and the standing network is not joined; turned off, the radio comes up as a
+ * station and joins it again.
+ */
+int
+hakios_sta_ask_ap(const struct hakios_sta_ap *what)
+{
+	lck_mtx_lock(&sta_lock);
+	if (sta_ops == NULL) {
+		lck_mtx_unlock(&sta_lock);
+		return ENXIO;
+	}
+	asked_ap = true;
+	asked_ap_on = what != NULL;
+	if (what != NULL) {
+		asked_ap_what = *what;
+	} else {
+		wipe(&asked_ap_what, sizeof(asked_ap_what));
+	}
+	asked_join = asked_scan = false;
+	memset_s(&asked_join_what, sizeof(asked_join_what), 0, sizeof(asked_join_what));
 	lck_mtx_unlock(&sta_lock);
 	thread_wakeup((event_t)&sta_ops);
 	return 0;

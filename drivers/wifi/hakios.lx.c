@@ -379,6 +379,20 @@ lx_os_net_input(const unsigned char *frame, unsigned long length)
 	}
 }
 
+void
+lx_os_ap_link(int up)
+{
+	hakios_net_ap_set_up(up != 0);
+}
+
+void
+lx_os_ap_input(const unsigned char *frame, unsigned long length)
+{
+	if (length <= HAKIOS_NET_FRAME_MAX) {
+		hakios_net_ap_input(frame, length);
+	}
+}
+
 /* ---- the radio's interrupts ------------------------------------------------------------------------------- */
 
 extern kern_return_t gic_v3_spi_attach(uint32_t intid, bool edge, void (*handler)(void *context, uint32_t intid), void *context);
@@ -591,6 +605,12 @@ lx_transmit(__unused const unsigned char *frame, __unused unsigned long length)
 	return ENXIO;
 }
 
+__attribute__((weak)) int
+lx_ap_transmit(__unused const unsigned char *frame, __unused unsigned long length)
+{
+	return ENXIO;
+}
+
 __attribute__((weak)) void
 lx_bus_kick(void)
 {
@@ -618,4 +638,10 @@ int
 hakios_lx_prepare(void)
 {
 	return lx_prepare();
+}
+
+int
+hakios_lx_ap_transmit(const unsigned char *frame, unsigned long length)
+{
+	return lx_ap_transmit(frame, length);
 }

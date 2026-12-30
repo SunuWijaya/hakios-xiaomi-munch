@@ -71,6 +71,9 @@ int	 lx_os_network(unsigned char *name, unsigned *name_length, unsigned char *pa
 void	 lx_os_net_attach(const unsigned char *address);	/* there is a radio, and this is its address */
 void	 lx_os_net_link(int up);				/* frames can pass now (a network is joined) / no longer */
 void	 lx_os_net_input(const unsigned char *frame, unsigned long length);	/* an Ethernet frame has arrived */
+/* the access point's interface ap1: its link and the frames it gives the stack, and TX from the stack */
+void	 lx_os_ap_link(int up);
+void	 lx_os_ap_input(const unsigned char *frame, unsigned long length);
 
 /*
  * ---- the radio's interrupts (wifi_irq=1). The radio raises one by writing a number to an address
@@ -103,6 +106,7 @@ int	 lx_os_station_asked(void);				/* a leave, new join, power change or detach 
 int	 lx_start(void);
 void	 lx_stop(void);
 int	 lx_transmit(const unsigned char *frame, unsigned long length);
+int	 lx_ap_transmit(const unsigned char *frame, unsigned long length);	/* an Ethernet frame from ap1 to a station */
 /* A transport worker in thread context can wake the Wi-Fi ring poller. */
 void	 lx_bus_kick(void);
 int	 lx_station_ps(int on);

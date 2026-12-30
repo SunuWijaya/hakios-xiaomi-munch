@@ -16,6 +16,7 @@
  */
 #include <sys/hakios.idle.h>
 #include <kern/clock.h>
+#include <kern/kalloc.h>
 #include <kern/locks.h>
 #include <kern/thread.h>
 #include <libkern/libkern.h>
@@ -39,6 +40,7 @@
 extern void HakiosWLANStart(const char *interface, const uint8_t *address);  /* drivers/wifi/hakios.wlan.cpp */
 extern void HakiosWLANAPStart(const char *interface, const uint8_t *address);
 extern void HakiosWLANAPStop(void);
+extern int hakios_lx_ap_transmit(const uint8_t *frame, size_t length);  /* drivers/wifi/hakios.lx.c */
 extern void thread_set_thread_name(thread_t thread, const char *name);
 
 static LCK_GRP_DECLARE(net_lck_grp, "hakios-net");
@@ -466,8 +468,28 @@ hakios_net_attach(const struct hakios_net_link *link)
 static errno_t
 ap_output(ifnet_t ifp, mbuf_t packet)
 {
-	/* Milestone 3 (ath11k NL80211_IFTYPE_AP) will hook TX here. */
-	ifnet_stat_increment_out(ifp, 0, 0, 1);
+	size_t length = mbuf_pkthdr_len(packet);
+	uint8_t *frame = NULL;
+	bool up;
+	int error = ENETDOWN;
+
+	lck_mtx_lock(&ap_lock);
+	up = ap_up;
+	lck_mtx_unlock(&ap_lock);
+	if (up && length >= ETHER_HDR_LEN && length <= HAKIOS_NET_FRAME_MAX) {
+		frame = kalloc_data(length, Z_WAITOK);
+		if (frame != NULL) {
+			if (mbuf_copydata(packet, 0, length, frame) == 0) {
+				error = hakios_lx_ap_transmit(frame, length);
+			}
+			kfree_data(frame, length);
+		}
+	}
+	if (error == 0) {
+		ifnet_stat_increment_out(ifp, 1, (uint32_t)length, 0);
+	} else {
+		ifnet_stat_increment_out(ifp, 0, 0, 1);
+	}
 	mbuf_freem(packet);
 	return 0;
 }
