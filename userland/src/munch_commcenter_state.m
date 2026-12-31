@@ -1231,6 +1231,36 @@ static void start_signal_notifications(id self, SEL name)
     });
 }
 
+/* Tethering hooks for the stock CommCenter path (munch_modem_impl=2). The
+ * rest of the state bridge below belongs to the kernel-booted modem path;
+ * native ABM reports subscriptions/data itself, but still has no carrier
+ * bundle for the X55 SIM, so misd sees tethering unsupported. */
+void munch_commcenter_install_tethering_bridge(void)
+{
+    Class client = NSClassFromString(@"CTXPCClientHandler");
+    Method tethering = class_getInstanceMethod(client, sel_registerName("getTetheringStatus:connectionType:"));
+    if (tethering && method_getNumberOfArguments(tethering) == 4 &&
+        strstr(method_getTypeEncoding(tethering), "@?")) {
+        cc_log("Munch CC state: tethering status method %.80s\n", method_getTypeEncoding(tethering));
+        original_tethering_status = (void (*)(id, SEL, Result, int))method_setImplementation(tethering,
+            (IMP)report_tethering_status);
+    } else {
+        cc_log("Munch CC state: tethering status method %s\n", tethering ? method_getTypeEncoding(tethering) : "(none)");
+    }
+    Method packet_context = class_getInstanceMethod(client,
+        sel_registerName("setPacketContextActiveByServiceType:connectionType:active:completion:"));
+    if (packet_context && method_getNumberOfArguments(packet_context) == 6 &&
+        strstr(method_getTypeEncoding(packet_context), "@?")) {
+        cc_log("Munch CC state: setPacketContext method %.80s\n", method_getTypeEncoding(packet_context));
+        original_set_packet_context = (void (*)(id, SEL, id, int, BOOL, ErrorResult))method_setImplementation(
+            packet_context, (IMP)report_set_packet_context);
+    } else {
+        cc_log("Munch CC state: setPacketContext method %s\n",
+            packet_context ? method_getTypeEncoding(packet_context) : "(none)");
+    }
+    cc_log("Munch CC state: tethering compatibility hooks installed\n");
+}
+
 void munch_commcenter_install_state_bridge(void)
 {
     Class server = NSClassFromString(@"CTXPCServer");
@@ -1306,26 +1336,7 @@ void munch_commcenter_install_state_bridge(void)
     } else {
         cc_log("Munch CC state: dual SIM capability method %s\n", dual ? method_getTypeEncoding(dual) : "(none)");
     }
-    Method tethering = class_getInstanceMethod(client, sel_registerName("getTetheringStatus:connectionType:"));
-    if (tethering && method_getNumberOfArguments(tethering) == 4 &&
-        strstr(method_getTypeEncoding(tethering), "@?")) {
-        cc_log("Munch CC state: tethering status method %.80s\n", method_getTypeEncoding(tethering));
-        original_tethering_status = (void (*)(id, SEL, Result, int))method_setImplementation(tethering,
-            (IMP)report_tethering_status);
-    } else {
-        cc_log("Munch CC state: tethering status method %s\n", tethering ? method_getTypeEncoding(tethering) : "(none)");
-    }
-    Method packet_context = class_getInstanceMethod(client,
-        sel_registerName("setPacketContextActiveByServiceType:connectionType:active:completion:"));
-    if (packet_context && method_getNumberOfArguments(packet_context) == 6 &&
-        strstr(method_getTypeEncoding(packet_context), "@?")) {
-        cc_log("Munch CC state: setPacketContext method %.80s\n", method_getTypeEncoding(packet_context));
-        original_set_packet_context = (void (*)(id, SEL, id, int, BOOL, ErrorResult))method_setImplementation(
-            packet_context, (IMP)report_set_packet_context);
-    } else {
-        cc_log("Munch CC state: setPacketContext method %s\n",
-            packet_context ? method_getTypeEncoding(packet_context) : "(none)");
-    }
+    munch_commcenter_install_tethering_bridge();
     Class telephony_provider = NSClassFromString(@"TelephonyProviderDelegate");
     Method mmi = class_getInstanceMethod(telephony_provider, sel_registerName("provider:performSendMMIOrUSSDCodeAction:"));
     if (mmi && !strcmp(method_getTypeEncoding(mmi), "v32@0:8@16@24")) {

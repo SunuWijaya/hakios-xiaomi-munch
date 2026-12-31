@@ -42,6 +42,7 @@
 #include <unistd.h>
 
 void munch_commcenter_install_state_bridge(void);
+void munch_commcenter_install_tethering_bridge(void);
 void munch_commcenter_install_trace(void);
 
 static io_service_t copy_sdx55_service(void)
@@ -252,7 +253,12 @@ __attribute__((constructor)) static void attach_sdx55(void)
     bool native_pci = sysctlbyname("kern.hakios.munch_modem_impl", &implementation,
         &size, NULL, 0) == 0 && size == sizeof(implementation) && implementation == 2;
     wait_for_modem(native_pci);
-    if (native_pci) return; /* Stock ABM owns PCI, QMUX and its subscription/PDP state. */
+    if (native_pci) { /* Stock ABM owns PCI, QMUX and its subscription/PDP state; only add tethering compatibility. */
+        munch_commcenter_install_tethering_bridge();
+        munch_commcenter_install_trace();
+        munch_commcenter_console("Munch CC state: native ABM tethering bridge ready\n");
+        return;
+    }
 
     /* AppleBasebandManager opens this implementation dynamically after main. */
     void *abm = dlopen("/usr/lib/libBasebandManager.dylib", RTLD_LOCAL | RTLD_LAZY);
