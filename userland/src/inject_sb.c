@@ -2714,7 +2714,29 @@ hakios_springboard_init(void)
 	plain_vibrancy();
 	ui_lite();
 	wallpaper_cache();
-	status_bar_fallback_is_split();
+	{
+		char ipad_args[1024] = "";
+		size_t ipad_size = sizeof(ipad_args) - 1;
+		unsigned ipad_ui = 0, ipad_status = 0, ipad_dock = 0, ipad_medusa = 0, ipad_rotate = 0;
+
+		if (sysctlbyname("kern.bootargs", ipad_args, &ipad_size, NULL, 0) == 0) {
+			ipad_ui = boot_arg_number(ipad_args, "ipad_ui=");
+			ipad_status = boot_arg_number_default(ipad_args, "ipad_status=", ipad_ui ? 1 : 0);
+			ipad_dock = boot_arg_number_default(ipad_args, "ipad_dock=", ipad_ui ? 1 : 0);
+			ipad_medusa = boot_arg_number_default(ipad_args, "ipad_medusa=", ipad_ui ? 1 : 0);
+			ipad_rotate = boot_arg_number_default(ipad_args, "ipad_rotate=", (ipad_ui || ipad_dock) ? 1 : 0);
+		}
+		if (ipad_status == 0) {
+			status_bar_fallback_is_split();
+		} else {
+			say("hakios: SpringBoard: skipping split status bar override (ipad_status=%u)\n", ipad_status);
+		}
+		if (ipad_status || ipad_dock || ipad_medusa || ipad_rotate) {
+			if (dlopen("/redwood/lib/libhakios.ipad.dylib", RTLD_NOW) == NULL) {
+				say("hakios: ipad: could not load /redwood/lib/libhakios.ipad.dylib: %s\n", dlerror());
+			}
+		}
+	}
 	wallpaper_freeze();
 	original_lock_long_press = (void (*)(id, SEL, id))replace_method("SBLockHardwareButton", "longPress:", 0x1c4f6ab44UL,
 	    (IMP)lock_long_press);

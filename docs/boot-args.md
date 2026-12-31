@@ -61,6 +61,14 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `touch_skip_zero` | 0 | 1 ignores empty all-zero touch slots on replacement screens. |
 | `touch_dummy` | 3 | Override SPI dummy byte count in FT3658U report reads. |
 | `touch_read_ctrl` | 0xA0 | Override FT3658U report read control byte (0x80 reads without CRC). |
+| `ipad_ui` | 0 | 1 loads `libhakios.ipad.dylib` in SpringBoard for iPadOS 16.5 Status Bar, Floating Dock, Medusa (Split View & Slide Over), Home Screen rotation, and iPhone-only app guard without changing global device identity. |
+| `ipad_status` | `ipad_ui` | Status bar provider override: 0 off, 1 `_UIStatusBarVisualProvider_Pad`, 2 `_Pad_ForcedCellular`, 3 `_Pad_ForcedNoCell`. Skips `Split1080`/`Split1125` fallback when nonzero. |
+| `ipad_dock` | `ipad_ui` | 1 enables `SBFloatingDockController` Floating Dock. |
+| `ipad_medusa` | `ipad_ui` | 1 enables Medusa (`medusaCapabilities = 2`) with iPhone-only compatibility guard (`UIDeviceFamily = [1]` and protected apps stay full-screen). |
+| `ipad_rotate` | `ipad_ui \|\| ipad_dock` | 1 enables Home Screen UIKit rotation (style 2). |
+| `ipad_dock_inset_p` | 0 | Override portrait Home Screen bottom layout inset (points, 1–200) to avoid Floating Dock overlap. |
+| `ipad_dock_inset_l` | 0 | Override landscape Home Screen bottom layout inset (points, 1–200). |
+| `ipad_debug` | 0 | 1 logs hooked `20F66` addresses and app `UIDeviceFamily` classifications. |
 
 ## GPU and Metal
 

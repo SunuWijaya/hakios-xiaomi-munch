@@ -1,0 +1,772 @@
+/*
+ * libhakios.ipad.dylib: opt-in iPadOS 16.5 multitasking UI for SpringBoard.
+ *
+ * Loaded via dlopen() from libhakios.sb.dylib (userland/src/inject_sb.c) only
+ * when at least one ipad_* boot-arg is enabled:
+ *
+ *   ipad_ui=1          Enable Status Bar, Floating Dock, Medusa (Split View &
+ *                      Slide Over), Home Screen rotation, and iPhone-only guard.
+ *   ipad_status=0|1|2|3
+ *                      Override iPad status bar provider:
+ *                        0 = off (keep stock / Split provider)
+ *                        1 = _UIStatusBarVisualProvider_Pad
+ *                        2 = _UIStatusBarVisualProvider_Pad_ForcedCellular
+ *                        3 = _UIStatusBarVisualProvider_Pad_ForcedNoCell
+ *   ipad_dock=0|1      Override Floating Dock (SBFloatingDockController).
+ *   ipad_medusa=0|1    Override Medusa Split View & Slide Over (value 2).
+ *   ipad_rotate=0|1    Override Home Screen UIKit rotation (style 2).
+ *   ipad_dock_inset_p=N
+ *                      Override portrait bottom layout inset (points, optional).
+ *   ipad_dock_inset_l=N
+ *                      Override landscape bottom layout inset (points, optional).
+ *   ipad_debug=1       Log hooked selectors, policy decisions, and app classes.
+ *
+ * Optional user preferences plist:
+ *   /var/mobile/Library/Preferences/com.hakios.ipadui.plist
+ *     ForceFullScreen (array of bundle IDs)
+ *     AllowSplitView  (array of bundle IDs)
+ *     AllowSlideOver  (array of bundle IDs)
+ *     DockBottomInsetPortrait  (number)
+ *     DockBottomInsetLandscape (number)
+ *
+ * Design rules:
+ *   - Never modifies global MobileGestalt / DeviceClass / ProductType, so
+ *     Settings continues to identify the device as iPhone X and hardware/audio
+ *     paths remain untouched.
+ *   - Runs strictly inside SpringBoard; non-SpringBoard processes are clean.
+ *   - Every method replacement validates the exact unslid 20F66 (iPhone10,3)
+ *     address before patching. On mismatch it logs and leaves the method alone.
+ */
+#include <CoreFoundation/CoreFoundation.h>
+#include <mach-o/dyld.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
+#include <pthread.h>
+#include <stdarg.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/sysctl.h>
+#include <unistd.h>
+
+#include "gnss_bootargs.h"
+
+extern const void *_dyld_get_shared_cache_range(size_t *length);
+
+#define CACHE_BASE 0x180000000UL
+#define IPAD_PREFS_PATH "/var/mobile/Library/Preferences/com.hakios.ipadui.plist"
+
+/* Verified unslid method addresses from 20F66__iPhone10,3_6 dyld shared cache. */
+#define ADDR_SBPLATFORM_MEDUSA_CAP      0x1c4a11efcUL
+#define ADDR_SBPLATFORM_ROUND_PAD       0x1c4be4a48UL
+#define ADDR_FLOATING_DOCK_SUPPORTED    0x1c4a0b7e4UL
+#define ADDR_ICON_CTRL_DOCK_SUPPORTED   0x1c4bfbb00UL
+#define ADDR_SB_HOME_ROT_STYLE          0x1c4a0b640UL
+#define ADDR_SB_HOME_ROT_WANTS_UIKIT    0x1c4a0b620UL
+#define ADDR_SBSTATUSBAR_IOS_SUBCLASS   0x189ab487cUL
+#define ADDR_SBAPP_IS_MEDUSA_CAPABLE    0x1c4aa4e30UL
+#define ADDR_SBAPP_SUPPORTS_MULTIWIN    0x1c4d39948UL
+#define ADDR_SBAPPINFO_WANTS_FULLSCREEN 0x1c4a12010UL
+#define ADDR_SBAPPINFO_SUPPORTS_MW      0x1c4b89f18UL
+#define ADDR_GRID_PORTRAIT_INSETS       0x1c44d964cUL
+#define ADDR_GRID_LANDSCAPE_INSETS      0x1c4631f90UL
+
+typedef struct {
+	double top;
+	double left;
+	double bottom;
+	double right;
+} ipad_edge_insets_t;
+
+struct ipad_config {
+	unsigned master;
+	unsigned status_mode;
+	unsigned dock;
+	unsigned medusa;
+	unsigned rotate;
+	unsigned debug;
+	double dock_inset_portrait;
+	double dock_inset_landscape;
+};
+
+static uintptr_t cache_slide;
+static struct ipad_config g_cfg;
+
+static pthread_mutex_t g_policy_lock = PTHREAD_MUTEX_INITIALIZER;
+static CFMutableDictionaryRef g_family_cache;
+static CFArrayRef g_pref_force_full;
+static CFArrayRef g_pref_allow_split;
+static CFArrayRef g_pref_allow_slide;
+
+/* System / hardware apps kept in native iPhone X full-screen mode by default. */
+static const char *const k_protected_apps[] = {
+	"com.apple.Preferences",
+	"com.apple.mobilephone",
+	"com.apple.camera",
+	"com.apple.mobiletimer",
+	"com.apple.springboard",
+	"com.apple.calculator",
+	NULL,
+};
+
+static void
+say(const char *format, ...)
+{
+	char line[1024];
+	va_list ap;
+	int n;
+
+	va_start(ap, format);
+	n = vsnprintf(line, sizeof(line), format, ap);
+	va_end(ap);
+	if (n <= 0) {
+		return;
+	}
+	if (n > (int)sizeof(line) - 1) {
+		n = sizeof(line) - 1;
+	}
+	(void)write(2, line, (size_t)n);
+}
+
+static void
+dbg(const char *format, ...)
+{
+	if (!g_cfg.debug) {
+		return;
+	}
+	char line[1024];
+	va_list ap;
+	int n;
+
+	va_start(ap, format);
+	n = vsnprintf(line, sizeof(line), format, ap);
+	va_end(ap);
+	if (n <= 0) {
+		return;
+	}
+	if (n > (int)sizeof(line) - 1) {
+		n = sizeof(line) - 1;
+	}
+	(void)write(2, line, (size_t)n);
+}
+
+static IMP
+replace_method_checked(char kind, const char *class_name, const char *selector, uintptr_t expected, IMP replacement)
+{
+	Class cls = objc_getClass(class_name);
+	Method method = NULL;
+	IMP original = NULL;
+
+	if (cls != NULL) {
+		SEL sel = sel_registerName(selector);
+		method = kind == '+' ? class_getClassMethod(cls, sel) : class_getInstanceMethod(cls, sel);
+		original = method ? method_getImplementation(method) : NULL;
+	}
+	if (original == NULL || (uintptr_t)original != expected + cache_slide) {
+		say("hakios: ipad: %c[%s %s]: found %#lx, expected %#lx; left alone\n",
+		    kind, class_name, selector,
+		    original ? (uintptr_t)original - cache_slide : 0UL, expected);
+		return NULL;
+	}
+	method_setImplementation(method, replacement);
+	dbg("hakios: ipad: hooked %c[%s %s] (%#lx)\n", kind, class_name, selector, expected);
+	return original;
+}
+
+/* ---- Optional preferences plist ----------------------------------------------------------------- */
+
+static CFArrayRef
+copy_pref_array(CFDictionaryRef dict, CFStringRef key)
+{
+	CFTypeRef val = CFDictionaryGetValue(dict, key);
+	if (val != NULL && CFGetTypeID(val) == CFArrayGetTypeID()) {
+		CFRetain(val);
+		return (CFArrayRef)val;
+	}
+	return NULL;
+}
+
+static bool
+array_contains_cstr(CFArrayRef arr, const char *needle)
+{
+	if (arr == NULL || needle == NULL || needle[0] == '\0') {
+		return false;
+	}
+	CFIndex count = CFArrayGetCount(arr);
+	for (CFIndex i = 0; i < count; i++) {
+		CFTypeRef item = CFArrayGetValueAtIndex(arr, i);
+		char buf[256];
+		if (item != NULL && CFGetTypeID(item) == CFStringGetTypeID() &&
+		    CFStringGetCString((CFStringRef)item, buf, sizeof(buf), kCFStringEncodingUTF8) &&
+		    strcmp(buf, needle) == 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static void
+load_prefs_locked(void)
+{
+	FILE *fp = fopen(IPAD_PREFS_PATH, "rb");
+	if (fp == NULL) {
+		return;
+	}
+	(void)fseek(fp, 0, SEEK_END);
+	long len = ftell(fp);
+	if (len <= 0 || len > 65536) {
+		fclose(fp);
+		return;
+	}
+	(void)fseek(fp, 0, SEEK_SET);
+	uint8_t *buf = malloc((size_t)len);
+	if (buf == NULL) {
+		fclose(fp);
+		return;
+	}
+	size_t got = fread(buf, 1, (size_t)len, fp);
+	fclose(fp);
+	if (got != (size_t)len) {
+		free(buf);
+		return;
+	}
+	CFDataRef data = CFDataCreateWithBytesNoCopy(kCFAllocatorDefault, buf, (CFIndex)len, kCFAllocatorMalloc);
+	if (data == NULL) {
+		free(buf);
+		return;
+	}
+	CFPropertyListRef plist = CFPropertyListCreateWithData(kCFAllocatorDefault, data, kCFPropertyListImmutable, NULL, NULL);
+	CFRelease(data);
+	if (plist == NULL || CFGetTypeID(plist) != CFDictionaryGetTypeID()) {
+		if (plist != NULL) {
+			CFRelease(plist);
+		}
+		return;
+	}
+	CFDictionaryRef dict = (CFDictionaryRef)plist;
+	g_pref_force_full = copy_pref_array(dict, CFSTR("ForceFullScreen"));
+	g_pref_allow_split = copy_pref_array(dict, CFSTR("AllowSplitView"));
+	g_pref_allow_slide = copy_pref_array(dict, CFSTR("AllowSlideOver"));
+
+	CFTypeRef p_in = CFDictionaryGetValue(dict, CFSTR("DockBottomInsetPortrait"));
+	if (p_in != NULL && CFGetTypeID(p_in) == CFNumberGetTypeID() && g_cfg.dock_inset_portrait <= 0) {
+		double v = 0;
+		if (CFNumberGetValue((CFNumberRef)p_in, kCFNumberDoubleType, &v) && v >= 0 && v <= 200) {
+			g_cfg.dock_inset_portrait = v;
+		}
+	}
+	CFTypeRef l_in = CFDictionaryGetValue(dict, CFSTR("DockBottomInsetLandscape"));
+	if (l_in != NULL && CFGetTypeID(l_in) == CFNumberGetTypeID() && g_cfg.dock_inset_landscape <= 0) {
+		double v = 0;
+		if (CFNumberGetValue((CFNumberRef)l_in, kCFNumberDoubleType, &v) && v >= 0 && v <= 200) {
+			g_cfg.dock_inset_landscape = v;
+		}
+	}
+	CFRelease(plist);
+	say("hakios: ipad: loaded overrides from %s\n", IPAD_PREFS_PATH);
+}
+
+/* ---- App classification for iPhone-only compatibility ------------------------------------------- */
+
+enum app_class {
+	APP_CLASS_UNKNOWN = 0,
+	APP_CLASS_PROTECTED,      /* System/hardware app kept full-screen */
+	APP_CLASS_IPHONE_ONLY,    /* UIDeviceFamily contains only 1 (iPhone) */
+	APP_CLASS_UNIVERSAL_FULL, /* Universal, UIRequiresFullScreen = true */
+	APP_CLASS_UNIVERSAL_MW,   /* Universal, multitasking-capable */
+};
+
+static bool
+is_protected_bundle(const char *bundle_id)
+{
+	if (bundle_id == NULL) {
+		return false;
+	}
+	for (unsigned i = 0; k_protected_apps[i] != NULL; i++) {
+		if (strcmp(bundle_id, k_protected_apps[i]) == 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static bool
+copy_nsstring_cstr(id obj, char *buf, size_t size)
+{
+	if (obj == nil || buf == NULL || size == 0) {
+		return false;
+	}
+	if (CFGetTypeID((CFTypeRef)obj) != CFStringGetTypeID()) {
+		return false;
+	}
+	return CFStringGetCString((CFStringRef)obj, buf, (CFIndex)size, kCFStringEncodingUTF8);
+}
+
+static bool
+plist_file_url_read(id url_obj, CFDictionaryRef *out_dict)
+{
+	*out_dict = NULL;
+	if (url_obj == nil) {
+		return false;
+	}
+	SEL path_sel = sel_registerName("path");
+	if (!class_respondsToSelector(object_getClass(url_obj), path_sel)) {
+		return false;
+	}
+	id path_obj = ((id (*)(id, SEL))objc_msgSend)(url_obj, path_sel);
+	char path[1024];
+	if (!copy_nsstring_cstr(path_obj, path, sizeof(path))) {
+		return false;
+	}
+	char plist_path[1152];
+	int n = snprintf(plist_path, sizeof(plist_path), "%s/Info.plist", path);
+	if (n <= 0 || n >= (int)sizeof(plist_path)) {
+		return false;
+	}
+	FILE *fp = fopen(plist_path, "rb");
+	if (fp == NULL) {
+		return false;
+	}
+	(void)fseek(fp, 0, SEEK_END);
+	long len = ftell(fp);
+	if (len <= 0 || len > 524288) {
+		fclose(fp);
+		return false;
+	}
+	(void)fseek(fp, 0, SEEK_SET);
+	uint8_t *buf = malloc((size_t)len);
+	if (buf == NULL) {
+		fclose(fp);
+		return false;
+	}
+	size_t got = fread(buf, 1, (size_t)len, fp);
+	fclose(fp);
+	if (got != (size_t)len) {
+		free(buf);
+		return false;
+	}
+	CFDataRef data = CFDataCreateWithBytesNoCopy(kCFAllocatorDefault, buf, (CFIndex)len, kCFAllocatorMalloc);
+	if (data == NULL) {
+		free(buf);
+		return false;
+	}
+	CFPropertyListRef pl = CFPropertyListCreateWithData(kCFAllocatorDefault, data, kCFPropertyListImmutable, NULL, NULL);
+	CFRelease(data);
+	if (pl == NULL || CFGetTypeID(pl) != CFDictionaryGetTypeID()) {
+		if (pl != NULL) {
+			CFRelease(pl);
+		}
+		return false;
+	}
+	*out_dict = (CFDictionaryRef)pl;
+	return true;
+}
+
+static enum app_class
+classify_app_info(id app_info, const char **out_bid, char bid_buf[256])
+{
+	bid_buf[0] = '\0';
+	*out_bid = NULL;
+	if (app_info == nil) {
+		return APP_CLASS_UNKNOWN;
+	}
+	Class cls = object_getClass(app_info);
+	SEL bid_sel = sel_registerName("bundleIdentifier");
+	if (!class_respondsToSelector(cls, bid_sel)) {
+		return APP_CLASS_UNKNOWN;
+	}
+	id bid_obj = ((id (*)(id, SEL))objc_msgSend)(app_info, bid_sel);
+	if (!copy_nsstring_cstr(bid_obj, bid_buf, 256)) {
+		return APP_CLASS_UNKNOWN;
+	}
+	*out_bid = bid_buf;
+
+	pthread_mutex_lock(&g_policy_lock);
+	if (array_contains_cstr(g_pref_force_full, bid_buf)) {
+		pthread_mutex_unlock(&g_policy_lock);
+		return APP_CLASS_PROTECTED;
+	}
+	if (array_contains_cstr(g_pref_allow_split, bid_buf)) {
+		pthread_mutex_unlock(&g_policy_lock);
+		return APP_CLASS_UNIVERSAL_MW;
+	}
+	if (g_family_cache != NULL) {
+		CFTypeRef cached = CFDictionaryGetValue(g_family_cache, (CFStringRef)bid_obj);
+		if (cached != NULL && CFGetTypeID(cached) == CFNumberGetTypeID()) {
+			int v = APP_CLASS_UNKNOWN;
+			CFNumberGetValue((CFNumberRef)cached, kCFNumberIntType, &v);
+			pthread_mutex_unlock(&g_policy_lock);
+			return (enum app_class)v;
+		}
+	}
+	pthread_mutex_unlock(&g_policy_lock);
+
+	enum app_class result = APP_CLASS_UNKNOWN;
+	if (is_protected_bundle(bid_buf)) {
+		result = APP_CLASS_PROTECTED;
+	} else {
+		SEL url_sel = sel_registerName("bundleURL");
+		id url_obj = class_respondsToSelector(cls, url_sel) ? ((id (*)(id, SEL))objc_msgSend)(app_info, url_sel) : nil;
+		CFDictionaryRef info = NULL;
+		if (plist_file_url_read(url_obj, &info)) {
+			bool has_phone = false, has_pad = false, req_full = false;
+			CFTypeRef fam = CFDictionaryGetValue(info, CFSTR("UIDeviceFamily"));
+			if (fam != NULL && CFGetTypeID(fam) == CFArrayGetTypeID()) {
+				CFIndex count = CFArrayGetCount((CFArrayRef)fam);
+				for (CFIndex i = 0; i < count; i++) {
+					CFTypeRef el = CFArrayGetValueAtIndex((CFArrayRef)fam, i);
+					int f = 0;
+					if (el != NULL && CFGetTypeID(el) == CFNumberGetTypeID() &&
+					    CFNumberGetValue((CFNumberRef)el, kCFNumberIntType, &f)) {
+						if (f == 1) has_phone = true;
+						if (f == 2) has_pad = true;
+					}
+				}
+			}
+			CFTypeRef rf = CFDictionaryGetValue(info, CFSTR("UIRequiresFullScreen"));
+			if (rf != NULL && CFGetTypeID(rf) == CFBooleanGetTypeID()) {
+				req_full = CFBooleanGetValue((CFBooleanRef)rf);
+			}
+			CFRelease(info);
+
+			if (has_pad) {
+				result = req_full ? APP_CLASS_UNIVERSAL_FULL : APP_CLASS_UNIVERSAL_MW;
+			} else if (has_phone) {
+				result = APP_CLASS_IPHONE_ONLY;
+			}
+		}
+	}
+
+	if (result != APP_CLASS_UNKNOWN) {
+		pthread_mutex_lock(&g_policy_lock);
+		if (g_family_cache == NULL) {
+			g_family_cache = CFDictionaryCreateMutable(kCFAllocatorDefault, 64,
+			    &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+		}
+		if (g_family_cache != NULL) {
+			int v = (int)result;
+			CFNumberRef num = CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &v);
+			if (num != NULL) {
+				CFDictionarySetValue(g_family_cache, (CFStringRef)bid_obj, num);
+				CFRelease(num);
+			}
+		}
+		pthread_mutex_unlock(&g_policy_lock);
+		dbg("hakios: ipad: classified %s -> %d\n", bid_buf, (int)result);
+	}
+	return result;
+}
+
+static bool
+app_allows_slide_over_override(const char *bid)
+{
+	if (bid == NULL) {
+		return false;
+	}
+	pthread_mutex_lock(&g_policy_lock);
+	bool ok = array_contains_cstr(g_pref_allow_slide, bid);
+	pthread_mutex_unlock(&g_policy_lock);
+	return ok;
+}
+
+static id
+info_for_sb_application(id app)
+{
+	if (app == nil) {
+		return nil;
+	}
+	SEL sel = sel_registerName("info");
+	if (class_respondsToSelector(object_getClass(app), sel)) {
+		return ((id (*)(id, SEL))objc_msgSend)(app, sel);
+	}
+	return nil;
+}
+
+/* ---- Status Bar hook ---------------------------------------------------------------------------- */
+
+static Class (*orig_sb_visual_provider_subclass)(Class, SEL, id, id);
+static Class g_ios_vp_cls, g_pad_vp_cls, g_pad_cell_cls, g_pad_nocell_cls;
+
+static Class
+hook_sb_visual_provider_subclass(Class self, SEL _cmd, id screen, id info)
+{
+	/* Never intercept subclasses calling super to prevent recursion. */
+	if (self == g_pad_vp_cls || self == g_pad_cell_cls || self == g_pad_nocell_cls) {
+		return orig_sb_visual_provider_subclass ? orig_sb_visual_provider_subclass(self, _cmd, screen, info) : self;
+	}
+	if (self == g_ios_vp_cls) {
+		Class target = g_pad_vp_cls;
+		if (g_cfg.status_mode == 2 && g_pad_cell_cls != Nil) {
+			target = g_pad_cell_cls;
+		} else if (g_cfg.status_mode == 3 && g_pad_nocell_cls != Nil) {
+			target = g_pad_nocell_cls;
+		}
+		if (target != Nil) {
+			static bool logged;
+			if (!logged) {
+				logged = true;
+				say("hakios: ipad: status bar visual provider -> %s\n", class_getName(target));
+			}
+			return target;
+		}
+	}
+	return orig_sb_visual_provider_subclass ? orig_sb_visual_provider_subclass(self, _cmd, screen, info) : self;
+}
+
+/* ---- Platform / Dock / Rotation / Medusa hooks -------------------------------------------------- */
+
+static long
+hook_medusa_capabilities(__unused id self, __unused SEL _cmd)
+{
+	/* 2 = full Split View & Slide Over capability on iOS/iPadOS 16.5 (20F66). */
+	return 2;
+}
+
+static BOOL
+hook_is_round_corner_pad(__unused id self, __unused SEL _cmd)
+{
+	return YES;
+}
+
+static BOOL
+hook_floating_dock_supported_cls(__unused Class self, __unused SEL _cmd)
+{
+	return YES;
+}
+
+static BOOL
+hook_floating_dock_supported_inst(__unused id self, __unused SEL _cmd, __unused id icon_manager)
+{
+	return YES;
+}
+
+static long
+hook_home_screen_rotation_style(__unused id self, __unused SEL _cmd)
+{
+	/* 2 = UIKit rotation style (supports portrait <-> landscape Home Screen). */
+	return 2;
+}
+
+static BOOL
+hook_home_screen_rotation_wants_uikit(__unused id self, __unused SEL _cmd)
+{
+	return YES;
+}
+
+/* ---- Grid layout bottom inset hooks (avoid Floating Dock overlap) ------------------------------- */
+
+static ipad_edge_insets_t (*orig_portrait_insets)(id, SEL);
+static ipad_edge_insets_t (*orig_landscape_insets)(id, SEL);
+
+static ipad_edge_insets_t
+hook_portrait_insets(id self, SEL _cmd)
+{
+	ipad_edge_insets_t in = orig_portrait_insets(self, _cmd);
+	if (g_cfg.dock_inset_portrait > 0 && in.bottom < g_cfg.dock_inset_portrait) {
+		in.bottom = g_cfg.dock_inset_portrait;
+	}
+	return in;
+}
+
+static ipad_edge_insets_t
+hook_landscape_insets(id self, SEL _cmd)
+{
+	ipad_edge_insets_t in = orig_landscape_insets(self, _cmd);
+	if (g_cfg.dock_inset_landscape > 0 && in.bottom < g_cfg.dock_inset_landscape) {
+		in.bottom = g_cfg.dock_inset_landscape;
+	}
+	return in;
+}
+
+/* ---- iPhone-only app compatibility guard hooks -------------------------------------------------- */
+
+static BOOL (*orig_sbapp_is_medusa_capable)(id, SEL);
+static BOOL (*orig_sbapp_supports_mw)(id, SEL, unsigned long long, id);
+static BOOL (*orig_sbappinfo_wants_fullscreen)(id, SEL);
+static BOOL (*orig_sbappinfo_supports_mw)(id, SEL);
+
+static BOOL
+hook_sbapp_is_medusa_capable(id self, SEL _cmd)
+{
+	char bid_buf[256];
+	const char *bid = NULL;
+	enum app_class kind = classify_app_info(info_for_sb_application(self), &bid, bid_buf);
+
+	if (kind == APP_CLASS_PROTECTED) {
+		return NO;
+	}
+	if (kind == APP_CLASS_IPHONE_ONLY && !app_allows_slide_over_override(bid)) {
+		return NO;
+	}
+	if (kind == APP_CLASS_UNIVERSAL_MW) {
+		return YES;
+	}
+	return orig_sbapp_is_medusa_capable ? orig_sbapp_is_medusa_capable(self, _cmd) : NO;
+}
+
+static BOOL
+hook_sbapp_supports_mw(id self, SEL _cmd, unsigned long long style, id display_identity)
+{
+	char bid_buf[256];
+	const char *bid = NULL;
+	enum app_class kind = classify_app_info(info_for_sb_application(self), &bid, bid_buf);
+
+	if (kind == APP_CLASS_PROTECTED || kind == APP_CLASS_IPHONE_ONLY || kind == APP_CLASS_UNIVERSAL_FULL) {
+		return NO;
+	}
+	return orig_sbapp_supports_mw ? orig_sbapp_supports_mw(self, _cmd, style, display_identity) : NO;
+}
+
+static BOOL
+hook_sbappinfo_wants_fullscreen(id self, SEL _cmd)
+{
+	char bid_buf[256];
+	const char *bid = NULL;
+	enum app_class kind = classify_app_info(self, &bid, bid_buf);
+
+	if (kind == APP_CLASS_PROTECTED || kind == APP_CLASS_UNIVERSAL_FULL) {
+		return YES;
+	}
+	if (kind == APP_CLASS_IPHONE_ONLY) {
+		return app_allows_slide_over_override(bid) ? NO : YES;
+	}
+	return orig_sbappinfo_wants_fullscreen ? orig_sbappinfo_wants_fullscreen(self, _cmd) : YES;
+}
+
+static BOOL
+hook_sbappinfo_supports_mw(id self, SEL _cmd)
+{
+	char bid_buf[256];
+	const char *bid = NULL;
+	enum app_class kind = classify_app_info(self, &bid, bid_buf);
+
+	if (kind == APP_CLASS_PROTECTED || kind == APP_CLASS_IPHONE_ONLY || kind == APP_CLASS_UNIVERSAL_FULL) {
+		return NO;
+	}
+	return orig_sbappinfo_supports_mw ? orig_sbappinfo_supports_mw(self, _cmd) : NO;
+}
+
+/* ---- Boot-arg parsing and initialization -------------------------------------------------------- */
+
+static void
+load_boot_config(void)
+{
+	char args[2048] = "";
+	size_t size = sizeof(args) - 1;
+	if (sysctlbyname("kern.bootargs", args, &size, NULL, 0) != 0) {
+		return;
+	}
+	g_cfg.master = boot_arg_number(args, "ipad_ui=");
+	g_cfg.status_mode = boot_arg_number_default(args, "ipad_status=", g_cfg.master ? 1 : 0);
+	g_cfg.dock = boot_arg_number_default(args, "ipad_dock=", g_cfg.master ? 1 : 0);
+	g_cfg.medusa = boot_arg_number_default(args, "ipad_medusa=", g_cfg.master ? 1 : 0);
+	g_cfg.rotate = boot_arg_number_default(args, "ipad_rotate=", (g_cfg.master || g_cfg.dock) ? 1 : 0);
+	g_cfg.debug = boot_arg_number(args, "ipad_debug=");
+
+	unsigned inset_p = boot_arg_number_default(args, "ipad_dock_inset_p=", 0);
+	unsigned inset_l = boot_arg_number_default(args, "ipad_dock_inset_l=", 0);
+	if (inset_p > 0 && inset_p <= 200) {
+		g_cfg.dock_inset_portrait = (double)inset_p;
+	}
+	if (inset_l > 0 && inset_l <= 200) {
+		g_cfg.dock_inset_landscape = (double)inset_l;
+	}
+}
+
+__attribute__((constructor))
+static void
+hakios_ipad_init(void)
+{
+	const char *prog = getprogname();
+	if (prog == NULL || strcmp(prog, "SpringBoard") != 0) {
+		return;
+	}
+	load_boot_config();
+	if (!g_cfg.status_mode && !g_cfg.dock && !g_cfg.medusa && !g_cfg.rotate) {
+		return;
+	}
+
+	size_t cache_len = 0;
+	const void *cache_base = _dyld_get_shared_cache_range(&cache_len);
+	if (cache_base == NULL) {
+		say("hakios: ipad: no dyld shared cache range; skipping\n");
+		return;
+	}
+	cache_slide = (uintptr_t)cache_base - CACHE_BASE;
+
+	pthread_mutex_lock(&g_policy_lock);
+	load_prefs_locked();
+	pthread_mutex_unlock(&g_policy_lock);
+
+	bool ok_status = false, ok_dock = false, ok_medusa = false, ok_rot = false, ok_guard = false;
+
+	if (g_cfg.status_mode != 0) {
+		g_ios_vp_cls = objc_getClass("_UIStatusBarVisualProvider_iOS");
+		g_pad_vp_cls = objc_getClass("_UIStatusBarVisualProvider_Pad");
+		g_pad_cell_cls = objc_getClass("_UIStatusBarVisualProvider_Pad_ForcedCellular");
+		g_pad_nocell_cls = objc_getClass("_UIStatusBarVisualProvider_Pad_ForcedNoCell");
+		orig_sb_visual_provider_subclass = (Class (*)(Class, SEL, id, id))replace_method_checked(
+		    '+', "_UIStatusBarVisualProvider_iOS", "visualProviderSubclassForScreen:visualProviderInfo:",
+		    ADDR_SBSTATUSBAR_IOS_SUBCLASS, (IMP)hook_sb_visual_provider_subclass);
+		ok_status = orig_sb_visual_provider_subclass != NULL && g_pad_vp_cls != Nil;
+	}
+
+	if (g_cfg.dock != 0) {
+		IMP a = replace_method_checked('+', "SBFloatingDockController", "isFloatingDockSupported",
+		    ADDR_FLOATING_DOCK_SUPPORTED, (IMP)hook_floating_dock_supported_cls);
+		IMP b = replace_method_checked('-', "SBIconController", "isFloatingDockSupportedForIconManager:",
+		    ADDR_ICON_CTRL_DOCK_SUPPORTED, (IMP)hook_floating_dock_supported_inst);
+		ok_dock = a != NULL && b != NULL;
+
+		if (g_cfg.dock_inset_portrait > 0) {
+			orig_portrait_insets = (ipad_edge_insets_t (*)(id, SEL))replace_method_checked(
+			    '-', "SBIconListGridLayoutConfiguration", "portraitLayoutInsets",
+			    ADDR_GRID_PORTRAIT_INSETS, (IMP)hook_portrait_insets);
+		}
+		if (g_cfg.dock_inset_landscape > 0) {
+			orig_landscape_insets = (ipad_edge_insets_t (*)(id, SEL))replace_method_checked(
+			    '-', "SBIconListGridLayoutConfiguration", "landscapeLayoutInsets",
+			    ADDR_GRID_LANDSCAPE_INSETS, (IMP)hook_landscape_insets);
+		}
+	}
+
+	if (g_cfg.medusa != 0) {
+		IMP m = replace_method_checked('-', "SBPlatformController", "medusaCapabilities",
+		    ADDR_SBPLATFORM_MEDUSA_CAP, (IMP)hook_medusa_capabilities);
+		(void)replace_method_checked('-', "SBPlatformController", "isRoundCornerPad",
+		    ADDR_SBPLATFORM_ROUND_PAD, (IMP)hook_is_round_corner_pad);
+		ok_medusa = m != NULL;
+
+		orig_sbapp_is_medusa_capable = (BOOL (*)(id, SEL))replace_method_checked(
+		    '-', "SBApplication", "isMedusaCapable",
+		    ADDR_SBAPP_IS_MEDUSA_CAPABLE, (IMP)hook_sbapp_is_medusa_capable);
+		orig_sbapp_supports_mw = (BOOL (*)(id, SEL, unsigned long long, id))replace_method_checked(
+		    '-', "SBApplication", "supportsMultiWindowLayoutsForSwitcherWindowManagementStyle:displayIdentity:",
+		    ADDR_SBAPP_SUPPORTS_MULTIWIN, (IMP)hook_sbapp_supports_mw);
+		orig_sbappinfo_wants_fullscreen = (BOOL (*)(id, SEL))replace_method_checked(
+		    '-', "SBApplicationInfo", "wantsFullScreen",
+		    ADDR_SBAPPINFO_WANTS_FULLSCREEN, (IMP)hook_sbappinfo_wants_fullscreen);
+		orig_sbappinfo_supports_mw = (BOOL (*)(id, SEL))replace_method_checked(
+		    '-', "SBApplicationInfo", "supportsMultiwindow",
+		    ADDR_SBAPPINFO_SUPPORTS_MW, (IMP)hook_sbappinfo_supports_mw);
+		ok_guard = orig_sbapp_is_medusa_capable != NULL && orig_sbappinfo_wants_fullscreen != NULL;
+	}
+
+	if (g_cfg.rotate != 0) {
+		IMP r1 = replace_method_checked('-', "SpringBoard", "homeScreenRotationStyle",
+		    ADDR_SB_HOME_ROT_STYLE, (IMP)hook_home_screen_rotation_style);
+		IMP r2 = replace_method_checked('-', "SpringBoard", "homeScreenRotationStyleWantsUIKitRotation",
+		    ADDR_SB_HOME_ROT_WANTS_UIKIT, (IMP)hook_home_screen_rotation_wants_uikit);
+		ok_rot = r1 != NULL && r2 != NULL;
+	}
+
+	say("hakios: ipad: status=%s(%u) dock=%s medusa=%s rotate=%s iphone_guard=%s (insets p=%.0f l=%.0f)\n",
+	    ok_status ? "ok" : (g_cfg.status_mode ? "FAIL" : "off"), g_cfg.status_mode,
+	    ok_dock ? "ok" : (g_cfg.dock ? "FAIL" : "off"),
+	    ok_medusa ? "ok" : (g_cfg.medusa ? "FAIL" : "off"),
+	    ok_rot ? "ok" : (g_cfg.rotate ? "FAIL" : "off"),
+	    ok_guard ? "ok" : (g_cfg.medusa ? "FAIL" : "off"),
+	    g_cfg.dock_inset_portrait, g_cfg.dock_inset_landscape);
+}
