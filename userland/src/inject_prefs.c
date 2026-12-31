@@ -932,6 +932,152 @@ pm_poll(void)
 	}
 }
 
+/* (munch) hotspot toggle tracing: the Personal Hotspot bundle is loaded lazily when the
+ * Cellular page is opened, so wait for its classes and hook the toggle/MISManager path. */
+static int hotspot_probe_polls;
+static int hotspot_hooked;
+static IMP original_hotspot_set_tethering;
+static IMP original_hotspot_internet_tethering;
+static IMP original_hotspot_init_bundle;
+static IMP original_hotspot_status;
+static IMP original_hotspot_attach;
+static IMP original_hotspot_set_state;
+static IMP original_hotspot_get_state;
+static IMP original_hotspot_authenticate;
+
+static void *
+hotspot_client(id self)
+{
+	void *client = NULL;
+
+	if (self != NULL) {
+		memcpy(&client, (const char *)self + 0x18, sizeof(client));
+	}
+	return client;
+}
+
+static id
+hotspot_init_bundle_fn(id self, SEL _cmd, id parent)
+{
+	id result = original_hotspot_init_bundle != NULL ?
+	    ((id (*)(id, SEL, id))original_hotspot_init_bundle)(self, _cmd, parent) : nil;
+
+	say("hakios-prefs: hotspot bundle init -> %s (parent %s)\n", class_name_of(result),
+	    class_name_of(parent));
+	return result;
+}
+
+static id
+hotspot_status_fn(id self, SEL _cmd, id argument)
+{
+	id result = original_hotspot_status != NULL ?
+	    ((id (*)(id, SEL, id))original_hotspot_status)(self, _cmd, argument) : nil;
+
+	say("hakios-prefs: hotspot getTetheringStatus -> %s\n", pm_text(result));
+	return result;
+}
+
+static void
+hotspot_set_tethering_fn(id self, SEL _cmd, id value, id specifier)
+{
+	BOOL on = NO;
+
+	if (value != NULL && ((BOOL (*)(id, SEL, SEL))objc_msgSend)(value,
+	    sel_registerName("respondsToSelector:"), sel_registerName("boolValue"))) {
+		on = ((BOOL (*)(id, SEL))objc_msgSend)(value, sel_registerName("boolValue"));
+	}
+	say("hakios-prefs: hotspot setInternetTethering value=%s class=%s bool=%d spec=%s\n",
+	    pm_text(value), class_name_of(value), on ? 1 : 0, class_name_of(specifier));
+	if (original_hotspot_set_tethering != NULL) {
+		((void (*)(id, SEL, id, id))original_hotspot_set_tethering)(self, _cmd, value, specifier);
+	}
+}
+
+static id
+hotspot_internet_tethering_fn(id self, SEL _cmd, id specifier)
+{
+	id result = original_hotspot_internet_tethering != NULL ?
+	    ((id (*)(id, SEL, id))original_hotspot_internet_tethering)(self, _cmd, specifier) : nil;
+
+	say("hakios-prefs: hotspot internetTethering -> %s (%s)\n", pm_text(result),
+	    class_name_of(result));
+	return result;
+}
+
+static void
+hotspot_attach_fn(id self, SEL _cmd)
+{
+	say("hakios-prefs: hotspot MISManager attachMIS client=%p\n", hotspot_client(self));
+	if (original_hotspot_attach != NULL) {
+		((void (*)(id, SEL))original_hotspot_attach)(self, _cmd);
+	}
+	say("hakios-prefs: hotspot MISManager attachMIS returned client=%p\n", hotspot_client(self));
+}
+
+static void
+hotspot_authenticate_fn(id self, SEL _cmd)
+{
+	say("hakios-prefs: hotspot MISManager authenticate client=%p\n", hotspot_client(self));
+	if (original_hotspot_authenticate != NULL) {
+		((void (*)(id, SEL))original_hotspot_authenticate)(self, _cmd);
+	}
+}
+
+static void
+hotspot_set_state_fn(id self, SEL _cmd, unsigned int state)
+{
+	say("hakios-prefs: hotspot MISManager setState=%u (%s) client=%p\n", state,
+	    state == 0x3ff ? "ON" : (state == 0x3fe ? "OFF" : "?"), hotspot_client(self));
+	if (original_hotspot_set_state != NULL) {
+		((void (*)(id, SEL, unsigned int))original_hotspot_set_state)(self, _cmd, state);
+	}
+}
+
+static void
+hotspot_get_state_fn(id self, SEL _cmd, unsigned int *state, unsigned int *reason)
+{
+	if (original_hotspot_get_state != NULL) {
+		((void (*)(id, SEL, unsigned int *, unsigned int *))original_hotspot_get_state)(self, _cmd,
+		    state, reason);
+	}
+	say("hakios-prefs: hotspot MISManager getState=%u reason=%u client=%p\n",
+	    state != NULL ? *state : 0xffffffffu, reason != NULL ? *reason : 0xffffffffu,
+	    hotspot_client(self));
+}
+
+static void
+hotspot_probe(void)
+{
+	Class bundle, controller, manager;
+
+	if (hotspot_hooked) {
+		return;
+	}
+	bundle = objc_getClass("WirelessModemBundleController");
+	controller = objc_getClass("WirelessModemController");
+	manager = objc_getClass("MISManager");
+	if (bundle != NULL && controller != NULL && manager != NULL) {
+		hotspot_hooked = 1;
+		pm_hook(bundle, "initWithParentListController:", (IMP)hotspot_init_bundle_fn,
+		    &original_hotspot_init_bundle);
+		pm_hook(bundle, "getTetheringStatus:", (IMP)hotspot_status_fn, &original_hotspot_status);
+		pm_hook(controller, "setInternetTethering:specifier:", (IMP)hotspot_set_tethering_fn,
+		    &original_hotspot_set_tethering);
+		pm_hook(controller, "internetTethering:", (IMP)hotspot_internet_tethering_fn,
+		    &original_hotspot_internet_tethering);
+		pm_hook(manager, "attachMIS", (IMP)hotspot_attach_fn, &original_hotspot_attach);
+		pm_hook(manager, "authenticate", (IMP)hotspot_authenticate_fn, &original_hotspot_authenticate);
+		pm_hook(manager, "setState:", (IMP)hotspot_set_state_fn, &original_hotspot_set_state);
+		pm_hook(manager, "getState:andReason:", (IMP)hotspot_get_state_fn, &original_hotspot_get_state);
+		say("hakios-prefs: hotspot hooks installed\n");
+		return;
+	}
+	if (hotspot_probe_polls++ < 2400) {
+		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(250 * NSEC_PER_MSEC)),
+		    dispatch_get_main_queue(), ^{ hotspot_probe(); });
+	}
+}
+
 /* (munch) hw=munch only; Tap to Wake's row unless dt_buttons=0 */
 static int
 munch_prefs_gate(const char *what)
@@ -961,6 +1107,7 @@ prefs_init(void)
 		return;
 	}
 
+	hotspot_probe();
 	if (dualsim_level() >= 2) {
 		pm_preload();
 		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(250 * NSEC_PER_MSEC)),

@@ -1026,16 +1026,12 @@ static void tethering_interface_name(char *name, size_t size)
 {
     struct ifaddrs *list = NULL;
     const char *running = NULL, *addressed = NULL, *up = NULL;
-    const char *pdp4 = NULL, *first_pdp = NULL, *first_en1 = NULL;
     strlcpy(name, "pdp_ip4", size);
     if (getifaddrs(&list)) return;
     for (struct ifaddrs *entry = list; entry; entry = entry->ifa_next) {
         if (!entry->ifa_name || !entry->ifa_addr) continue;
         BOOL pdp = !strncmp(entry->ifa_name, "pdp_ip", 6);
         if (!pdp && strcmp(entry->ifa_name, "en1")) continue;
-        if (pdp && !strcmp(entry->ifa_name, "pdp_ip4")) pdp4 = entry->ifa_name;
-        if (pdp && !first_pdp) first_pdp = entry->ifa_name;
-        if (!pdp && !first_en1) first_en1 = entry->ifa_name;
         if (entry->ifa_flags & IFF_RUNNING) {
             if (!running || (pdp && strncmp(running, "pdp_ip", 6))) running = entry->ifa_name;
         }
@@ -1048,9 +1044,6 @@ static void tethering_interface_name(char *name, size_t size)
     const char *pick = running;
     if (!pick) pick = addressed;
     if (!pick) pick = up;
-    if (!pick) pick = pdp4;
-    if (!pick) pick = first_pdp;
-    if (!pick) pick = first_en1;
     if (pick) strlcpy(name, pick, size);
     freeifaddrs(list);
 }
