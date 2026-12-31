@@ -102,12 +102,16 @@ static const char *current_peer(char name[64])
 - (void)setPublicNetAllowed:(BOOL)allowed;
 @end
 
+@interface CTDataConnectionAvailabilityStatus : NSObject
+- (void)setAvailable:(BOOL)value;
+@end
+
 @interface CTTetheringStatus : NSObject
 - (void)setCarrierEnabled:(NSNumber *)value;
 - (void)setUserAuthenticated:(NSNumber *)value;
 - (void)setAsserted:(NSNumber *)value;
 - (void)setMisPdpMaxHosts:(NSNumber *)value;
-- (void)setConnectionAvailabilityStatus:(NSNumber *)value;
+- (void)setConnectionAvailabilityStatus:(CTDataConnectionAvailabilityStatus *)value;
 - (void)setConnectionStatus:(CTDataConnectionStatus *)value;
 @end
 
@@ -1021,25 +1025,33 @@ static void report_connection(id self, SEL name, id context, int type, Result re
 static void tethering_interface_name(char *name, size_t size)
 {
     struct ifaddrs *list = NULL;
-    const char *first_pdp = NULL, *first_en1 = NULL;
-    strlcpy(name, "pdp_ip0", size);
+    const char *running = NULL, *addressed = NULL, *up = NULL;
+    const char *pdp4 = NULL, *first_pdp = NULL, *first_en1 = NULL;
+    strlcpy(name, "pdp_ip4", size);
     if (getifaddrs(&list)) return;
     for (struct ifaddrs *entry = list; entry; entry = entry->ifa_next) {
         if (!entry->ifa_name || !entry->ifa_addr) continue;
         BOOL pdp = !strncmp(entry->ifa_name, "pdp_ip", 6);
         if (!pdp && strcmp(entry->ifa_name, "en1")) continue;
+        if (pdp && !strcmp(entry->ifa_name, "pdp_ip4")) pdp4 = entry->ifa_name;
         if (pdp && !first_pdp) first_pdp = entry->ifa_name;
         if (!pdp && !first_en1) first_en1 = entry->ifa_name;
+        if (entry->ifa_flags & IFF_RUNNING) {
+            if (!running || (pdp && strncmp(running, "pdp_ip", 6))) running = entry->ifa_name;
+        }
+        if ((entry->ifa_flags & IFF_UP) && !up) up = entry->ifa_name;
         if (entry->ifa_addr->sa_family != AF_INET) continue;
         uint32_t address = ntohl(((struct sockaddr_in *)entry->ifa_addr)->sin_addr.s_addr);
         if (!address || (address >> 16) == 0xa9fe) continue;
-        if (!(entry->ifa_flags & IFF_UP)) continue;
-        strlcpy(name, entry->ifa_name, size);
-        freeifaddrs(list);
-        return;
+        if ((entry->ifa_flags & IFF_UP) && !addressed) addressed = entry->ifa_name;
     }
-    if (first_pdp) strlcpy(name, first_pdp, size);
-    else if (first_en1) strlcpy(name, first_en1, size);
+    const char *pick = running;
+    if (!pick) pick = addressed;
+    if (!pick) pick = up;
+    if (!pick) pick = pdp4;
+    if (!pick) pick = first_pdp;
+    if (!pick) pick = first_en1;
+    if (pick) strlcpy(name, pick, size);
     freeifaddrs(list);
 }
 
@@ -1054,8 +1066,13 @@ static CTTetheringStatus *make_tethering_status(char *ifname, size_t ifname_size
     if (!status_class) return nil;
     CTTetheringStatus *status = [[status_class alloc] init];
     CTDataConnectionStatus *connection = connection_class ? [[connection_class alloc] init] : nil;
+    Class availability_class = NSClassFromString(@"CTDataConnectionAvailabilityStatus");
+    CTDataConnectionAvailabilityStatus *availability = availability_class ? [[availability_class alloc] init] : nil;
     if (!status) return nil;
     tethering_interface_name(ifname, ifname_size);
+    if (availability) {
+        [availability setAvailable:YES];
+    }
     if (connection) {
         [connection setPdp:@(0)];
         [connection setState:2];
@@ -1069,7 +1086,7 @@ static CTTetheringStatus *make_tethering_status(char *ifname, size_t ifname_size
     [status setUserAuthenticated:@YES];
     [status setAsserted:@YES];
     [status setMisPdpMaxHosts:@5];
-    [status setConnectionAvailabilityStatus:@YES];
+    if (availability) [status setConnectionAvailabilityStatus:availability];
     if (connection) [status setConnectionStatus:connection];
     return status;
 }
