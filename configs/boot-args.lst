@@ -389,6 +389,14 @@ iokit_miss	k
 ioreport	k
 ipa_inspect	u
 ipa_sign	u
+ipad_debug	u
+ipad_dock	u
+ipad_dock_inset_l	u
+ipad_dock_inset_p	u
+ipad_medusa	u
+ipad_rotate	u
+ipad_status	u
+ipad_ui	u
 ir	k
 jb	u
 keys_dark_ms	k

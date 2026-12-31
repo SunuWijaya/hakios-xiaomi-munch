@@ -2,7 +2,7 @@
 
 Made by `tools/boot-args.py --markdown`; CI fails if it is out of date with the source (`tools/boot-args.py --check`).
 
-Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **985 arguments**: 722 read by the kernel, 43 by the loader, 288 by user space (one is read in more than one place).
+Every argument that the kernel, the loader or user space of this port reads, and which file reads it. **993 arguments**: 722 read by the kernel, 43 by the loader, 296 by user space (one is read in more than one place).
 
 ## Defaults on POCO F4 (`munch`)
 
@@ -61,14 +61,6 @@ Layers: **K** the kernel, **L** the loader, **U** user space (through `sysctl ke
 | `touch_skip_zero` | 0 | 1 ignores empty all-zero touch slots on replacement screens. |
 | `touch_dummy` | 3 | Override SPI dummy byte count in FT3658U report reads. |
 | `touch_read_ctrl` | 0xA0 | Override FT3658U report read control byte (0x80 reads without CRC). |
-| `ipad_ui` | 0 | 1 loads `libhakios.ipad.dylib` in SpringBoard for iPadOS 16.5 Status Bar, Floating Dock, Medusa (Split View & Slide Over), Home Screen rotation, and iPhone-only app guard without changing global device identity. |
-| `ipad_status` | `ipad_ui` | Status bar provider override: 0 off, 1 `_UIStatusBarVisualProvider_Pad`, 2 `_Pad_ForcedCellular`, 3 `_Pad_ForcedNoCell`. Skips `Split1080`/`Split1125` fallback when nonzero. |
-| `ipad_dock` | `ipad_ui` | 1 enables `SBFloatingDockController` Floating Dock. |
-| `ipad_medusa` | `ipad_ui` | 1 enables Medusa (`medusaCapabilities = 2`) with iPhone-only compatibility guard (`UIDeviceFamily = [1]` and protected apps stay full-screen). |
-| `ipad_rotate` | `ipad_ui \|\| ipad_dock` | 1 enables Home Screen UIKit rotation (style 2). |
-| `ipad_dock_inset_p` | 0 | Override portrait Home Screen bottom layout inset (points, 1–200) to avoid Floating Dock overlap. |
-| `ipad_dock_inset_l` | 0 | Override landscape Home Screen bottom layout inset (points, 1–200). |
-| `ipad_debug` | 0 | 1 logs hooked `20F66` addresses and app `UIDeviceFamily` classifications. |
 
 ## GPU and Metal
 
@@ -947,7 +939,7 @@ Use the phone's matching `cdsp.mdt`, `cdsp.bNN` and `fastrpc_shell_unsigned_3` i
 | `ufs_probe` | LU | `init.c`, `loader.c` | `CONFIG_UFS_PROBE` |  |  |
 | `var_hfs_new` | LU | `init.c`, `loader.c` | `CONFIG_VAR_HFS_NEW` |  | 1 permits DSU HFS+ formatting when the first block is empty. |
 
-### User space (341)
+### User space (349)
 
 | Argument | Layer | Read by | Configuration | Set by | Summary |
 |---|---|---|---|---|---|
@@ -1023,6 +1015,14 @@ Use the phone's matching `cdsp.mdt`, `cdsp.bNN` and `fastrpc_shell_unsigned_3` i
 | `ioreport` | K | `MiniIOReport.cpp` | `CONFIG_IOREPORT` |  |  |
 | `ipa_inspect` | U | `ipa_inspect_boot.h` | `CONFIG_IPA_INSPECT` |  | Show an IPA compatibility report before installation (RAM-only, default 0) |
 | `ipa_sign` | U | `ipainstall.m` | `CONFIG_IPA_SIGN` |  |  |
+| `ipad_debug` | U | `inject_sb_ipad.c` | `CONFIG_IPAD_DEBUG` |  | Log hooked selectors, policy decisions, and app classes |
+| `ipad_dock` | U | `inject_sb_ipad.c` | `CONFIG_IPAD_DOCK` |  | Override Floating Dock (SBFloatingDockController) |
+| `ipad_dock_inset_l` | U | `inject_sb_ipad.c` | `CONFIG_IPAD_DOCK_INSET_L` |  |  |
+| `ipad_dock_inset_p` | U | `inject_sb_ipad.c` | `CONFIG_IPAD_DOCK_INSET_P` |  |  |
+| `ipad_medusa` | U | `inject_sb_ipad.c` | `CONFIG_IPAD_MEDUSA` |  | Override Medusa Split View & Slide Over (value 2) |
+| `ipad_rotate` | U | `inject_sb_ipad.c` | `CONFIG_IPAD_ROTATE` |  | Override Home Screen UIKit rotation (style 2) |
+| `ipad_status` | U | `inject_sb_ipad.c` | `CONFIG_IPAD_STATUS` |  |  |
+| `ipad_ui` | U | `inject_sb_ipad.c` | `CONFIG_IPAD_UI` |  | Enable Status Bar, Floating Dock, Medusa (Split View & Slide Over), Home Screen rotation, and iPhone-only guard |
 | `ir` | K | `hakios.munch_ir.c` | `CONFIG_IR` |  | IR blaster on QUP0 SE2 (GPIO116, /dev/hakios-ir): 0 off, 1 probe/status only, 2 send frames via SE DMA. |
 | `jb` | U | `init.c` | `CONFIG_JB` |  | an image with the prefix boots without it (the kit's start.bat asks at each boot) |
 | `lang` | U | `init.c` | `CONFIG_LANG` |  | Seed RAM preferences before launchd (e.g. zh-Hans, zh-Hant). |
