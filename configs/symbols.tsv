@@ -383,6 +383,7 @@ IPAD_DOCK_INSET_P	arg	ipad_dock_inset_p	User space	u	inject_sb_ipad.c
 IPAD_MEDUSA	arg	ipad_medusa	User space	u	inject_sb_ipad.c	Override Medusa Split View & Slide Over (value 2)
 IPAD_ROTATE	arg	ipad_rotate	User space	u	inject_sb_ipad.c	Override Home Screen UIKit rotation (style 2)
 IPAD_STATUS	arg	ipad_status	User space	u	inject_sb_ipad.c	
+IPAD_STATUS_PAD	arg	ipad_status_pad	User space	u	inject_sb_ipad.c	Extra top padding for the iPad status bar, in points (default 8 when status bar is enabled, 0..40)
 IPAD_UI	arg	ipad_ui	User space	u	inject_sb_ipad.c	Enable Status Bar, Floating Dock, Medusa (Split View & Slide Over), Home Screen rotation, and iPhone-only guard
 IR	arg	ir	User space	k	hakios.munch_ir.c	IR blaster on QUP0 SE2 (GPIO116, /dev/hakios-ir): 0 off, 1 probe/status only, 2 send frames via SE DMA.
 JB	arg	jb	User space	u	init.c	an image with the prefix boots without it (the kit's start.bat asks at each boot)

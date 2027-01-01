@@ -9,9 +9,11 @@
  *   ipad_status=0|1|2|3
  *                      Override iPad status bar provider:
  *                        0 = off (keep stock / Split provider)
- *                        1 = _UIStatusBarVisualProvider_Pad
- *                        2 = _UIStatusBarVisualProvider_Pad_ForcedCellular
- *                        3 = _UIStatusBarVisualProvider_Pad_ForcedNoCell
+ *                        1 = Pad (RoundedPad on rounded displays)
+ *                        2 = Pad/Cellular (RoundedPad_ForcedCellular on rounded)
+ *                        3 = Pad/NoCell (RoundedPad_ForcedNoCell on rounded)
+ *   ipad_status_pad=N  Extra top padding for the iPad status bar, in points
+ *                      (default 8 when status bar is enabled, 0..40).
  *   ipad_dock=0|1      Override Floating Dock (SBFloatingDockController).
  *   ipad_medusa=0|1    Override Medusa Split View & Slide Over (value 2).
  *   ipad_rotate=0|1    Override Home Screen UIKit rotation (style 2).
@@ -28,6 +30,7 @@
  *     AllowSlideOver  (array of bundle IDs)
  *     DockBottomInsetPortrait  (number)
  *     DockBottomInsetLandscape (number)
+ *     StatusBarTopPadding      (number, 0..40)
  *
  * Design rules:
  *   - Never modifies global MobileGestalt / DeviceClass / ProductType, so
@@ -66,6 +69,12 @@ extern const void *_dyld_get_shared_cache_range(size_t *length);
 #define ADDR_SB_HOME_ROT_STYLE          0x1c4a0b640UL
 #define ADDR_SB_HOME_ROT_WANTS_UIKIT    0x1c4a0b620UL
 #define ADDR_SBSTATUSBAR_IOS_SUBCLASS   0x189ab487cUL
+#define ADDR_SBSTATUSBAR_PAD_HEIGHT     0x189aa81c0UL
+#define ADDR_SBSTATUSBAR_PAD_BASELINE   0x189aa81f8UL
+#define ADDR_SBSTATUSBAR_ROUND_HEIGHT   0x189aab758UL
+#define ADDR_SBSTATUSBAR_ROUND_BASELINE 0x189aab768UL
+#define ADDR_UIDEVICE_IDIOM             0x188e7797cUL
+#define ADDR_SBMAINWORKSPACE_MEDUSA     0x1c4a11e60UL
 #define ADDR_SBAPP_IS_MEDUSA_CAPABLE    0x1c4aa4e30UL
 #define ADDR_SBAPP_SUPPORTS_MULTIWIN    0x1c4d39948UL
 #define ADDR_SBAPPINFO_WANTS_FULLSCREEN 0x1c4a12010UL
@@ -89,10 +98,12 @@ struct ipad_config {
 	unsigned debug;
 	double dock_inset_portrait;
 	double dock_inset_landscape;
+	double status_pad;
 };
 
 static uintptr_t cache_slide;
 static struct ipad_config g_cfg;
+static bool g_status_pad_boot_set;
 
 static pthread_mutex_t g_policy_lock = PTHREAD_MUTEX_INITIALIZER;
 static CFMutableDictionaryRef g_family_cache;
@@ -262,6 +273,13 @@ load_prefs_locked(void)
 		double v = 0;
 		if (CFNumberGetValue((CFNumberRef)l_in, kCFNumberDoubleType, &v) && v >= 0 && v <= 200) {
 			g_cfg.dock_inset_landscape = v;
+		}
+	}
+	CFTypeRef sp_in = CFDictionaryGetValue(dict, CFSTR("StatusBarTopPadding"));
+	if (sp_in != NULL && CFGetTypeID(sp_in) == CFNumberGetTypeID() && !g_status_pad_boot_set) {
+		double v = 0;
+		if (CFNumberGetValue((CFNumberRef)sp_in, kCFNumberDoubleType, &v) && v >= 0 && v <= 40) {
+			g_cfg.status_pad = v;
 		}
 	}
 	CFRelease(plist);
@@ -488,20 +506,44 @@ info_for_sb_application(id app)
 
 static Class (*orig_sb_visual_provider_subclass)(Class, SEL, id, id);
 static Class g_ios_vp_cls, g_pad_vp_cls, g_pad_cell_cls, g_pad_nocell_cls;
+static Class g_round_vp_cls, g_round_cell_cls, g_round_nocell_cls;
+static double (*orig_pad_height)(Class, SEL);
+static double (*orig_pad_baseline)(Class, SEL);
+static double (*orig_round_height)(Class, SEL);
+static double (*orig_round_baseline)(Class, SEL);
+
+static Class
+resolve_pad_visual_provider(Class fallback, id screen, id info)
+{
+	/* The stock Pad provider upgrades itself to RoundedPad/ExternalPad;
+	 * calling its override reproduces that choice without bypassing it. */
+	if (g_pad_vp_cls == Nil) {
+		return fallback;
+	}
+	SEL sel = sel_registerName("visualProviderSubclassForScreen:visualProviderInfo:");
+	Method m = class_getClassMethod(g_pad_vp_cls, sel);
+	if (m == NULL) {
+		return fallback;
+	}
+	Class (*chain)(Class, SEL, id, id) = (Class (*)(Class, SEL, id, id))method_getImplementation(m);
+	Class resolved = chain(g_pad_vp_cls, sel, screen, info);
+	return resolved != Nil ? resolved : fallback;
+}
 
 static Class
 hook_sb_visual_provider_subclass(Class self, SEL _cmd, id screen, id info)
 {
 	/* Never intercept subclasses calling super to prevent recursion. */
-	if (self == g_pad_vp_cls || self == g_pad_cell_cls || self == g_pad_nocell_cls) {
+	if (self == g_pad_vp_cls || self == g_pad_cell_cls || self == g_pad_nocell_cls ||
+	    self == g_round_vp_cls || self == g_round_cell_cls || self == g_round_nocell_cls) {
 		return orig_sb_visual_provider_subclass ? orig_sb_visual_provider_subclass(self, _cmd, screen, info) : self;
 	}
 	if (self == g_ios_vp_cls) {
-		Class target = g_pad_vp_cls;
+		Class target = resolve_pad_visual_provider(g_pad_vp_cls, screen, info);
 		if (g_cfg.status_mode == 2 && g_pad_cell_cls != Nil) {
-			target = g_pad_cell_cls;
+			target = (target == g_round_vp_cls && g_round_cell_cls != Nil) ? g_round_cell_cls : g_pad_cell_cls;
 		} else if (g_cfg.status_mode == 3 && g_pad_nocell_cls != Nil) {
-			target = g_pad_nocell_cls;
+			target = (target == g_round_vp_cls && g_round_nocell_cls != Nil) ? g_round_nocell_cls : g_pad_nocell_cls;
 		}
 		if (target != Nil) {
 			static bool logged;
@@ -513,6 +555,34 @@ hook_sb_visual_provider_subclass(Class self, SEL _cmd, id screen, id info)
 		}
 	}
 	return orig_sb_visual_provider_subclass ? orig_sb_visual_provider_subclass(self, _cmd, screen, info) : self;
+}
+
+static double
+hook_pad_height(Class self, SEL _cmd)
+{
+	double h = orig_pad_height ? orig_pad_height(self, _cmd) : 20.0;
+	return h + g_cfg.status_pad;
+}
+
+static double
+hook_pad_baseline(Class self, SEL _cmd)
+{
+	double b = orig_pad_baseline ? orig_pad_baseline(self, _cmd) : 14.0;
+	return b + g_cfg.status_pad;
+}
+
+static double
+hook_round_height(Class self, SEL _cmd)
+{
+	double h = orig_round_height ? orig_round_height(self, _cmd) : 24.0;
+	return h + g_cfg.status_pad;
+}
+
+static double
+hook_round_baseline(Class self, SEL _cmd)
+{
+	double b = orig_round_baseline ? orig_round_baseline(self, _cmd) : 16.0;
+	return b + g_cfg.status_pad;
 }
 
 /* ---- Platform / Dock / Rotation / Medusa hooks -------------------------------------------------- */
@@ -528,6 +598,26 @@ static BOOL
 hook_is_round_corner_pad(__unused id self, __unused SEL _cmd)
 {
 	return YES;
+}
+
+static BOOL
+hook_workspace_is_medusa_enabled(__unused id self, __unused SEL _cmd)
+{
+	return YES;
+}
+
+static long
+hook_uid_device_idiom(__unused id self, __unused SEL _cmd)
+{
+	/* SpringBoard only: report Pad idiom so the live-content overlay uses
+	 * SBMedusaDecoratedDeviceApplicationSceneViewController (top affordance
+	 * and Split View). Apps run in their own processes and still see iPhone. */
+	static bool logged;
+	if (!logged) {
+		logged = true;
+		dbg("hakios: ipad: UIDevice userInterfaceIdiom -> Pad\n");
+	}
+	return 1; /* UIUserInterfaceIdiomPad */
 }
 
 static BOOL
@@ -594,11 +684,11 @@ hook_sbapp_is_medusa_capable(id self, SEL _cmd)
 	const char *bid = NULL;
 	enum app_class kind = classify_app_info(info_for_sb_application(self), &bid, bid_buf);
 
-	if (kind == APP_CLASS_PROTECTED) {
+	if (kind == APP_CLASS_PROTECTED || kind == APP_CLASS_UNIVERSAL_FULL) {
 		return NO;
 	}
-	if (kind == APP_CLASS_IPHONE_ONLY && !app_allows_slide_over_override(bid)) {
-		return NO;
+	if (kind == APP_CLASS_IPHONE_ONLY) {
+		return app_allows_slide_over_override(bid) ? YES : NO;
 	}
 	if (kind == APP_CLASS_UNIVERSAL_MW) {
 		return YES;
@@ -612,11 +702,18 @@ hook_sbapp_supports_mw(id self, SEL _cmd, unsigned long long style, id display_i
 	char bid_buf[256];
 	const char *bid = NULL;
 	enum app_class kind = classify_app_info(info_for_sb_application(self), &bid, bid_buf);
+	bool eligible = kind == APP_CLASS_UNIVERSAL_MW ||
+	    (kind == APP_CLASS_IPHONE_ONLY && app_allows_slide_over_override(bid));
 
-	if (kind == APP_CLASS_PROTECTED || kind == APP_CLASS_IPHONE_ONLY || kind == APP_CLASS_UNIVERSAL_FULL) {
+	if (!eligible) {
 		return NO;
 	}
-	return orig_sbapp_supports_mw ? orig_sbapp_supports_mw(self, _cmd, style, display_identity) : NO;
+	/* Style 1 is Medusa Split View; style 2 is Chamois, whose answer also
+	 * depends on the app's alwaysMaximizedInChamois list. */
+	if (style == 1) {
+		return YES;
+	}
+	return orig_sbapp_supports_mw ? orig_sbapp_supports_mw(self, _cmd, style, display_identity) : YES;
 }
 
 static BOOL
@@ -628,6 +725,9 @@ hook_sbappinfo_wants_fullscreen(id self, SEL _cmd)
 
 	if (kind == APP_CLASS_PROTECTED || kind == APP_CLASS_UNIVERSAL_FULL) {
 		return YES;
+	}
+	if (kind == APP_CLASS_UNIVERSAL_MW) {
+		return NO;
 	}
 	if (kind == APP_CLASS_IPHONE_ONLY) {
 		return app_allows_slide_over_override(bid) ? NO : YES;
@@ -642,8 +742,14 @@ hook_sbappinfo_supports_mw(id self, SEL _cmd)
 	const char *bid = NULL;
 	enum app_class kind = classify_app_info(self, &bid, bid_buf);
 
-	if (kind == APP_CLASS_PROTECTED || kind == APP_CLASS_IPHONE_ONLY || kind == APP_CLASS_UNIVERSAL_FULL) {
+	if (kind == APP_CLASS_PROTECTED || kind == APP_CLASS_UNIVERSAL_FULL) {
 		return NO;
+	}
+	if (kind == APP_CLASS_UNIVERSAL_MW) {
+		return YES;
+	}
+	if (kind == APP_CLASS_IPHONE_ONLY) {
+		return app_allows_slide_over_override(bid) ? YES : NO;
 	}
 	return orig_sbappinfo_supports_mw ? orig_sbappinfo_supports_mw(self, _cmd) : NO;
 }
@@ -664,6 +770,15 @@ load_boot_config(void)
 	g_cfg.medusa = boot_arg_number_default(args, "ipad_medusa=", g_cfg.master ? 1 : 0);
 	g_cfg.rotate = boot_arg_number_default(args, "ipad_rotate=", (g_cfg.master || g_cfg.dock) ? 1 : 0);
 	g_cfg.debug = boot_arg_number(args, "ipad_debug=");
+
+	const char *pad_arg = strstr(args, "ipad_status_pad=");
+	if (pad_arg != NULL && (pad_arg == args || isspace((unsigned char)pad_arg[-1]))) {
+		g_status_pad_boot_set = true;
+	}
+	g_cfg.status_pad = boot_arg_number_default(args, "ipad_status_pad=", g_cfg.status_mode ? 8 : 0);
+	if (g_cfg.status_pad > 40) {
+		g_cfg.status_pad = 40;
+	}
 
 	unsigned inset_p = boot_arg_number_default(args, "ipad_dock_inset_p=", 0);
 	unsigned inset_l = boot_arg_number_default(args, "ipad_dock_inset_l=", 0);
@@ -707,10 +822,30 @@ hakios_ipad_init(void)
 		g_pad_vp_cls = objc_getClass("_UIStatusBarVisualProvider_Pad");
 		g_pad_cell_cls = objc_getClass("_UIStatusBarVisualProvider_Pad_ForcedCellular");
 		g_pad_nocell_cls = objc_getClass("_UIStatusBarVisualProvider_Pad_ForcedNoCell");
+		g_round_vp_cls = objc_getClass("_UIStatusBarVisualProvider_RoundedPad");
+		g_round_cell_cls = objc_getClass("_UIStatusBarVisualProvider_RoundedPad_ForcedCellular");
+		g_round_nocell_cls = objc_getClass("_UIStatusBarVisualProvider_RoundedPad_ForcedNoCell");
 		orig_sb_visual_provider_subclass = (Class (*)(Class, SEL, id, id))replace_method_checked(
 		    '+', "_UIStatusBarVisualProvider_iOS", "visualProviderSubclassForScreen:visualProviderInfo:",
 		    ADDR_SBSTATUSBAR_IOS_SUBCLASS, (IMP)hook_sb_visual_provider_subclass);
-		ok_status = orig_sb_visual_provider_subclass != NULL && g_pad_vp_cls != Nil;
+		bool pad_ok = true;
+		if (g_cfg.status_pad > 0) {
+			orig_pad_height = (double (*)(Class, SEL))replace_method_checked(
+			    '+', "_UIStatusBarVisualProvider_Pad", "height",
+			    ADDR_SBSTATUSBAR_PAD_HEIGHT, (IMP)hook_pad_height);
+			orig_pad_baseline = (double (*)(Class, SEL))replace_method_checked(
+			    '+', "_UIStatusBarVisualProvider_Pad", "baselineOffset",
+			    ADDR_SBSTATUSBAR_PAD_BASELINE, (IMP)hook_pad_baseline);
+			orig_round_height = (double (*)(Class, SEL))replace_method_checked(
+			    '+', "_UIStatusBarVisualProvider_RoundedPad", "height",
+			    ADDR_SBSTATUSBAR_ROUND_HEIGHT, (IMP)hook_round_height);
+			orig_round_baseline = (double (*)(Class, SEL))replace_method_checked(
+			    '+', "_UIStatusBarVisualProvider_RoundedPad", "baselineOffset",
+			    ADDR_SBSTATUSBAR_ROUND_BASELINE, (IMP)hook_round_baseline);
+			pad_ok = orig_pad_height != NULL && orig_pad_baseline != NULL &&
+			    orig_round_height != NULL && orig_round_baseline != NULL;
+		}
+		ok_status = orig_sb_visual_provider_subclass != NULL && g_pad_vp_cls != Nil && pad_ok;
 	}
 
 	if (g_cfg.dock != 0) {
@@ -735,9 +870,13 @@ hakios_ipad_init(void)
 	if (g_cfg.medusa != 0) {
 		IMP m = replace_method_checked('-', "SBPlatformController", "medusaCapabilities",
 		    ADDR_SBPLATFORM_MEDUSA_CAP, (IMP)hook_medusa_capabilities);
-		(void)replace_method_checked('-', "SBPlatformController", "isRoundCornerPad",
+		IMP rcp = replace_method_checked('-', "SBPlatformController", "isRoundCornerPad",
 		    ADDR_SBPLATFORM_ROUND_PAD, (IMP)hook_is_round_corner_pad);
-		ok_medusa = m != NULL;
+		IMP ws = replace_method_checked('-', "SBMainWorkspace", "isMedusaEnabled",
+		    ADDR_SBMAINWORKSPACE_MEDUSA, (IMP)hook_workspace_is_medusa_enabled);
+		IMP idiom = replace_method_checked('-', "UIDevice", "userInterfaceIdiom",
+		    ADDR_UIDEVICE_IDIOM, (IMP)hook_uid_device_idiom);
+		ok_medusa = m != NULL && rcp != NULL && ws != NULL && idiom != NULL;
 
 		orig_sbapp_is_medusa_capable = (BOOL (*)(id, SEL))replace_method_checked(
 		    '-', "SBApplication", "isMedusaCapable",
@@ -762,8 +901,8 @@ hakios_ipad_init(void)
 		ok_rot = r1 != NULL && r2 != NULL;
 	}
 
-	say("hakios: ipad: status=%s(%u) dock=%s medusa=%s rotate=%s iphone_guard=%s (insets p=%.0f l=%.0f)\n",
-	    ok_status ? "ok" : (g_cfg.status_mode ? "FAIL" : "off"), g_cfg.status_mode,
+	say("hakios: ipad: status=%s(%u,pad=%.1f) dock=%s medusa=%s rotate=%s iphone_guard=%s (insets p=%.0f l=%.0f)\n",
+	    ok_status ? "ok" : (g_cfg.status_mode ? "FAIL" : "off"), g_cfg.status_mode, g_cfg.status_pad,
 	    ok_dock ? "ok" : (g_cfg.dock ? "FAIL" : "off"),
 	    ok_medusa ? "ok" : (g_cfg.medusa ? "FAIL" : "off"),
 	    ok_rot ? "ok" : (g_cfg.rotate ? "FAIL" : "off"),
