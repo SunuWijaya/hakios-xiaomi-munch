@@ -872,6 +872,17 @@ hakios_sta_channels(struct hakios_sta_channel *out, unsigned most)
 }
 
 bool
+hakios_sta_ap_running(void)
+{
+	bool running;
+
+	lck_mtx_lock(&sta_lock);
+	running = ap_running;
+	lck_mtx_unlock(&sta_lock);
+	return running;
+}
+
+bool
 hakios_sta_address(uint8_t *address)
 {
 	const struct hakios_sta_ops *ops = sta_ops;

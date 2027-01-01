@@ -151,6 +151,7 @@ int      hakios_sta_ask_join_standing(const struct hakios_sta_join *what);
 int      hakios_sta_ask_join_standing_list(const struct hakios_sta_join *list, unsigned count);
 int      hakios_sta_ask_leave(void);
 int      hakios_sta_ask_ap(const struct hakios_sta_ap *what);         /* the hotspot on; NULL: off */
+bool     hakios_sta_ap_running(void);
 bool     hakios_sta_busy(void);                                        /* something asked for is not over yet */
 bool     hakios_sta_powered(void);
 /* the `index`th access point the last scan heard: true, or false when there are not that many */

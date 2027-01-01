@@ -265,8 +265,9 @@ _Static_assert(sizeof(struct apple80211_scan_result) == 1164 && offsetof(struct 
     "a scan's result as Darwin userland 16.5 has it");
 
 /* Apple80211's events (APPLE80211_M_...) */
-enum { EVENT_POWER_CHANGED = 1, EVENT_SSID_CHANGED = 2, EVENT_BSSID_CHANGED = 3, EVENT_LINK_CHANGED = 4, EVENT_ASSOC_DONE = 9,
-       EVENT_SCAN_DONE = 10, EVENT_RSSI_CHANGED = 39 };
+enum { EVENT_POWER_CHANGED = 1, EVENT_SSID_CHANGED = 2, EVENT_BSSID_CHANGED = 3, EVENT_LINK_CHANGED = 4, EVENT_MODE_CHANGED = 8,
+       EVENT_ASSOC_DONE = 9, EVENT_SCAN_DONE = 10, EVENT_STA_ARRIVE = 12, EVENT_STA_LEAVE = 13, EVENT_HOST_AP_STARTED = 30,
+       EVENT_RSSI_CHANGED = 39, EVENT_RESET_INTERFACE = 49 };
 
 /*
  * How well the network joined is heard, as a driver tells it from time to time: event 39,
@@ -622,8 +623,8 @@ get(struct apple80211req *request)
 
 		return give(request, &answer, sizeof(answer));
 	}
-	case 15:                                /* the mode: STA (1) on en0, HOSTAP (8) on ap1 (as hostapd's Apple80211 checks) */
-		request->req_val = is_ap ? 8 : 1;
+	case 15:                                /* the mode: STA (1) on en0, HOSTAP (8) on ap1 or while the hotspot runs */
+		request->req_val = (is_ap || hakios_sta_ap_running()) ? 8 : 1;
 		return 0;
 	case 25:                                /* HOST_AP_MODE */
 		lck_mtx_lock(&apple80211_lock);
@@ -1251,12 +1252,19 @@ set(const struct apple80211req *request, char *said, size_t said_size)
 	}
 	case 10:
 		return set_scan(request, said, said_size);
-	case 25:                                /* HOST_AP_MODE */
+	case 25: {                              /* HOST_AP_MODE: wifid starts/stops the hotspot here */
+		bool start = request->req_val != 0 && request->req_val != 2 && request->req_len != 0;
+
 		lck_mtx_lock(&apple80211_lock);
-		host_ap_mode = request->req_val != 0;
+		host_ap_mode = start;
 		lck_mtx_unlock(&apple80211_lock);
-		snprintf(said, said_size, " (HOST_AP_MODE=%d)", request->req_val != 0);
+		if (!start) {
+			snprintf(said, said_size, " (HOST_AP_MODE stop, %u bytes)", request->req_len);
+			return hakios_sta_ask_ap(NULL);
+		}
+		snprintf(said, said_size, " (HOST_AP_MODE start, %u bytes)", request->req_len);
 		return 0;
+	}
 	case 26:                                /* AP_MODE */
 		lck_mtx_lock(&apple80211_lock);
 		ap_mode = request->req_val;
@@ -1382,13 +1390,14 @@ hakios_apple80211_join_intent(uint64_t intent, bool pending)
 }
 
 static void
-post(uint32_t code, const void *data, uint32_t length)
+post_if(const char *ifname, uint32_t code, const void *data, uint32_t length)
 {
 	struct kev_msg message = { .vendor_code = KEV_VENDOR_APPLE, .kev_class = KEV_IEEE80211_CLASS, .kev_subclass = 1,
 		                   .event_code = code };
 	char name[16];
 
-	memcpy(name, interface_name, sizeof(name));
+	memset(name, 0, sizeof(name));
+	strlcpy(name, ifname, sizeof(name));
 	message.dv[0].data_length = sizeof(name);
 	message.dv[0].data_ptr = name;
 	if (length != 0) {
@@ -1396,6 +1405,34 @@ post(uint32_t code, const void *data, uint32_t length)
 		message.dv[1].data_ptr = __DECONST(void *, data);
 	}
 	kev_post_msg(&message);
+}
+
+static void
+post(uint32_t code, const void *data, uint32_t length)
+{
+	post_if(interface_name, code, data, length);
+}
+
+/* The stock IO80211/hostapd contract: the AP comes up on ap1 and wifid learns of it as a HOST_AP_STARTED event on en0;
+ * stopping needs the mode change on en0 and an interface reset on ap1 so hostapd leaves cleanly. */
+void
+hakios_apple80211_ap_link(bool up)
+{
+	struct apple80211_link_changed link;
+
+	memset(&link, 0, sizeof(link));
+	link.down = up ? 0 : 1;
+	if (up) {
+		post_if(ap_interface_name, EVENT_SSID_CHANGED, NULL, 0);
+		post_if(ap_interface_name, EVENT_BSSID_CHANGED, NULL, 0);
+		post_if(ap_interface_name, EVENT_LINK_CHANGED, &link, sizeof(link));
+		post_if(interface_name, EVENT_HOST_AP_STARTED, NULL, 0);
+	} else {
+		post_if(ap_interface_name, EVENT_RESET_INTERFACE, NULL, 0);
+		post_if(ap_interface_name, EVENT_LINK_CHANGED, &link, sizeof(link));
+		post_if(interface_name, EVENT_MODE_CHANGED, NULL, 0);
+	}
+	printf("apple80211: access point link %s: events posted\n", up ? "up" : "down");
 }
 
 /* While a network is joined: how it is heard, every few seconds. */
