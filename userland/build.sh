@@ -1871,6 +1871,11 @@ PY
 	# where the kernel mounts the Darwin root container off the phone's flash (boot-arg apfs_volume=):
 	# Darwin has no /System/Volumes, and nothing can make a directory in this image once it is built
 	mkdir -p sysroot/System/Volumes/Darwin
+	# misd writes its DHCP/RA configs under /Library/Preferences/SystemConfiguration, absent from the stock rootfs:
+	# point that at the writable data volume, which init creates from var.skel.
+	mkdir -p sysroot/Library/Preferences
+	rm -rf sysroot/Library/Preferences/SystemConfiguration
+	ln -s /private/var/preferences/SystemConfiguration sysroot/Library/Preferences/SystemConfiguration
 	# the applications Darwin installs on its first boot are system applications here (see select-system.py)
 	if [ -d sysroot/private/var/staged_system_apps ]; then
 		mv sysroot/private/var/staged_system_apps/* sysroot/Applications/

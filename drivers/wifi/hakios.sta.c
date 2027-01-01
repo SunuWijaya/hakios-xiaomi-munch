@@ -872,6 +872,17 @@ hakios_sta_channels(struct hakios_sta_channel *out, unsigned most)
 }
 
 bool
+hakios_sta_ap_running(void)
+{
+	bool running;
+
+	lck_mtx_lock(&sta_lock);
+	running = ap_running;
+	lck_mtx_unlock(&sta_lock);
+	return running;
+}
+
+bool
 hakios_sta_address(uint8_t *address)
 {
 	const struct hakios_sta_ops *ops = sta_ops;
@@ -880,4 +891,27 @@ hakios_sta_address(uint8_t *address)
 		memcpy(address, ops->address, 6);
 	}
 	return ops != NULL;
+}
+
+unsigned
+hakios_sta_stations(uint8_t (*macs)[6], unsigned most)
+{
+	const struct hakios_sta_ops *ops;
+	unsigned count = 0;
+
+	lck_mtx_lock(&sta_lock);
+	if ((ops = sta_ops) != NULL) {
+		sta_reads++;
+	}
+	lck_mtx_unlock(&sta_lock);
+	if (ops != NULL) {
+		if (ops->stations != NULL) {
+			count = ops->stations(macs, most);
+		}
+		lck_mtx_lock(&sta_lock);
+		sta_reads--;
+		lck_mtx_unlock(&sta_lock);
+		thread_wakeup((event_t)&sta_calls);
+	}
+	return count;
 }

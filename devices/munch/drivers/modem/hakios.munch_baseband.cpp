@@ -2362,7 +2362,15 @@ static void bb_pdp_update(void)
     IOLockLock(bb_pdp_lock);
     const bool changed = p->families != active[i];
     p->families = active[i];
+    /* CommCenter blocks a PDP at boot until its context is active; an active WDS context makes the bearer usable. */
+    const bool unblocked = active[i] != 0 && p->blocked;
+    if (unblocked) {
+      p->blocked = 0;
+    }
     IOLockUnlock(bb_pdp_lock);
+    if (unblocked) {
+      BB_LOG("pdp: pdp_ip%u traffic allowed (active context)\n", i);
+    }
     if (changed) {
       ifnet_set_flags(p->ifp, active[i] ? IFF_RUNNING : 0, IFF_RUNNING);
       BB_LOG("pdp: pdp_ip%u active families %u (1 IPv4, 2 IPv6)\n", i, active[i]);
