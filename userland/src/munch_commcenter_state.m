@@ -34,7 +34,10 @@
 #include <ifaddrs.h>
 #include <net/if.h>
 #include <netinet/in.h>
+#include <arpa/inet.h>
 #include <sys/sysctl.h>
+#include <sys/stat.h>
+#include <dispatch/dispatch.h>
 #include <sys/hakios.munch_commcenter.h>
 #include <sys/hakios.munch_data.h>
 #include "munch_commcenter_slots.h"
@@ -1107,6 +1110,32 @@ static void report_tethering_status(id self, SEL name, Result result, int connec
     result(status, nil);
 }
 
+static void munch_cc_net_snapshot(const char *tag)
+{
+    struct ifaddrs *list = NULL, *ifa;
+
+    if (getifaddrs(&list) == 0) {
+        for (ifa = list; ifa; ifa = ifa->ifa_next) {
+            if (!ifa->ifa_name || !ifa->ifa_addr || ifa->ifa_addr->sa_family != AF_INET)
+                continue;
+            if (strncmp(ifa->ifa_name, "ap", 2) && strncmp(ifa->ifa_name, "bridge", 6) &&
+                strncmp(ifa->ifa_name, "pdp_ip", 6) && strcmp(ifa->ifa_name, "en0") && strcmp(ifa->ifa_name, "en1"))
+                continue;
+            const struct sockaddr_in *sin = (const struct sockaddr_in *)ifa->ifa_addr;
+            char addr[INET_ADDRSTRLEN] = "?";
+            inet_ntop(AF_INET, &sin->sin_addr, addr, sizeof(addr));
+            cc_log("Munch CC net %s: %s flags 0x%x addr %s\n", tag, ifa->ifa_name, ifa->ifa_flags, addr);
+        }
+        freeifaddrs(list);
+    }
+    struct stat st;
+    int r = stat("/Library/Preferences/SystemConfiguration/bootpd.plist", &st);
+    cc_log("Munch CC net %s: bootpd.plist %s size %lld\n", tag, r == 0 ? "present" : "missing",
+        r == 0 ? (long long)st.st_size : 0LL);
+    r = stat("/dev/pf", &st);
+    cc_log("Munch CC net %s: /dev/pf %s\n", tag, r == 0 ? "present" : "missing");
+}
+
 static void (*original_set_packet_context)(id, SEL, id, int, BOOL, ErrorResult);
 static void report_set_packet_context(id self, SEL name, id serviceType, int connectionType, BOOL active,
     ErrorResult completion)
@@ -1122,6 +1151,13 @@ static void report_set_packet_context(id self, SEL name, id serviceType, int con
         const char *service = [serviceType isKindOfClass:NSString.class] ? [serviceType UTF8String] : "-";
         cc_log("Munch CC state: setPacketContext service %.32s type %d active %d allowed\n",
             service ? service : "-", connectionType, active);
+    }
+    static unsigned snapshots;
+    if (connectionType == 4 && __atomic_fetch_add(&snapshots, 1, __ATOMIC_RELAXED) < 4) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)),
+            dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+            munch_cc_net_snapshot("after type 4");
+        });
     }
     completion(nil);
 }
