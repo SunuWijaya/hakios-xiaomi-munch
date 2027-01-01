@@ -13,7 +13,7 @@
  *                        2 = Pad/Cellular (RoundedPad_ForcedCellular on rounded)
  *                        3 = Pad/NoCell (RoundedPad_ForcedNoCell on rounded)
  *   ipad_status_pad=N  Extra top padding for the iPad status bar, in points
- *                      (default 8 when status bar is enabled, 0..40).
+ *                      (default 12 when status bar is enabled, 0..40).
  *   ipad_dock=0|1      Override Floating Dock (SBFloatingDockController).
  *   ipad_medusa=0|1    Override Medusa Split View & Slide Over (value 2).
  *   ipad_rotate=0|1    Override Home Screen UIKit rotation (style 2).
@@ -73,11 +73,19 @@ extern const void *_dyld_get_shared_cache_range(size_t *length);
 #define ADDR_SBSTATUSBAR_PAD_BASELINE   0x189aa81f8UL
 #define ADDR_SBSTATUSBAR_ROUND_HEIGHT   0x189aab758UL
 #define ADDR_SBSTATUSBAR_ROUND_BASELINE 0x189aab768UL
+#define ADDR_SBSTATUSBAR_PAD_NORMAL_FONT 0x189aa8250UL
+#define ADDR_SBSTATUSBAR_PAD_EXPANDED_FONT 0x189aa82c4UL
+#define ADDR_SBSTATUSBAR_PAD_PILL_FONT 0x189aa8338UL
+#define ADDR_SBSTATUSBAR_PAD_PILL_SMALL_FONT 0x189aa83acUL
+#define ADDR_SBSTATUSBAR_PAD_EXPANDED_PILL_FONT 0x189aa8420UL
+#define ADDR_SBSTATUSBAR_ROUND_PILL_FONT 0x189aab78cUL
+#define ADDR_SBSTATUSBAR_ROUND_PILL_SMALL_FONT 0x189aab800UL
 #define ADDR_UIDEVICE_IDIOM             0x188e7797cUL
 #define ADDR_SB_OVERLAY_IDIOM_RET       0x1c4c20fbcUL
 #define ADDR_SB_SWITCHER_ROOT_IDIOM_RET 0x1c4e01890UL
 #define ADDR_SB_SWITCHER_STYLE_IDIOM_RET 0x1c4e01af0UL
 #define ADDR_SB_SWITCHER_EFFECTIVE_STYLE_IDIOM_RET 0x1c4f49e38UL
+#define ADDR_SBAPP_SWITCHER_STYLE       0x1c4a759b4UL
 #define ADDR_SBMAINWORKSPACE_MEDUSA     0x1c4a11e60UL
 #define ADDR_SBAPP_IS_MEDUSA_CAPABLE    0x1c4aa4e30UL
 #define ADDR_SBAPP_SUPPORTS_MULTIWIN    0x1c4d39948UL
@@ -85,6 +93,7 @@ extern const void *_dyld_get_shared_cache_range(size_t *length);
 #define ADDR_SBAPPINFO_SUPPORTS_MW      0x1c4b89f18UL
 #define ADDR_GRID_PORTRAIT_INSETS       0x1c44d964cUL
 #define ADDR_GRID_LANDSCAPE_INSETS      0x1c4631f90UL
+#define ADDR_SB_DISPLAY_LAYOUT_CALC     0x1c4cebfdcUL
 
 typedef struct {
 	double top;
@@ -92,6 +101,21 @@ typedef struct {
 	double bottom;
 	double right;
 } ipad_edge_insets_t;
+
+typedef struct {
+	double x;
+	double y;
+} ipad_cgpoint_t;
+
+typedef struct {
+	double width;
+	double height;
+} ipad_cgsize_t;
+
+typedef struct {
+	ipad_cgpoint_t origin;
+	ipad_cgsize_t size;
+} ipad_cgrect_t;
 
 struct ipad_config {
 	unsigned master;
@@ -589,6 +613,82 @@ hook_round_baseline(Class self, SEL _cmd)
 	return b + g_cfg.status_pad;
 }
 
+/* Scale every status bar text style up so the Pad provider's 12pt/15pt fonts
+ * remain legible on this phone-sized display. clockFont derives its size from
+ * normalFont, so hooking normalFont also enlarges the clock without double
+ * scaling. */
+#define IPAD_STATUS_FONT_SCALE 1.35
+
+static id
+scale_status_font(id font)
+{
+	if (font == nil) {
+		return nil;
+	}
+	SEL responds = sel_registerName("respondsToSelector:");
+	SEL point_sel = sel_registerName("pointSize");
+	SEL resized_sel = sel_registerName("fontWithSize:");
+	if (!((BOOL (*)(id, SEL, SEL))objc_msgSend)(font, responds, point_sel) ||
+	    !((BOOL (*)(id, SEL, SEL))objc_msgSend)(font, responds, resized_sel)) {
+		return font;
+	}
+	double size = ((double (*)(id, SEL))objc_msgSend)(font, point_sel);
+	if (size <= 0.0) {
+		return font;
+	}
+	return ((id (*)(id, SEL, double))objc_msgSend)(font, resized_sel, size * IPAD_STATUS_FONT_SCALE);
+}
+
+static id (*orig_pad_normal_font)(id, SEL);
+static id (*orig_pad_expanded_font)(id, SEL);
+static id (*orig_pad_pill_font)(id, SEL);
+static id (*orig_pad_pill_small_font)(id, SEL);
+static id (*orig_pad_expanded_pill_font)(id, SEL);
+static id (*orig_round_pill_font)(id, SEL);
+static id (*orig_round_pill_small_font)(id, SEL);
+
+static id
+hook_pad_normal_font(id self, SEL _cmd)
+{
+	return scale_status_font(orig_pad_normal_font ? orig_pad_normal_font(self, _cmd) : nil);
+}
+
+static id
+hook_pad_expanded_font(id self, SEL _cmd)
+{
+	return scale_status_font(orig_pad_expanded_font ? orig_pad_expanded_font(self, _cmd) : nil);
+}
+
+static id
+hook_pad_pill_font(id self, SEL _cmd)
+{
+	return scale_status_font(orig_pad_pill_font ? orig_pad_pill_font(self, _cmd) : nil);
+}
+
+static id
+hook_pad_pill_small_font(id self, SEL _cmd)
+{
+	return scale_status_font(orig_pad_pill_small_font ? orig_pad_pill_small_font(self, _cmd) : nil);
+}
+
+static id
+hook_pad_expanded_pill_font(id self, SEL _cmd)
+{
+	return scale_status_font(orig_pad_expanded_pill_font ? orig_pad_expanded_pill_font(self, _cmd) : nil);
+}
+
+static id
+hook_round_pill_font(id self, SEL _cmd)
+{
+	return scale_status_font(orig_round_pill_font ? orig_round_pill_font(self, _cmd) : nil);
+}
+
+static id
+hook_round_pill_small_font(id self, SEL _cmd)
+{
+	return scale_status_font(orig_round_pill_small_font ? orig_round_pill_small_font(self, _cmd) : nil);
+}
+
 /* ---- Platform / Dock / Rotation / Medusa hooks -------------------------------------------------- */
 
 static long
@@ -610,6 +710,46 @@ hook_workspace_is_medusa_enabled(__unused id self, __unused SEL _cmd)
 	return YES;
 }
 
+static ipad_cgrect_t (*orig_floating_frame)(id, SEL, long long, long long, ipad_cgrect_t);
+
+static ipad_cgrect_t
+hook_floating_frame(id self, SEL _cmd, long long orientation, long long configuration, ipad_cgrect_t bounds)
+{
+	ipad_cgrect_t frame = orig_floating_frame(self, _cmd, orientation, configuration, bounds);
+	/* iPadOS sizes Slide Over for a tablet panel; on this phone-width display
+	 * the default floating window covers nearly the whole screen.  Keep the
+	 * same center and halve both dimensions (about a quarter of the area). */
+	double w = frame.size.width * 0.5;
+	double h = frame.size.height * 0.5;
+	frame.origin.x += (frame.size.width - w) * 0.5;
+	frame.origin.y += (frame.size.height - h) * 0.5;
+	frame.size.width = w;
+	frame.size.height = h;
+	return frame;
+}
+
+static long (*orig_switcher_style)(id, SEL);
+
+static long
+hook_switcher_style(id self, SEL _cmd)
+{
+	/* Raw switcher style 0 goes through SBFEffectiveDeviceClass(), which
+	 * reports iPhone and picks SBDeckSwitcherViewController while the Pad
+	 * idiom below selects the iPad root modifier.  Force the grid style so
+	 * both halves of the switcher match (SBGridSwitcherViewController plus
+	 * SBiPadOSPlatformSwitcherModifier). */
+	long style = orig_switcher_style ? orig_switcher_style(self, _cmd) : 0;
+	if (style == 0) {
+		static bool logged_style;
+		if (!logged_style) {
+			logged_style = true;
+			dbg("hakios: ipad: switcherStyle 0 -> 2 (grid)\n");
+		}
+		return 2;
+	}
+	return style;
+}
+
 static long (*orig_uid_device_idiom)(id, SEL);
 
 static long
@@ -621,7 +761,7 @@ hook_uid_device_idiom(id self, SEL _cmd)
 	 *    top affordance and Split View);
 	 *  - -[SBMainSwitcherControllerCoordinator _loadContentViewControllerIfNecessaryForWindowScene:]
 	 *    (picks SBiPadOSPlatformSwitcherModifier instead of the fullscreen-only
-	 *    iPhone switcher root modifier, and grid instead of deck switcher style);
+	 *    iPhone switcher root modifier);
 	 *  - -[SBAppSwitcherSettings effectiveSwitcherStyle]
 	 *    (chooses the grid/iPad multitasking modifier class instead of deck/iPhone).
 	 * Returning Pad globally in SpringBoard makes UIKit take iPad-only paths
@@ -636,13 +776,27 @@ hook_uid_device_idiom(id self, SEL _cmd)
 		}
 		return 1; /* UIUserInterfaceIdiomPad */
 	}
-	if (caller == cache_slide + ADDR_SB_SWITCHER_ROOT_IDIOM_RET ||
-	    caller == cache_slide + ADDR_SB_SWITCHER_STYLE_IDIOM_RET ||
-	    caller == cache_slide + ADDR_SB_SWITCHER_EFFECTIVE_STYLE_IDIOM_RET) {
-		static bool logged_switcher;
-		if (!logged_switcher) {
-			logged_switcher = true;
-			dbg("hakios: ipad: UIDevice userInterfaceIdiom -> Pad (switcher controller)\n");
+	if (caller == cache_slide + ADDR_SB_SWITCHER_ROOT_IDIOM_RET) {
+		static bool logged_root;
+		if (!logged_root) {
+			logged_root = true;
+			dbg("hakios: ipad: UIDevice userInterfaceIdiom -> Pad (switcher root)\n");
+		}
+		return 1; /* UIUserInterfaceIdiomPad */
+	}
+	if (caller == cache_slide + ADDR_SB_SWITCHER_STYLE_IDIOM_RET) {
+		static bool logged_style_legacy;
+		if (!logged_style_legacy) {
+			logged_style_legacy = true;
+			dbg("hakios: ipad: UIDevice userInterfaceIdiom -> Pad (switcher style)\n");
+		}
+		return 1; /* UIUserInterfaceIdiomPad */
+	}
+	if (caller == cache_slide + ADDR_SB_SWITCHER_EFFECTIVE_STYLE_IDIOM_RET) {
+		static bool logged_effective;
+		if (!logged_effective) {
+			logged_effective = true;
+			dbg("hakios: ipad: UIDevice userInterfaceIdiom -> Pad (effective switcher style)\n");
 		}
 		return 1; /* UIUserInterfaceIdiomPad */
 	}
@@ -804,7 +958,7 @@ load_boot_config(void)
 	if (pad_arg != NULL && (pad_arg == args || isspace((unsigned char)pad_arg[-1]))) {
 		g_status_pad_boot_set = true;
 	}
-	g_cfg.status_pad = boot_arg_number_default(args, "ipad_status_pad=", g_cfg.status_mode ? 8 : 0);
+	g_cfg.status_pad = boot_arg_number_default(args, "ipad_status_pad=", g_cfg.status_mode ? 12 : 0);
 	if (g_cfg.status_pad > 40) {
 		g_cfg.status_pad = 40;
 	}
@@ -874,7 +1028,33 @@ hakios_ipad_init(void)
 			pad_ok = orig_pad_height != NULL && orig_pad_baseline != NULL &&
 			    orig_round_height != NULL && orig_round_baseline != NULL;
 		}
-		ok_status = orig_sb_visual_provider_subclass != NULL && g_pad_vp_cls != Nil && pad_ok;
+		orig_pad_normal_font = (id (*)(id, SEL))replace_method_checked(
+		    '-', "_UIStatusBarVisualProvider_Pad", "normalFont",
+		    ADDR_SBSTATUSBAR_PAD_NORMAL_FONT, (IMP)hook_pad_normal_font);
+		orig_pad_expanded_font = (id (*)(id, SEL))replace_method_checked(
+		    '-', "_UIStatusBarVisualProvider_Pad", "expandedFont",
+		    ADDR_SBSTATUSBAR_PAD_EXPANDED_FONT, (IMP)hook_pad_expanded_font);
+		orig_pad_pill_font = (id (*)(id, SEL))replace_method_checked(
+		    '-', "_UIStatusBarVisualProvider_Pad", "pillFont",
+		    ADDR_SBSTATUSBAR_PAD_PILL_FONT, (IMP)hook_pad_pill_font);
+		orig_pad_pill_small_font = (id (*)(id, SEL))replace_method_checked(
+		    '-', "_UIStatusBarVisualProvider_Pad", "pillSmallFont",
+		    ADDR_SBSTATUSBAR_PAD_PILL_SMALL_FONT, (IMP)hook_pad_pill_small_font);
+		orig_pad_expanded_pill_font = (id (*)(id, SEL))replace_method_checked(
+		    '-', "_UIStatusBarVisualProvider_Pad", "expandedPillFont",
+		    ADDR_SBSTATUSBAR_PAD_EXPANDED_PILL_FONT, (IMP)hook_pad_expanded_pill_font);
+		orig_round_pill_font = (id (*)(id, SEL))replace_method_checked(
+		    '-', "_UIStatusBarVisualProvider_RoundedPad", "pillFont",
+		    ADDR_SBSTATUSBAR_ROUND_PILL_FONT, (IMP)hook_round_pill_font);
+		orig_round_pill_small_font = (id (*)(id, SEL))replace_method_checked(
+		    '-', "_UIStatusBarVisualProvider_RoundedPad", "pillSmallFont",
+		    ADDR_SBSTATUSBAR_ROUND_PILL_SMALL_FONT, (IMP)hook_round_pill_small_font);
+		bool font_ok = orig_pad_normal_font != NULL && orig_pad_expanded_font != NULL &&
+		    orig_pad_pill_font != NULL && orig_pad_pill_small_font != NULL &&
+		    orig_pad_expanded_pill_font != NULL && orig_round_pill_font != NULL &&
+		    orig_round_pill_small_font != NULL;
+		ok_status = orig_sb_visual_provider_subclass != NULL && g_pad_vp_cls != Nil &&
+		    pad_ok && font_ok;
 	}
 
 	if (g_cfg.dock != 0) {
@@ -906,8 +1086,16 @@ hakios_ipad_init(void)
 		orig_uid_device_idiom = (long (*)(id, SEL))replace_method_checked(
 		    '-', "UIDevice", "userInterfaceIdiom",
 		    ADDR_UIDEVICE_IDIOM, (IMP)hook_uid_device_idiom);
+		orig_switcher_style = (long (*)(id, SEL))replace_method_checked(
+		    '-', "SBAppSwitcherSettings", "switcherStyle",
+		    ADDR_SBAPP_SWITCHER_STYLE, (IMP)hook_switcher_style);
+		orig_floating_frame = (ipad_cgrect_t (*)(id, SEL, long long, long long, ipad_cgrect_t))replace_method_checked(
+		    '-', "SBDisplayItemLayoutAttributesCalculator",
+		    "frameForFloatingAppLayoutInInterfaceOrientation:floatingConfiguration:bounds:",
+		    ADDR_SB_DISPLAY_LAYOUT_CALC, (IMP)hook_floating_frame);
 		ok_medusa = m != NULL && rcp != NULL && ws != NULL &&
-		    orig_uid_device_idiom != NULL;
+		    orig_uid_device_idiom != NULL && orig_switcher_style != NULL &&
+		    orig_floating_frame != NULL;
 
 		orig_sbapp_is_medusa_capable = (BOOL (*)(id, SEL))replace_method_checked(
 		    '-', "SBApplication", "isMedusaCapable",

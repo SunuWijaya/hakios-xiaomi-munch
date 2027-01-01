@@ -1022,7 +1022,7 @@ Use the phone's matching `cdsp.mdt`, `cdsp.bNN` and `fastrpc_shell_unsigned_3` i
 | `ipad_medusa` | U | `inject_sb_ipad.c` | `CONFIG_IPAD_MEDUSA` |  | Override Medusa Split View & Slide Over (value 2) |
 | `ipad_rotate` | U | `inject_sb_ipad.c` | `CONFIG_IPAD_ROTATE` |  | Override Home Screen UIKit rotation (style 2) |
 | `ipad_status` | U | `inject_sb_ipad.c` | `CONFIG_IPAD_STATUS` |  |  |
-| `ipad_status_pad` | U | `inject_sb_ipad.c` | `CONFIG_IPAD_STATUS_PAD` |  | Extra top padding for the iPad status bar, in points (default 8 when status bar is enabled, 0..40) |
+| `ipad_status_pad` | U | `inject_sb_ipad.c` | `CONFIG_IPAD_STATUS_PAD` |  | Extra top padding for the iPad status bar, in points (default 12 when status bar is enabled, 0..40) |
 | `ipad_ui` | U | `inject_sb_ipad.c` | `CONFIG_IPAD_UI` |  | Enable Status Bar, Floating Dock, Medusa (Split View & Slide Over), Home Screen rotation, and iPhone-only guard |
 | `ir` | K | `hakios.munch_ir.c` | `CONFIG_IR` |  | IR blaster on QUP0 SE2 (GPIO116, /dev/hakios-ir): 0 off, 1 probe/status only, 2 send frames via SE DMA. |
 | `jb` | U | `init.c` | `CONFIG_JB` |  | an image with the prefix boots without it (the kit's start.bat asks at each boot) |
