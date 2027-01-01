@@ -769,6 +769,36 @@ get(struct apple80211req *request)
 		kfree_data(bss, sizeof(*bss));
 		return error;
 	}
+	case 42: {                              /* STATION_LIST: the hotspot's stations, for wifid */
+		uint8_t macs[8][6];
+		uint8_t *answer;
+		unsigned count, most;
+
+		if (request->req_len < 8 || request->req_data == USER_ADDR_NULL || request->req_len > 8192) {
+			return EINVAL;
+		}
+		count = hakios_sta_stations(macs, 8);
+		if ((answer = kalloc_data(request->req_len, Z_WAITOK | Z_ZERO)) == NULL) {
+			return ENOMEM;
+		}
+		*(uint32_t *)(answer + 0) = 1;
+		most = (unsigned)((request->req_len - 8) / 16);
+		if (count > most) {
+			count = most;
+		}
+		*(uint32_t *)(answer + 4) = count;
+		for (unsigned i = 0; i < count; i++) {
+			uint8_t *entry = answer + 8 + i * 16;
+
+			*(uint32_t *)(entry + 0) = 1;
+			memcpy(entry + 4, macs[i], 6);
+			*(int32_t *)(entry + 12) = -40;
+		}
+		error = give(request, answer, request->req_len);
+		kfree_data(answer, request->req_len);
+		printf("apple80211: %s STATION_LIST: %u stations\n", request->req_if_name, count);
+		return error;
+	}
 	default:
 		break;
 	}
@@ -1258,6 +1288,8 @@ set(const struct apple80211req *request, char *said, size_t said_size)
 		lck_mtx_lock(&apple80211_lock);
 		host_ap_mode = start;
 		lck_mtx_unlock(&apple80211_lock);
+		printf("apple80211: %s HOST_AP_MODE %s, %u bytes\n", request->req_if_name,
+		    start ? "start" : "stop", request->req_len);
 		if (!start) {
 			snprintf(said, said_size, " (HOST_AP_MODE stop, %u bytes)", request->req_len);
 			return hakios_sta_ask_ap(NULL);
@@ -1806,6 +1838,7 @@ hakios_apple80211_ioctl(u_long command, void *data)
 	char who[32] = "?", what[200] = "";
 	bool is_set = command == SIOCSA80211;
 	bool is_ap = false;
+	bool hotspot;
 	int error;
 
 	if (command != SIOCSA80211 && command != SIOCGA80211) {
@@ -1828,8 +1861,12 @@ hakios_apple80211_ioctl(u_long command, void *data)
 		error = is_set ? set(request, what, sizeof(what)) : get(request);
 	}
 	note(request, is_set, error);
+	hotspot = is_ap || request->req_type == 19 || request->req_type == 20 || request->req_type == 22 ||
+	    request->req_type == 24 || request->req_type == 25 || request->req_type == 42 ||
+	    (request->req_type >= 73 && request->req_type <= 78) || request->req_type == 94 ||
+	    request->req_type == 95 || request->req_type == 383;
 	/* (a request that is repeated for ever is said a few hundred times; the hotspot gets its own count) */
-	if (said < 800 || (is_ap && ap_said < 400)) {
+	if (hotspot || said < 800) {
 		if (said < 800) {
 			said++;
 		}

@@ -4393,6 +4393,26 @@ boundary_ap(const struct hakios_sta_ap *what)
 	return (ap_start(radio, what));
 }
 
+static unsigned
+boundary_stations(uint8_t (*macs)[6], unsigned most)
+{
+	struct lx_radio *radio = the_radio;
+	unsigned count = 0;
+
+	if (radio == NULL) {
+		return (0);
+	}
+	for (unsigned i = 0; i < 8 && count < most; i++) {
+		struct lx_client *c = &radio->clients[i];
+
+		if (c->used && c->reached >= IEEE80211_STA_ASSOC) {
+			memcpy(macs[count], c->address, 6);
+			count++;
+		}
+	}
+	return (count);
+}
+
 static struct hakios_sta_ops boundary = {
 	.power = boundary_power,
 	.scan = boundary_scan,
@@ -4402,6 +4422,7 @@ static struct hakios_sta_ops boundary = {
 	.state = boundary_state,
 	.channels = boundary_channels,
 	.ap = boundary_ap,
+	.stations = boundary_stations,
 	.session_key = boundary_session_key,
 };
 
