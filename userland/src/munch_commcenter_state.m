@@ -1044,8 +1044,8 @@ static void tethering_interface_name(char *name, size_t size)
         if (!address || (address >> 16) == 0xa9fe) continue;
         if ((entry->ifa_flags & IFF_UP) && !addressed) addressed = entry->ifa_name;
     }
-    const char *pick = running;
-    if (!pick) pick = addressed;
+    const char *pick = addressed;
+    if (!pick) pick = running;
     if (!pick) pick = up;
     if (pick) strlcpy(name, pick, size);
     freeifaddrs(list);
@@ -1128,8 +1128,25 @@ static void munch_cc_net_snapshot(const char *tag)
         }
         freeifaddrs(list);
     }
+    struct if_nameindex *names = if_nameindex();
+    if (names != NULL) {
+        for (struct if_nameindex *it = names; it->if_name != NULL; it++) {
+            if (strncmp(it->if_name, "ap", 2) && strncmp(it->if_name, "bridge", 6) &&
+                strncmp(it->if_name, "pdp_ip", 6) && strcmp(it->if_name, "en0") && strcmp(it->if_name, "en1"))
+                continue;
+            cc_log("Munch CC net %s: if %s index %u\n", tag, it->if_name, it->if_index);
+        }
+        if_freenameindex(names);
+    }
     struct stat st;
-    int r = stat("/Library/Preferences/SystemConfiguration/bootpd.plist", &st);
+    int r = stat("/Library/Preferences/SystemConfiguration", &st);
+    int w = access("/Library/Preferences/SystemConfiguration", W_OK);
+    cc_log("Munch CC net %s: Library/SystemConfig %s dir %d writable %d\n", tag, r == 0 ? "present" : "missing",
+        r == 0 && S_ISDIR(st.st_mode), w == 0);
+    r = stat("/private/var/preferences/SystemConfiguration", &st);
+    cc_log("Munch CC net %s: var/SystemConfig %s dir %d\n", tag, r == 0 ? "present" : "missing",
+        r == 0 && S_ISDIR(st.st_mode));
+    r = stat("/Library/Preferences/SystemConfiguration/bootpd.plist", &st);
     cc_log("Munch CC net %s: bootpd.plist %s size %lld\n", tag, r == 0 ? "present" : "missing",
         r == 0 ? (long long)st.st_size : 0LL);
     r = stat("/dev/pf", &st);
