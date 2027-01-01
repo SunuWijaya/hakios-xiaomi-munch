@@ -75,6 +75,9 @@ extern const void *_dyld_get_shared_cache_range(size_t *length);
 #define ADDR_SBSTATUSBAR_ROUND_BASELINE 0x189aab768UL
 #define ADDR_UIDEVICE_IDIOM             0x188e7797cUL
 #define ADDR_SB_OVERLAY_IDIOM_RET       0x1c4c20fbcUL
+#define ADDR_SB_SWITCHER_ROOT_IDIOM_RET 0x1c4e01890UL
+#define ADDR_SB_SWITCHER_STYLE_IDIOM_RET 0x1c4e01af0UL
+#define ADDR_SB_SWITCHER_EFFECTIVE_STYLE_IDIOM_RET 0x1c4f49e38UL
 #define ADDR_SBMAINWORKSPACE_MEDUSA     0x1c4a11e60UL
 #define ADDR_SBAPP_IS_MEDUSA_CAPABLE    0x1c4aa4e30UL
 #define ADDR_SBAPP_SUPPORTS_MULTIWIN    0x1c4d39948UL
@@ -612,18 +615,34 @@ static long (*orig_uid_device_idiom)(id, SEL);
 static long
 hook_uid_device_idiom(id self, SEL _cmd)
 {
-	/* Only the live-content overlay selection in
-	 * -[SBFullScreenSwitcherSceneLiveContentOverlay configureWithWorkspaceEntity:...]
-	 * needs the Pad idiom (picks SBMedusaDecoratedDeviceApplicationSceneViewController
-	 * for the top affordance and Split View). Returning Pad globally in SpringBoard
-	 * makes UIKit take iPad-only paths (legacy poster snapshot rendering), which
-	 * crashes on this iPhone-X shared cache. */
+	/* Pad idiom is needed only at a few SpringBoard multitasking call sites:
+	 *  - -[SBFullScreenSwitcherSceneLiveContentOverlay configureWithWorkspaceEntity:...]
+	 *    (picks SBMedusaDecoratedDeviceApplicationSceneViewController for the
+	 *    top affordance and Split View);
+	 *  - -[SBMainSwitcherControllerCoordinator _loadContentViewControllerIfNecessaryForWindowScene:]
+	 *    (picks SBiPadOSPlatformSwitcherModifier instead of the fullscreen-only
+	 *    iPhone switcher root modifier, and grid instead of deck switcher style);
+	 *  - -[SBAppSwitcherSettings effectiveSwitcherStyle]
+	 *    (chooses the grid/iPad multitasking modifier class instead of deck/iPhone).
+	 * Returning Pad globally in SpringBoard makes UIKit take iPad-only paths
+	 * (legacy poster snapshot rendering), which crashes on this iPhone-X shared
+	 * cache. */
 	uintptr_t caller = (uintptr_t)__builtin_return_address(0);
 	if (caller == cache_slide + ADDR_SB_OVERLAY_IDIOM_RET) {
-		static bool logged;
-		if (!logged) {
-			logged = true;
+		static bool logged_overlay;
+		if (!logged_overlay) {
+			logged_overlay = true;
 			dbg("hakios: ipad: UIDevice userInterfaceIdiom -> Pad (overlay configure)\n");
+		}
+		return 1; /* UIUserInterfaceIdiomPad */
+	}
+	if (caller == cache_slide + ADDR_SB_SWITCHER_ROOT_IDIOM_RET ||
+	    caller == cache_slide + ADDR_SB_SWITCHER_STYLE_IDIOM_RET ||
+	    caller == cache_slide + ADDR_SB_SWITCHER_EFFECTIVE_STYLE_IDIOM_RET) {
+		static bool logged_switcher;
+		if (!logged_switcher) {
+			logged_switcher = true;
+			dbg("hakios: ipad: UIDevice userInterfaceIdiom -> Pad (switcher controller)\n");
 		}
 		return 1; /* UIUserInterfaceIdiomPad */
 	}
