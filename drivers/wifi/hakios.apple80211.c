@@ -435,16 +435,27 @@ ap_read_config(struct hakios_sta_ap *what, const uint8_t *ssid, uint8_t ssid_len
 		what->ssid_length = ssid_length;
 	}
 	what->frequency = frequency != 0 ? frequency : 2437;
-	if (rootvnode != NULLVP && vnode_lookup(path, 0, &vnode, context) == 0) {
+	if (rootvnode == NULLVP) {
+		printf("apple80211: %s: no root vnode\n", path);
+	} else if (vnode_lookup(path, 0, &vnode, context) != 0) {
+		printf("apple80211: %s: vnode_lookup failed\n", path);
+	} else {
 		VATTR_INIT(&attributes);
 		VATTR_WANTED(&attributes, va_data_size);
-		if (vnode_getattr(vnode, &attributes, context) == 0 && attributes.va_data_size > 0 &&
-		    attributes.va_data_size <= 16384 && (data = kalloc_data(attributes.va_data_size + 1, Z_WAITOK)) != NULL) {
+		if (vnode_getattr(vnode, &attributes, context) != 0) {
+			printf("apple80211: %s: vnode_getattr failed\n", path);
+		} else if (attributes.va_data_size == 0 || attributes.va_data_size > 16384) {
+			printf("apple80211: %s: size %llu unusable\n", path, (unsigned long long)attributes.va_data_size);
+		} else if ((data = kalloc_data(attributes.va_data_size + 1, Z_WAITOK)) == NULL) {
+			printf("apple80211: %s: no memory for %llu bytes\n", path, (unsigned long long)attributes.va_data_size);
+		} else {
 			int error = vn_rdwr(UIO_READ, vnode, (caddr_t)data, (int)attributes.va_data_size, 0, UIO_SYSSPACE, 0,
 			    vfs_context_ucred(context), &left, vfs_context_proc(context));
 
 			data[attributes.va_data_size] = 0;
-			if (error == 0 && left == 0) {
+			if (error != 0 || left != 0) {
+				printf("apple80211: %s: read failed error %d left %d\n", path, error, left);
+			} else {
 				line = (char *)data;
 				end = line + attributes.va_data_size;
 				while (line < end) {
@@ -514,6 +525,9 @@ ap_read_config(struct hakios_sta_ap *what, const uint8_t *ssid, uint8_t ssid_len
 			what->frequency = (uint16_t)(5000 + 5 * channel_number);
 		}
 	}
+	printf("apple80211: %s: ssid %u bytes, channel %u MHz, hw_mode %c, passphrase %u%s%s\n", path,
+	    what->ssid_length, what->frequency, hw_mode, what->passphrase_length,
+	    what->pmk_set ? " (PSK)" : "", what->ssid_length != 0 ? "" : " (incomplete)");
 	return (what->ssid_length != 0);
 }
 
@@ -781,8 +795,10 @@ get(struct apple80211req *request)
 				}
 				memset_s(&what, sizeof(what), 0, sizeof(what));
 			}
-			request->req_len = sizeof(answer);
-			return give(request, answer, sizeof(answer));
+			/* hostapd's get_ssid wants the returned req_len below 33: the SSID's own length, not the buffer. */
+			printf("apple80211: ap1 get SSID: %u bytes\n", length);
+			request->req_len = length;
+			return give(request, answer, length);
 		}
 		if (request->req_type == 13) {
 			lck_mtx_lock(&apple80211_lock);
@@ -1201,10 +1217,13 @@ set(const struct apple80211req *request, char *said, size_t said_size)
 			kfree_data(tmp, sizeof(ap_ie_list));
 			return error;
 		}
-		case 73: case 74: case 75: case 76: case 77: case 78:
+		case 73: case 74: case 75: case 76: case 78:
 			/* hostapd's Apple80211 driver extension (AP IE / station bookkeeping): the kernel AP does this itself */
 			snprintf(said, said_size, " (hostapd AP request %d, acknowledged)", request->req_type);
 			return 0;
+		case 77:                               /* hostapd's AP parameters: start the kernel AP from hostapd.conf */
+			snprintf(said, said_size, " (hostapd AP request 77: starting the access point)");
+			return ap_configure(ap_ssid, ap_ssid_length, ap_frequency);
 		default:
 			break;
 		}
