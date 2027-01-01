@@ -1148,17 +1148,24 @@ if [ -d $DARWIN/rootfs/usr/lib ]; then
 		grep -q '	/private/var/db/lockdown$' root/etc/var.skel ||
 		    printf 'd\t700\t213\t213\t/private/var/db/lockdown\n' >> root/etc/var.skel
 	fi
-	# ... and the files of ours it puts there (var/): those under mobile/ belong to the user mobile
+	# ... and the files of ours it puts there (var/): those under mobile/
+	# and SystemConfiguration belong to the user mobile
 	cp -r var root/var
 	if is_munch; then
 		cp -r var.munch/. root/var/
-		# init needs the directory before it can copy the seed. Some extractions already list it.
-		if ! grep -q $'^d\t.*\t/private/var/preferences/SystemConfiguration$' root/etc/var.skel; then
-			printf 'd\t755\t0\t0\t/private/var/preferences/SystemConfiguration\n' >> root/etc/var.skel
-		fi
+		# init needs the directory before it can copy the seed. Some extractions
+		# already list it; drop any existing entry so misd (mobile) owns the
+		# directory it writes DHCP and RA configs into.
+		grep -v $'^d\t.*\t/private/var/preferences/SystemConfiguration$' root/etc/var.skel > root/etc/var.skel.tmp || true
+		printf 'd\t755\t501\t501\t/private/var/preferences/SystemConfiguration\n' >> root/etc/var.skel.tmp
+		cat root/etc/var.skel.tmp > root/etc/var.skel
+		rm -f root/etc/var.skel.tmp
 	fi
 	(cd root/var && find . -type f | sed 's|^\./||' | sort) | while read -r f; do
-		case $f in mobile/*) owner=501 ;; *) owner=0 ;; esac
+		case $f in
+			mobile/*|preferences/SystemConfiguration/*) owner=501 ;;
+			*) owner=0 ;;
+		esac
 		printf 'f\t644\t%s\t%s\t/private/var/%s\t/var/%s\n' $owner $owner "$f" "$f"
 	done >> root/etc/var.skel
 	# Preference seeds from xiongnemo/hakios-alioth for Munch's volatile data volume.
