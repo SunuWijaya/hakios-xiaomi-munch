@@ -74,6 +74,7 @@ extern const void *_dyld_get_shared_cache_range(size_t *length);
 #define ADDR_SBSTATUSBAR_ROUND_HEIGHT   0x189aab758UL
 #define ADDR_SBSTATUSBAR_ROUND_BASELINE 0x189aab768UL
 #define ADDR_UIDEVICE_IDIOM             0x188e7797cUL
+#define ADDR_SB_OVERLAY_IDIOM_RET       0x1c4c20fbcUL
 #define ADDR_SBMAINWORKSPACE_MEDUSA     0x1c4a11e60UL
 #define ADDR_SBAPP_IS_MEDUSA_CAPABLE    0x1c4aa4e30UL
 #define ADDR_SBAPP_SUPPORTS_MULTIWIN    0x1c4d39948UL
@@ -606,18 +607,27 @@ hook_workspace_is_medusa_enabled(__unused id self, __unused SEL _cmd)
 	return YES;
 }
 
+static long (*orig_uid_device_idiom)(id, SEL);
+
 static long
-hook_uid_device_idiom(__unused id self, __unused SEL _cmd)
+hook_uid_device_idiom(id self, SEL _cmd)
 {
-	/* SpringBoard only: report Pad idiom so the live-content overlay uses
-	 * SBMedusaDecoratedDeviceApplicationSceneViewController (top affordance
-	 * and Split View). Apps run in their own processes and still see iPhone. */
-	static bool logged;
-	if (!logged) {
-		logged = true;
-		dbg("hakios: ipad: UIDevice userInterfaceIdiom -> Pad\n");
+	/* Only the live-content overlay selection in
+	 * -[SBFullScreenSwitcherSceneLiveContentOverlay configureWithWorkspaceEntity:...]
+	 * needs the Pad idiom (picks SBMedusaDecoratedDeviceApplicationSceneViewController
+	 * for the top affordance and Split View). Returning Pad globally in SpringBoard
+	 * makes UIKit take iPad-only paths (legacy poster snapshot rendering), which
+	 * crashes on this iPhone-X shared cache. */
+	uintptr_t caller = (uintptr_t)__builtin_return_address(0);
+	if (caller == cache_slide + ADDR_SB_OVERLAY_IDIOM_RET) {
+		static bool logged;
+		if (!logged) {
+			logged = true;
+			dbg("hakios: ipad: UIDevice userInterfaceIdiom -> Pad (overlay configure)\n");
+		}
+		return 1; /* UIUserInterfaceIdiomPad */
 	}
-	return 1; /* UIUserInterfaceIdiomPad */
+	return orig_uid_device_idiom ? orig_uid_device_idiom(self, _cmd) : 0; /* Phone */
 }
 
 static BOOL
@@ -874,9 +884,11 @@ hakios_ipad_init(void)
 		    ADDR_SBPLATFORM_ROUND_PAD, (IMP)hook_is_round_corner_pad);
 		IMP ws = replace_method_checked('-', "SBMainWorkspace", "isMedusaEnabled",
 		    ADDR_SBMAINWORKSPACE_MEDUSA, (IMP)hook_workspace_is_medusa_enabled);
-		IMP idiom = replace_method_checked('-', "UIDevice", "userInterfaceIdiom",
+		orig_uid_device_idiom = (long (*)(id, SEL))replace_method_checked(
+		    '-', "UIDevice", "userInterfaceIdiom",
 		    ADDR_UIDEVICE_IDIOM, (IMP)hook_uid_device_idiom);
-		ok_medusa = m != NULL && rcp != NULL && ws != NULL && idiom != NULL;
+		ok_medusa = m != NULL && rcp != NULL && ws != NULL &&
+		    orig_uid_device_idiom != NULL;
 
 		orig_sbapp_is_medusa_capable = (BOOL (*)(id, SEL))replace_method_checked(
 		    '-', "SBApplication", "isMedusaCapable",
