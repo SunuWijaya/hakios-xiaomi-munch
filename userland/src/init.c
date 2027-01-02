@@ -2358,6 +2358,8 @@ system_airplane(void)
 	}
 	(void)mkdir("/private/var/preferences", 0755);
 	(void)mkdir("/private/var/preferences/SystemConfiguration", 0755);
+	/* misd runs as mobile and writes bootpd.plist/DHCP configs here. */
+	(void)chown("/private/var/preferences/SystemConfiguration", 501, 501);
 	(void)mkdir("/private/var/root/Library", 0755);
 	(void)mkdir("/private/var/root/Library/Preferences", 0755);
 	made += airplane_file("/private/var/preferences/SystemConfiguration/com.apple.radios.plist",

@@ -94,6 +94,9 @@ extern const void *_dyld_get_shared_cache_range(size_t *length);
 #define ADDR_GRID_PORTRAIT_INSETS       0x1c44d964cUL
 #define ADDR_GRID_LANDSCAPE_INSETS      0x1c4631f90UL
 #define ADDR_SB_DISPLAY_LAYOUT_CALC     0x1c4cebfdcUL
+#define ADDR_SB_COPLANAR_FRAME          0x1c4ec6484UL
+#define ADDR_SB_HOME_FLOOR_FRAME        0x1c4c5c624UL
+#define ADDR_SB_GRID_FLOOR_FRAME        0x1c4fcd4f0UL
 
 typedef struct {
 	double top;
@@ -617,7 +620,7 @@ hook_round_baseline(Class self, SEL _cmd)
  * remain legible on this phone-sized display. clockFont derives its size from
  * normalFont, so hooking normalFont also enlarges the clock without double
  * scaling. */
-#define IPAD_STATUS_FONT_SCALE 1.35
+#define IPAD_STATUS_FONT_SCALE 1.25
 
 static id
 scale_status_font(id font)
@@ -708,6 +711,61 @@ static BOOL
 hook_workspace_is_medusa_enabled(__unused id self, __unused SEL _cmd)
 {
 	return YES;
+}
+
+/* Grid/floor switcher modifiers index [self appLayouts][index] directly.
+ * Routing can hand them a local index past a filtered one-element array
+ * during a bottom-edge home gesture, which throws NSRangeException. Clamp
+ * the index to the layouts this modifier actually has. */
+static ipad_cgrect_t (*orig_coplanar_frame)(id, SEL, unsigned long long);
+static ipad_cgrect_t (*orig_home_floor_frame)(id, SEL, unsigned long long);
+static ipad_cgrect_t (*orig_grid_floor_frame)(id, SEL, unsigned long long);
+
+static unsigned long long
+switcher_app_layout_count(id self)
+{
+	id layouts = ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("appLayouts"));
+	if (layouts == nil) {
+		return 0;
+	}
+	return (unsigned long long)((unsigned long long (*)(id, SEL))objc_msgSend)(layouts, sel_registerName("count"));
+}
+
+static ipad_cgrect_t
+call_clamped_frame(id self, SEL _cmd, unsigned long long index, ipad_cgrect_t (*orig)(id, SEL, unsigned long long))
+{
+	ipad_cgrect_t zero = {{0.0, 0.0}, {0.0, 0.0}};
+	unsigned long long count = switcher_app_layout_count(self);
+	if (count == 0) {
+		return zero;
+	}
+	if (index >= count) {
+		static bool logged_clamp;
+		if (!logged_clamp) {
+			logged_clamp = true;
+			dbg("hakios: ipad: guarded frameForIndex %llu -> %llu\n", index, count - 1);
+		}
+		index = count - 1;
+	}
+	return orig ? orig(self, _cmd, index) : zero;
+}
+
+static ipad_cgrect_t
+hook_coplanar_frame(id self, SEL _cmd, unsigned long long index)
+{
+	return call_clamped_frame(self, _cmd, index, orig_coplanar_frame);
+}
+
+static ipad_cgrect_t
+hook_home_floor_frame(id self, SEL _cmd, unsigned long long index)
+{
+	return call_clamped_frame(self, _cmd, index, orig_home_floor_frame);
+}
+
+static ipad_cgrect_t
+hook_grid_floor_frame(id self, SEL _cmd, unsigned long long index)
+{
+	return call_clamped_frame(self, _cmd, index, orig_grid_floor_frame);
 }
 
 static ipad_cgrect_t (*orig_floating_frame)(id, SEL, long long, long long, ipad_cgrect_t);
@@ -1093,9 +1151,20 @@ hakios_ipad_init(void)
 		    '-', "SBDisplayItemLayoutAttributesCalculator",
 		    "frameForFloatingAppLayoutInInterfaceOrientation:floatingConfiguration:bounds:",
 		    ADDR_SB_DISPLAY_LAYOUT_CALC, (IMP)hook_floating_frame);
+		orig_coplanar_frame = (ipad_cgrect_t (*)(id, SEL, unsigned long long))replace_method_checked(
+		    '-', "SBCoplanarSwitcherModifier", "frameForIndex",
+		    ADDR_SB_COPLANAR_FRAME, (IMP)hook_coplanar_frame);
+		orig_home_floor_frame = (ipad_cgrect_t (*)(id, SEL, unsigned long long))replace_method_checked(
+		    '-', "_SBHomeScreenFloorSwitcherModifier", "frameForIndex",
+		    ADDR_SB_HOME_FLOOR_FRAME, (IMP)hook_home_floor_frame);
+		orig_grid_floor_frame = (ipad_cgrect_t (*)(id, SEL, unsigned long long))replace_method_checked(
+		    '-', "_SBGridFloorSwitcherModifier", "frameForIndex",
+		    ADDR_SB_GRID_FLOOR_FRAME, (IMP)hook_grid_floor_frame);
 		ok_medusa = m != NULL && rcp != NULL && ws != NULL &&
 		    orig_uid_device_idiom != NULL && orig_switcher_style != NULL &&
-		    orig_floating_frame != NULL;
+		    orig_floating_frame != NULL &&
+		    orig_coplanar_frame != NULL && orig_home_floor_frame != NULL &&
+		    orig_grid_floor_frame != NULL;
 
 		orig_sbapp_is_medusa_capable = (BOOL (*)(id, SEL))replace_method_checked(
 		    '-', "SBApplication", "isMedusaCapable",
